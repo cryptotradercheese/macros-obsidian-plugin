@@ -780,6 +780,16 @@ export const MICRONUTRIENTS: MicronutrientDef[] = [
       ...symmetric(300, 300, { teen: [300, 300] }),
     },
   },
+  {
+    key: 'salt',
+    label: 'Salt',
+    unit: 'g',
+    category: 'other',
+    isLimit: true,
+    dri: {
+      ...symmetric(5, 5, { teen: [5, 5] }),
+    },
+  },
 ];
 
 /** Fast lookup by key. */
@@ -930,7 +940,8 @@ export function extractMicronutrients(
   const scale = quantity / storedServingGrams;
 
   for (const key of MICRONUTRIENT_KEYS) {
-    const rawVal = fm[key];
+    // Support legacy `sugars` frontmatter key as fallback for `sugar`
+    const rawVal = fm[key] ?? (key === 'sugar' ? fm['sugars'] : undefined);
     if (rawVal == null) continue;
     const raw =
       typeof rawVal === 'number' || typeof rawVal === 'string' ? parseFloat(String(rawVal)) : NaN;

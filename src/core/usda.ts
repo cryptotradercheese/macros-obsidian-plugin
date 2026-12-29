@@ -13,8 +13,14 @@ const USDA_NUTRIENT_NUMBER_TO_KEY: Record<string, string> = {
   '320': 'vitamin_a', // Vitamin A, RAE (µg)
   '401': 'vitamin_c', // Vitamin C (mg)
   '328': 'vitamin_d', // Vitamin D (D2 + D3) (µg)
+  '326': 'vitamin_d', // Vitamin D3 (cholecalciferol) (µg) — fallback
+  '325': 'vitamin_d', // Vitamin D2 (ergocalciferol) (µg) — fallback
+  '324': 'vitamin_d', // Vitamin D (D2 + D3) (IU -> 0.025 µg/IU) — fallback
   '323': 'vitamin_e', // Vitamin E (alpha-tocopherol) (mg)
+  '959': 'vitamin_e', // Vitamin E (mg) — Foundation fallback
   '430': 'vitamin_k', // Vitamin K (phylloquinone) (µg)
+  '428': 'vitamin_k', // Vitamin K (Menaquinone-4) (µg) — fallback
+  '429': 'vitamin_k', // Vitamin K (Dihydrophylloquinone) (µg) — fallback
   '404': 'thiamin', // Thiamin (mg)
   '405': 'riboflavin', // Riboflavin (mg)
   '406': 'niacin', // Niacin (mg)
@@ -37,20 +43,29 @@ const USDA_NUTRIENT_NUMBER_TO_KEY: Record<string, string> = {
   '315': 'manganese', // Manganese (mg)
   '317': 'selenium', // Selenium (µg)
   '314': 'iodine', // Iodine (µg)
+  '316': 'molybdenum', // Molybdenum (µg)
   // Other tracked nutrients
   '291': 'fiber', // Fiber, total dietary (g)
+  '293': 'fiber', // Total dietary fiber (AOAC 2011.25) (g) — Foundation fallback
   '269': 'sugar', // Total sugars (g)
+  '269.3': 'sugar', // Sugars, Total (g) — Foundation fallback
   '539': 'added_sugar', // Added sugars (g)
   '606': 'saturated_fat', // Fatty acids, total saturated (g)
   '601': 'cholesterol', // Cholesterol (mg)
 };
 
 /**
- * Nutrient numbers for which a more specific source should win when both are
- * present in a single food (e.g. Folate DFE 435 preferred over total 417).
+ * Priority order (most specific first) when multiple USDA nutrient numbers map
+ * to the same canonical key (e.g. Folate DFE 435 over total 417; Total Sugars
+ * 269 over Foundation 269.3; Vitamin D µg 328 over D3/D2/IU).
  */
-const USDA_KEY_PREFERRED_NUMBER: Record<string, string> = {
-  folate: '435',
+const USDA_KEY_PRIORITY: Record<string, string[]> = {
+  folate: ['435', '417'],
+  sugar: ['269', '269.3'],
+  fiber: ['291', '293'],
+  vitamin_e: ['323', '959'],
+  vitamin_d: ['328', '326', '325', '324'],
+  vitamin_k: ['430', '428', '429'],
 };
 
 /**
@@ -257,26 +272,46 @@ function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | und
   const sourceNumber: Record<string, string> = {};
 
   for (const nutrient of food.foodNutrients) {
-    const key = USDA_NUTRIENT_NUMBER_TO_KEY[nutrient.nutrientNumber];
+    const num = String(nutrient.nutrientNumber);
+    const key = USDA_NUTRIENT_NUMBER_TO_KEY[num];
     if (!key) continue;
     if (nutrient.value == null || !Number.isFinite(nutrient.value)) continue;
 
-    // Respect preferred-number resolution for keys with multiple sources.
-    const preferred = USDA_KEY_PREFERRED_NUMBER[key];
+    // Convert value to canonical unit. Special case: Vitamin D IU (#324) has an
+    // exact universal conversion (1 IU = 0.025 µg).
+    let converted: number | null;
+    if (num === '324' && (nutrient.unitName || '').trim().toLowerCase() === 'iu') {
+      converted = nutrient.value * 0.025;
+    } else {
+      converted = toCanonicalMicronutrient(key, nutrient.value, nutrient.unitName || '');
+    }
+    if (converted == null) continue;
+
+    // Respect ordered priority when multiple USDA nutrient numbers map to one key.
+    // A higher-priority source wins; if existing is 0 and candidate is > 0, allow fallback.
     if (result[key] != null) {
-      if (preferred && sourceNumber[key] === preferred && nutrient.nutrientNumber !== preferred) {
-        continue; // already have the preferred source
-      }
-      if (preferred && nutrient.nutrientNumber !== preferred) {
-        continue; // keep first / preferred
+      const priority = USDA_KEY_PRIORITY[key];
+      if (priority) {
+        const curIdx = priority.indexOf(sourceNumber[key]);
+        const newIdx = priority.indexOf(num);
+        const curRank = curIdx === -1 ? Number.MAX_SAFE_INTEGER : curIdx;
+        const newRank = newIdx === -1 ? Number.MAX_SAFE_INTEGER : newIdx;
+        if (newRank > curRank && result[key] > 0) {
+          continue;
+        }
+        if (newRank === curRank) {
+          continue;
+        }
+        if (newRank < curRank && converted === 0 && result[key] > 0) {
+          continue;
+        }
+      } else {
+        continue;
       }
     }
 
-    const converted = toCanonicalMicronutrient(key, nutrient.value, nutrient.unitName || '');
-    if (converted == null) continue;
-
     result[key] = converted;
-    sourceNumber[key] = nutrient.nutrientNumber;
+    sourceNumber[key] = num;
   }
 
   return Object.keys(result).length > 0 ? result : undefined;
@@ -311,15 +346,21 @@ function createDisplayDescription(food: UsdaFood, _gramsServing: number): string
     } else if (food.foodNutrients) {
       // Fall back to detailed nutrients (already per 100g in USDA FDC API).
       // USDA Foundation Foods often report Energy under 957/958 (Atwater kcal)
-      // or 268 (kJ) instead of 208 (kcal).
+      // or 268 (kJ) instead of 208 (kcal), Fat under 298 (Total fat NLEA) instead
+      // of 204, and Carbs under 205.2 (by summation) instead of 205.
       let calories208: number | null = null;
       let calories957: number | null = null;
       let calories958: number | null = null;
       let caloriesKj: number | null = null;
+      let fat204: number | null = null;
+      let fat298: number | null = null;
+      let carbs205: number | null = null;
+      let carbs2052: number | null = null;
+      let sugarsFallback: number | null = null;
 
       for (const nutrient of food.foodNutrients) {
         const unitLower = (nutrient.unitName || '').toLowerCase();
-        switch (nutrient.nutrientNumber) {
+        switch (String(nutrient.nutrientNumber)) {
           case '208': // Energy (kcal)
             if (unitLower === 'kcal') {
               calories208 = nutrient.value;
@@ -349,21 +390,35 @@ function createDisplayDescription(food: UsdaFood, _gramsServing: number): string
             break;
           case '204': // Total lipid (fat)
             if (unitLower === 'g') {
-              fat = nutrient.value;
+              fat204 = nutrient.value;
+            }
+            break;
+          case '298': // Total fat (NLEA) — used by Foundation oils (e.g. olive oil)
+            if (unitLower === 'g') {
+              fat298 = nutrient.value;
             }
             break;
           case '205': // Carbohydrate, by difference
             if (unitLower === 'g') {
-              carbs = nutrient.value;
+              carbs205 = nutrient.value;
             }
             break;
-          case '269': // Total sugars - could be useful for carbs if main carbs not available
-            if (unitLower === 'g' && carbs === 0) {
-              carbs = nutrient.value;
+          case '205.2': // Carbohydrate, by summation — Foundation fallback
+            if (unitLower === 'g') {
+              carbs2052 = nutrient.value;
+            }
+            break;
+          case '269': // Total sugars — fallback if main carbs not available
+          case '269.3': // Sugars, Total (Foundation)
+            if (unitLower === 'g' && sugarsFallback === null) {
+              sugarsFallback = nutrient.value;
             }
             break;
         }
       }
+
+      fat = fat204 ?? fat298 ?? 0;
+      carbs = carbs205 ?? carbs2052 ?? sugarsFallback ?? 0;
 
       if (calories208 !== null) {
         calories = calories208;

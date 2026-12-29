@@ -18,8 +18,10 @@ export function drawWhenVisible(el: HTMLElement, draw: () => void): () => void {
   const isInViewportNow = () => {
     if (!hasLayoutWidth()) return false;
     const rect = el.getBoundingClientRect();
-    const viewHeight = window.innerHeight || document.documentElement.clientHeight || 1000;
-    const viewWidth = window.innerWidth || document.documentElement.clientWidth || 1000;
+    const doc = el.ownerDocument;
+    const win = doc?.defaultView || window;
+    const viewHeight = win.innerHeight || doc?.documentElement?.clientHeight || 1000;
+    const viewWidth = win.innerWidth || doc?.documentElement?.clientWidth || 1000;
     return rect.bottom >= 0 && rect.top <= viewHeight && rect.right >= 0 && rect.left <= viewWidth;
   };
 

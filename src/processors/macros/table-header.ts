@@ -60,6 +60,7 @@ export class TableHeader {
     }, 50);
 
     const toggleClickHandler = (e: MouseEvent) => {
+      e.preventDefault();
       e.stopPropagation();
 
       this.isCollapsed = !this.isCollapsed;
@@ -72,7 +73,13 @@ export class TableHeader {
       this.toggleDashboardElements(this.isCollapsed);
     };
 
+    const stopLivePreviewHijack = (e: Event) => {
+      e.stopPropagation();
+    };
+
     if (this.toggleButton) {
+      this.plugin.registerDomListener(this.toggleButton, 'mousedown', stopLivePreviewHijack);
+      this.plugin.registerDomListener(this.toggleButton, 'pointerdown', stopLivePreviewHijack);
       this.plugin.registerDomListener(this.toggleButton, 'click', toggleClickHandler);
     }
 
@@ -105,6 +112,7 @@ export class TableHeader {
       });
 
       const addBtnClickHandler = (e: MouseEvent) => {
+        e.preventDefault();
         e.stopPropagation();
 
         if (this.id) {
@@ -114,6 +122,10 @@ export class TableHeader {
         }
       };
 
+      // Prevent CodeMirror 6 Live Preview from entering edit mode on pointer/mouse/touch down
+      this.plugin.registerDomListener(addBtn, 'mousedown', stopLivePreviewHijack);
+      this.plugin.registerDomListener(addBtn, 'pointerdown', stopLivePreviewHijack);
+      this.plugin.registerDomListener(addBtn, 'touchstart', stopLivePreviewHijack);
       this.plugin.registerDomListener(addBtn, 'click', addBtnClickHandler);
     }
   }

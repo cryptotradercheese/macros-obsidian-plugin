@@ -52,6 +52,7 @@ const OFF_NUTRIMENT_TO_KEY: Record<string, string> = {
   'added-sugars': 'added_sugar',
   'saturated-fat': 'saturated_fat',
   cholesterol: 'cholesterol',
+  salt: 'salt',
 };
 
 export interface OffProduct {

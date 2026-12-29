@@ -1206,7 +1206,8 @@ tr[data-macro-line]:hover {
   text-align: center;
   padding: 10px;
   color: var(--text-error);
-  background-color: var(--background-modifier-error-rgb, rgba(226, 85, 77, 0.1));
+  background-color: rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.12);
+  border: 1px solid rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.4);
   border-radius: 5px;
   margin-top: 10px;
   font-style: italic;
@@ -1567,8 +1568,8 @@ tr[data-macro-line]:hover {
 .api-credentials-warning {
   color: var(--text-error);
   font-weight: var(--font-weight-medium);
-  background-color: var(--background-modifier-error-hover);
-  border: 1px solid var(--background-modifier-error);
+  background-color: rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.12);
+  border: 1px solid rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.45);
   border-radius: var(--radius-s);
   padding: var(--size-4-2);
   margin: var(--size-4-2) 0;
@@ -1577,8 +1578,8 @@ tr[data-macro-line]:hover {
 .api-credentials-success {
   color: var(--text-success);
   font-weight: var(--font-weight-medium);
-  background-color: var(--background-modifier-success-hover);
-  border: 1px solid var(--background-modifier-success);
+  background-color: rgba(var(--color-green-rgb, 76, 175, 80), 0.12);
+  border: 1px solid rgba(var(--color-green-rgb, 76, 175, 80), 0.45);
   border-radius: var(--radius-s);
   padding: var(--size-4-2);
   margin: var(--size-4-2) 0;
@@ -2198,7 +2199,8 @@ tr[data-macro-line]:hover {
 
 .macroscalc-chart-error {
   padding: 1rem;
-  background: var(--background-modifier-error);
+  background: rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.12);
+  border: 1px solid rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.45);
   border-radius: 4px;
   margin: 1rem 0;
 }
@@ -2640,10 +2642,10 @@ tr[data-macro-line]:hover {
 .macros-api-error-message {
   margin: 1rem 0;
   padding: 1rem;
-  background-color: var(--background-modifier-error-hover, rgba(255, 107, 107, 0.15));
-  border: 1px solid var(--background-modifier-error, rgba(255, 107, 107, 0.3));
+  background-color: rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.12);
+  border: 1px solid rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.45);
   border-radius: 6px;
-  color: var(--text-error, #ff6b6b);
+  color: var(--text-error, #c62828);
   font-weight: 500;
   text-align: center;
 }
@@ -2766,17 +2768,18 @@ tr[data-macro-line]:hover {
 .validation-errors {
   margin: 1.5rem 0;
   padding: 1rem 1.5rem;
-  background-color: var(--background-modifier-error-hover, rgba(255, 107, 107, 0.15));
-  border: 2px solid var(--background-modifier-error, rgba(255, 107, 107, 0.3));
+  background-color: rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.12);
+  border: 2px solid rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.45);
   border-radius: 8px;
   text-align: center;
   width: 100%;
   box-sizing: border-box;
 }
 
-.validation-errors .macros-error-message {
+.validation-errors .macros-error-message,
+.validation-errors .error-message {
   margin: 0.5rem 0;
-  color: var(--text-error, #ff6b6b);
+  color: var(--text-error, #c62828);
   font-size: 0.95rem;
   font-weight: 500;
   text-align: center;
@@ -2949,27 +2952,8 @@ tr[data-macro-line]:hover {
     width: 100%;
   }
 
-  /* Add subtle scroll indicators if needed on very small screens */
-  .enhanced-add-to-macros-modal .tabs-container.centered-tabs::before,
-  .enhanced-add-to-macros-modal .tabs-container.centered-tabs::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 10px;
-    pointer-events: none;
-    z-index: 12;
-  }
-
-  .enhanced-add-to-macros-modal .tabs-container.centered-tabs::before {
-    left: 0;
-    background: linear-gradient(to right, var(--background-primary), transparent);
-  }
-
-  .enhanced-add-to-macros-modal .tabs-container.centered-tabs::after {
-    right: 0;
-    background: linear-gradient(to left, var(--background-primary), transparent);
-  }
+  /* Removed scrolling ::before/::after edge gradients (Issue #23) which
+     overlapped the Create Group tab when scrolling horizontally on mobile. */
 }
 
 /* Alternative compact layout for very constrained spaces */
@@ -3260,7 +3244,7 @@ tr[data-macro-line]:hover {
   border-radius: 6px;
   font-size: 0.9em;
   font-weight: 600;
-  color: var(--text-on-accent);
+  color: var(--text-normal);
   text-align: center;
   min-height: 20px;
   display: flex;
@@ -3269,19 +3253,27 @@ tr[data-macro-line]:hover {
 }
 
 .enhanced-add-to-macros-modal .macros-nutrition-item.calories {
-  background: var(--color-orange);
+  background: rgba(232, 150, 43, 0.15);
+  color: var(--calories-color, #b36b00);
+  border: 1px solid rgba(232, 150, 43, 0.35);
 }
 
 .enhanced-add-to-macros-modal .macros-nutrition-item.protein {
-  background: var(--color-green);
+  background: rgba(76, 175, 80, 0.15);
+  color: var(--protein-color, #2e7d32);
+  border: 1px solid rgba(76, 175, 80, 0.35);
 }
 
 .enhanced-add-to-macros-modal .macros-nutrition-item.fat {
-  background: var(--color-red);
+  background: rgba(244, 67, 54, 0.15);
+  color: var(--fat-color, #c62828);
+  border: 1px solid rgba(244, 67, 54, 0.35);
 }
 
 .enhanced-add-to-macros-modal .macros-nutrition-item.carbs {
-  background: var(--color-blue);
+  background: rgba(33, 150, 243, 0.15);
+  color: var(--carbs-color, #1565c0);
+  border: 1px solid rgba(33, 150, 243, 0.35);
 }
 
 .enhanced-add-to-macros-modal .serving-info {
@@ -8525,8 +8517,8 @@ body:not(.theme-obsidian) .api-credentials-success {
 
 /* API Status Indicators */
 .api-credentials-warning {
-  background: var(--background-modifier-error-rgb);
-  border: 1px solid var(--background-modifier-error);
+  background: rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.12);
+  border: 1px solid rgba(var(--background-modifier-error-rgb, 233, 49, 71), 0.45);
   border-radius: 6px;
   padding: 12px;
   margin: 8px 0;
@@ -8539,8 +8531,8 @@ body:not(.theme-obsidian) .api-credentials-success {
 }
 
 .api-credentials-success {
-  background: var(--background-modifier-success-rgb);
-  border: 1px solid var(--background-modifier-success);
+  background: rgba(var(--color-green-rgb, 76, 175, 80), 0.12);
+  border: 1px solid rgba(var(--color-green-rgb, 76, 175, 80), 0.45);
   border-radius: 6px;
   padding: 12px;
   margin: 8px 0;

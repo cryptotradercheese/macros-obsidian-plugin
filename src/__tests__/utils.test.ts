@@ -8,6 +8,7 @@ import {
   formatServing,
   formatCalorieTooltip,
   getRecommendedValue,
+  extractMicronutrients,
   MICRONUTRIENT_MAP,
 } from '../utils';
 import { toCanonicalMicronutrient } from '../utils/nutrition/micronutrients';
@@ -152,6 +153,26 @@ describe('micronutrients teen DRI & unit conversion', () => {
   test('converts copper mg to canonical µg', () => {
     expect(toCanonicalMicronutrient('copper', 0.9, 'mg')).toBeCloseTo(900, 4);
     expect(toCanonicalMicronutrient('iron', 0.002, 'g')).toBeCloseTo(2, 4);
+  });
+
+  test('extractMicronutrients reads fiber, sugar, salt and supports legacy sugars fallback', () => {
+    const file = makeTFile('Nutrition/TestOff.md');
+    const mockApp = {
+      metadataCache: {
+        getFileCache: () => ({
+          frontmatter: {
+            serving_size: '100g',
+            fiber: 4.5,
+            sugars: 12,
+            salt: 0.8,
+          },
+        }),
+      },
+    } as unknown as App;
+    const micros = extractMicronutrients(mockApp, file, 50);
+    expect(micros.fiber).toBeCloseTo(2.25, 2);
+    expect(micros.sugar).toBeCloseTo(6, 2);
+    expect(micros.salt).toBeCloseTo(0.4, 2);
   });
 });
 

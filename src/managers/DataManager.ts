@@ -442,6 +442,19 @@ export class DataManager {
           micronutrients = rescaled;
         }
 
+        // Merge optional Open Food Facts fiber/sugar/salt into micronutrients so
+        // every tracked nutrient flows through the single canonical MICRONUTRIENT_KEYS loop.
+        const mergeOptionalMicro = (key: string, raw?: string) => {
+          if (micronutrients[key] != null || !raw) return;
+          const parsed = parseFloat(raw);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            micronutrients[key] = parsed;
+          }
+        };
+        mergeOptionalMicro('fiber', nutritionalData.fiber);
+        mergeOptionalMicro('sugar', nutritionalData.sugars);
+        mergeOptionalMicro('salt', nutritionalData.salt);
+
         // Create safe filename for file operations
         const safeFileName = this.createSafeFileName(foodName);
 
@@ -453,7 +466,7 @@ fat: ${nutritionalData.fat}
 carbs: ${nutritionalData.carbs}
 serving_size: ${servingSize}`;
 
-        // Track emitted optional keys to prevent duplicate YAML keys (e.g. `fiber`)
+        // Track emitted optional keys to prevent duplicate YAML keys
         const emittedFrontmatterKeys = new Set<string>([
           'calories',
           'protein',
@@ -462,21 +475,7 @@ serving_size: ${servingSize}`;
           'serving_size',
         ]);
 
-        // Add optional nutrition fields for Open Food Facts (prefer rescaled micronutrients when present)
-        if (nutritionalData.fiber && micronutrients.fiber == null) {
-          frontmatter += `\nfiber: ${nutritionalData.fiber}`;
-          emittedFrontmatterKeys.add('fiber');
-        }
-        if (nutritionalData.sugars && micronutrients.sugar == null) {
-          frontmatter += `\nsugars: ${nutritionalData.sugars}`;
-          emittedFrontmatterKeys.add('sugars');
-        }
-        if (nutritionalData.salt) {
-          frontmatter += `\nsalt: ${nutritionalData.salt}`;
-          emittedFrontmatterKeys.add('salt');
-        }
-
-        // Add micronutrient keys (vitamins, minerals, other tracked nutrients).
+        // Add micronutrient keys (vitamins, minerals, other tracked nutrients including fiber/sugar/salt).
         // These use the same canonical keys read back by extractMicronutrients().
         for (const key of MICRONUTRIENT_KEYS) {
           if (emittedFrontmatterKeys.has(key)) continue;
@@ -577,18 +576,7 @@ serving_size: ${servingSize}`;
 - **Fat:** ${nutritionalData.fat}g
 - **Carbohydrates:** ${nutritionalData.carbs}g`;
 
-        // Add optional nutrition information
-        if (nutritionalData.fiber) {
-          frontmatter += `\n- **Fiber:** ${nutritionalData.fiber}g`;
-        }
-        if (nutritionalData.sugars) {
-          frontmatter += `\n- **Sugars:** ${nutritionalData.sugars}g`;
-        }
-        if (nutritionalData.salt) {
-          frontmatter += `\n- **Salt:** ${nutritionalData.salt}g`;
-        }
-
-        // Add a readable micronutrient breakdown if any were resolved.
+        // Add a readable micronutrient breakdown if any were resolved (includes fiber, sugar, salt).
         const microKeysPresent = MICRONUTRIENT_KEYS.filter(
           (k) =>
             micronutrients[k] != null &&

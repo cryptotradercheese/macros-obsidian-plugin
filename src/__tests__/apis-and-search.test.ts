@@ -174,6 +174,86 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
     expect(results).toHaveLength(1);
     expect(results[0].displayDescription).toContain('Calories: 65kcal');
   });
+
+  test('maps Foundation #298 NLEA fat, #269.3 total sugars, #293 AOAC fiber, #316 molybdenum, #324 Vitamin D IU, #959 Vitamin E, #428 Vitamin K', async () => {
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        foods: [
+          {
+            fdcId: 1750351,
+            description: 'Oil, olive, extra light',
+            dataType: 'Foundation',
+            foodNutrients: [
+              {
+                nutrientId: 1085,
+                nutrientName: 'Total fat (NLEA)',
+                nutrientNumber: '298',
+                unitName: 'G',
+                value: 92.9356,
+              },
+              {
+                nutrientId: 2000,
+                nutrientName: 'Sugars, Total',
+                nutrientNumber: '269.3',
+                unitName: 'G',
+                value: 15.8,
+              },
+              {
+                nutrientId: 2033,
+                nutrientName: 'Total dietary fiber (AOAC 2011.25)',
+                nutrientNumber: '293',
+                unitName: 'G',
+                value: 2.02,
+              },
+              {
+                nutrientId: 1102,
+                nutrientName: 'Molybdenum, Mo',
+                nutrientNumber: '316',
+                unitName: 'UG',
+                value: 36.13,
+              },
+              {
+                nutrientId: 1110,
+                nutrientName: 'Vitamin D (D2 + D3), International Units',
+                nutrientNumber: '324',
+                unitName: 'IU',
+                value: 400,
+              },
+              {
+                nutrientId: 2068,
+                nutrientName: 'Vitamin E',
+                nutrientNumber: '959',
+                unitName: 'MG',
+                value: 0.3,
+              },
+              {
+                nutrientId: 1183,
+                nutrientName: 'Vitamin K (Menaquinone-4)',
+                nutrientNumber: '428',
+                unitName: 'UG',
+                value: 3.1,
+              },
+            ],
+          },
+        ],
+        totalHits: 1,
+        currentPage: 1,
+        totalPages: 1,
+      },
+    });
+
+    const results = await searchFoods(mockApp, 'olive oil', 0, 10, 'test-key', ['Foundation']);
+    expect(results).toHaveLength(1);
+    expect(results[0].displayDescription).toContain('Fat: 92.9g');
+    expect(results[0].displayDescription).toContain('Calories: 900kcal'); // Math.round(92.9356*9 + 15.8*4)
+    expect(results[0].micronutrients?.sugar).toBeCloseTo(15.8, 2);
+    expect(results[0].micronutrients?.fiber).toBeCloseTo(2.02, 2);
+    expect(results[0].micronutrients?.molybdenum).toBeCloseTo(36.13, 2);
+    expect(results[0].micronutrients?.vitamin_d).toBeCloseTo(10, 2); // 400 IU * 0.025
+    expect(results[0].micronutrients?.vitamin_e).toBeCloseTo(0.3, 2);
+    expect(results[0].micronutrients?.vitamin_k).toBeCloseTo(3.1, 2);
+  });
 });
 
 describe('Open Food Facts API (src/core/openFoodFacts.ts)', () => {

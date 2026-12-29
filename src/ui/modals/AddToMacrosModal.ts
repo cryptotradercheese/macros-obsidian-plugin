@@ -1,4 +1,4 @@
-import { App, Modal, Notice, TFile, Component } from 'obsidian';
+import { App, Modal, Notice, TFile, Component, Platform } from 'obsidian';
 import { parseGrams, processNutritionalData } from '../../utils';
 import { isPathInFolder } from '../../utils/rename';
 import { MealTemplate } from '../../settings/StorageService';
@@ -87,13 +87,15 @@ export class AddToMacrosModal extends Modal {
       this.filterAndRender('');
       this.updateSelectedItemsDisplay();
 
-      // Auto-focus search input
-      window.setTimeout(() => {
-        if (this.searchInput) {
-          this.searchInput.focus();
-          this.searchInput.setSelectionRange(0, 0);
-        }
-      }, 150);
+      // Auto-focus search input on desktop (skip on mobile to prevent iOS keyboard flash/dismissal)
+      if (!Platform.isMobile) {
+        window.setTimeout(() => {
+          if (this.searchInput && this.searchInput.isConnected) {
+            this.searchInput.focus();
+            this.searchInput.setSelectionRange(0, 0);
+          }
+        }, 150);
+      }
     } catch (error) {
       // Without this guard, any error thrown above (e.g. while loading a
       // malformed meal template) leaves a completely blank modal with no
@@ -572,6 +574,7 @@ export class AddToMacrosModal extends Modal {
     const createMealButton = headerSection.createEl('button', {
       text: '+ ' + t('settings.meals.create'),
       cls: 'create-meal-template-button mod-cta',
+      attr: { type: 'button' },
     });
 
     this.component.registerDomEvent(createMealButton, 'click', () => {
@@ -1065,11 +1068,13 @@ export class AddToMacrosModal extends Modal {
     const cancelButton = buttonContainer.createEl('button', {
       text: t('general.cancel'),
       cls: 'cancel-button',
+      attr: { type: 'button' },
     });
 
     this.confirmButton = buttonContainer.createEl('button', {
       text: t('meals.addTo.addSelectedItems'),
       cls: 'confirm-button disabled',
+      attr: { type: 'button' },
     });
 
     (this.confirmButton as HTMLButtonElement).disabled = true;

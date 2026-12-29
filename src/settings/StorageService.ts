@@ -1330,6 +1330,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
       .addButton((btn) => {
         btn.setButtonText(t('settings.meals.addButton')).onClick((evt) => {
           evt.preventDefault();
+          evt.stopPropagation();
           new AddMealTemplateModal(this.plugin).open();
         });
       });
@@ -1351,6 +1352,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
               .setCta()
               .onClick((evt) => {
                 evt.preventDefault();
+                evt.stopPropagation();
                 new EditMealTemplateModal(this.plugin, meal).open();
               });
           })

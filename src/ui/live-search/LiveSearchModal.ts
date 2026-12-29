@@ -1329,6 +1329,19 @@ export class LiveFoodSearchModal extends Modal {
         }
       }
     }
+    // Merge optional Open Food Facts fiber/sugar/salt into micronutrients so all
+    // tracked nutrients flow through the single canonical MICRONUTRIENT_KEYS loop.
+    const mergeOptionalMicro = (key: string, raw?: number | string) => {
+      if (micronutrients[key] != null || raw == null) return;
+      const parsed = typeof raw === 'number' ? raw : parseFloat(raw);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        micronutrients[key] = parsed;
+      }
+    };
+    mergeOptionalMicro('fiber', fiber);
+    mergeOptionalMicro('sugar', sugars);
+    mergeOptionalMicro('salt', salt);
+
     // Source values are per 100g; rescale to the stored serving size so they
     // match the macros and the scaling done by extractMicronutrients().
     if (Object.keys(micronutrients).length > 0 && servingSize !== 100) {
@@ -1355,7 +1368,7 @@ carbs: ${carbs}
 serving_size: ${servingSize}g${defaultServing ? `\ndefault_serving_size: ${defaultServing}g` : ''}
 source: ${food.source}`;
 
-    // Track emitted frontmatter keys to prevent duplicate YAML keys (e.g. `fiber`)
+    // Track emitted frontmatter keys to prevent duplicate YAML keys
     const emittedKeys = new Set<string>([
       'calories',
       'protein',
@@ -1375,19 +1388,6 @@ source: ${food.source}`;
           ? String((food.raw as Record<string, string>).code)
           : '';
       frontmatter += `\noff_code: ${JSON.stringify(offCode)}`;
-
-      if (fiber && micronutrients.fiber == null) {
-        frontmatter += `\nfiber: ${fiber}`;
-        emittedKeys.add('fiber');
-      }
-      if (sugars && micronutrients.sugar == null) {
-        frontmatter += `\nsugars: ${sugars}`;
-        emittedKeys.add('sugars');
-      }
-      if (salt) {
-        frontmatter += `\nsalt: ${salt}`;
-        emittedKeys.add('salt');
-      }
     }
 
     if (food.brandName) frontmatter += `\nbrand: ${JSON.stringify(food.brandName)}`;
@@ -1418,11 +1418,7 @@ ${food.description}
 - **Fat:** ${fat}g
 - **Carbohydrates:** ${carbs}g`;
 
-    if (fiber) frontmatter += `\n- **Fiber:** ${fiber}g`;
-    if (sugars) frontmatter += `\n- **Sugars:** ${sugars}g`;
-    if (salt) frontmatter += `\n- **Salt:** ${salt}g`;
-
-    // Readable micronutrient breakdown for any nutrients that were resolved.
+    // Readable micronutrient breakdown for any nutrients that were resolved (includes fiber, sugar, salt).
     const microKeysPresent = MICRONUTRIENT_KEYS.filter(
       (k) =>
         micronutrients[k] != null && Number.isFinite(micronutrients[k]) && micronutrients[k] !== 0
