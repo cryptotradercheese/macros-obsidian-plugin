@@ -1,6 +1,5 @@
 import MacrosPlugin from '../../../main';
-import { Group, MacroRow } from '../../../utils';
-import { parseGrams } from '../../../utils';
+import { Group, MacroRow, parseMacroFoodLine } from '../../../utils';
 import { processFoodItem } from '../macrosUtils';
 import { t } from '../../../lang/I18nManager';
 
@@ -23,8 +22,8 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // Skip empty lines or invalid content
-    if (!line || line.trim() === '') {
+    // Skip empty lines, invalid content, or stray id: directive lines
+    if (!line || line.trim() === '' || line.trim().toLowerCase().startsWith('id:')) {
       continue;
     }
 
@@ -86,14 +85,7 @@ function extractFoodName(line: string): string {
   if (!line || line.trim() === '') {
     return '';
   }
-
-  if (line.includes(':')) {
-    const parts = line.split(':');
-    if (parts.length > 0) {
-      return parts[0].trim();
-    }
-  }
-  return line.trim();
+  return parseMacroFoodLine(line).foodQuery;
 }
 
 /**
@@ -126,15 +118,7 @@ export function processMealLineWithBullets(
   while (currentIndex < lines.length && lines[currentIndex].trim().startsWith('-')) {
     const bulletLine = lines[currentIndex].trim();
     const itemText = bulletLine.substring(1).trim(); // Remove the bullet
-
-    let foodQuery = itemText;
-    let specifiedQuantity: number | null = null;
-
-    if (itemText.includes(':')) {
-      const parts = itemText.split(':').map((s) => s.trim());
-      foodQuery = parts[0];
-      specifiedQuantity = parseGrams(parts[1]);
-    }
+    const { foodQuery, specifiedQuantity } = parseMacroFoodLine(itemText);
 
     const row = processFoodItem(plugin, foodQuery, specifiedQuantity);
     if (row) {
@@ -166,11 +150,13 @@ export function processGroupLineWithBullets(
 ): Group | null {
   const groupLine = lines[groupLineIndex];
 
-  // Extract group name (handle potential comments)
+  // Extract clean group name (strip both // comments and @HH:MM timestamps)
   let groupName = groupLine.substring(6).trim(); // Remove 'group:' prefix
-  if (groupName.includes(' //')) {
-    groupName = groupName.split(' //')[0].trim();
+  const commentIdx = groupName.indexOf('//');
+  if (commentIdx !== -1) {
+    groupName = groupName.substring(0, commentIdx).trim();
   }
+  groupName = groupName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
 
   const group: Group = {
     name: groupName,
@@ -185,15 +171,7 @@ export function processGroupLineWithBullets(
   while (currentIndex < lines.length && lines[currentIndex].trim().startsWith('-')) {
     const bulletLine = lines[currentIndex].trim();
     const itemText = bulletLine.substring(1).trim(); // Remove the bullet
-
-    let foodQuery = itemText;
-    let specifiedQuantity: number | null = null;
-
-    if (itemText.includes(':')) {
-      const parts = itemText.split(':').map((s) => s.trim());
-      foodQuery = parts[0];
-      specifiedQuantity = parseGrams(parts[1]);
-    }
+    const { foodQuery, specifiedQuantity } = parseMacroFoodLine(itemText);
 
     const row = processFoodItem(plugin, foodQuery, specifiedQuantity);
     if (row) {
@@ -217,14 +195,7 @@ export function processGroupLineWithBullets(
  * @returns MacroRow object or null if food not found
  */
 export function processItemLine(line: string, plugin: MacrosPlugin): MacroRow | null {
-  let foodQuery = line;
-  let specifiedQuantity: number | null = null;
-
-  if (line.includes(':')) {
-    const parts = line.split(':').map((s) => s.trim());
-    foodQuery = parts[0];
-    specifiedQuantity = parseGrams(parts[1]);
-  }
+  const { foodQuery, specifiedQuantity } = parseMacroFoodLine(line);
 
   const row = processFoodItem(plugin, foodQuery, specifiedQuantity);
   if (row) {

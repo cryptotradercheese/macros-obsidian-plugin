@@ -102,7 +102,7 @@ export class ToleranceModal extends Modal {
       },
     ];
 
-    let selectedSeverity: '🔴' | '🟠' | '🟡' = this.currentTolerance?.severity || null;
+    let selectedSeverity: '🔴' | '🟠' | '🟡' = this.currentTolerance?.severity || '🟡';
 
     severities.forEach(({ value, label, description }) => {
       const optionContainer = severityOptions.createDiv({ cls: 'tolerance-severity-option' });
@@ -212,6 +212,11 @@ export class ToleranceModal extends Modal {
 
       if (symptoms.length > 200) {
         new Notice(t('tolerances.symptomsTooLong'));
+        return;
+      }
+
+      if (!selectedSeverity) {
+        new Notice(t('tolerances.severityLabel'));
         return;
       }
 

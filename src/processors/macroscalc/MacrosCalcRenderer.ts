@@ -36,6 +36,8 @@ interface ChartReference {
 }
 
 export class MacrosCalcRenderer {
+  private static instanceCounter = 0;
+  private instanceId: number;
   private plugin: MacrosPlugin;
   public el: HTMLElement;
   private ids: string[];
@@ -53,6 +55,7 @@ export class MacrosCalcRenderer {
   private lastBreakdownData: CalcBreakdown[] = [];
 
   constructor(plugin: MacrosPlugin, el: HTMLElement, ids: string[]) {
+    this.instanceId = ++MacrosCalcRenderer.instanceCounter;
     this.plugin = plugin;
     this.el = el;
     this.ids = ids;
@@ -74,19 +77,29 @@ export class MacrosCalcRenderer {
   }
 
   private loadMetricsConfig(): void {
-    // Get saved configs from plugin settings
-    const savedConfigs = this.plugin.settings.macroscalcMetricsConfigs || [];
+    const savedConfigs = this.plugin.settings.macroscalcMetricsConfigs;
+    const registry = MetricsRegistry.getInstance();
+    const allMetrics = registry.getAll();
 
-    // If no saved configs, use defaults
-    if (savedConfigs.length === 0) {
-      const registry = MetricsRegistry.getInstance();
-      this.metricsConfigs = registry.getAll().map((metric) => ({
+    if (!Array.isArray(savedConfigs) || savedConfigs.length === 0) {
+      this.metricsConfigs = allMetrics.map((metric) => ({
         id: metric.id,
         enabled: metric.defaultEnabled,
         settings: metric.getConfigUI?.()?.getDefaultConfig() || {},
       }));
     } else {
-      this.metricsConfigs = savedConfigs;
+      // Preserve saved configs (including disabled metrics with their settings)
+      // and append any newly added built-in metrics with their defaultEnabled state.
+      const byId = new Map(savedConfigs.map((c) => [c.id, c]));
+      this.metricsConfigs = allMetrics.map((metric) => {
+        const saved = byId.get(metric.id);
+        if (saved) return saved;
+        return {
+          id: metric.id,
+          enabled: metric.defaultEnabled,
+          settings: metric.getConfigUI?.()?.getDefaultConfig() || {},
+        };
+      });
     }
   }
 
@@ -131,61 +144,64 @@ export class MacrosCalcRenderer {
   }
 
   async render(aggregate: MacroTotals, breakdown: CalcBreakdown[]): Promise<void> {
-    // Always force fresh data fetch if needed
-    if (this.needsDataRefresh) {
+    // Reload metric configs in case another block edited global settings
+    this.loadMetricsConfig();
+
+    // Capture refresh flag BEFORE resetting so recalculation actually runs!
+    const wasRefreshNeeded = this.needsDataRefresh;
+
+    if (wasRefreshNeeded) {
       this.plugin.logger.debug('MacrosCalc refresh triggered - reloading all data');
 
       for (const id of this.ids) {
-        if (this.plugin.macroService.macroTables.has(id)) {
-          this.plugin.macroService.macroTables.delete(id);
-        }
+        this.plugin.macroService.macroTables.delete(id);
 
-        this.plugin.logger.debug(`MacrosCalc reloading data for ${id}`);
         const allLines = await this.plugin.dataManager.getFullMacrosData(id);
-
         if (allLines && allLines.length > 0) {
-          this.plugin.logger.debug(
-            `MacrosCalc loaded ${allLines.length} lines for ${id} (including bullet points)`
-          );
           this.plugin.macroService.macroTables.set(id, allLines);
-        } else {
-          this.plugin.logger.debug(`No data found for ID ${id}`);
         }
       }
 
       this.needsDataRefresh = false;
     }
 
-    // Always recalculate the aggregate and breakdown using the fixed calculator
-    // But only if we don't already have cached totals (for display-only refreshes)
     let finalAggregate = aggregate;
     let finalBreakdown = breakdown;
 
     if (
-      this.needsDataRefresh ||
+      wasRefreshNeeded ||
       !this.lastCalculatedTotals ||
       this.lastCalculatedTotals.calories === 0
     ) {
       const { aggregate: freshAggregate, breakdown: freshBreakdown } =
         await processNutritionalDataFromLines(this.plugin, this.ids);
 
-      this.plugin.logger.debug('MacrosCalc using fresh calculations:', {
-        aggregate: freshAggregate,
-        breakdown: freshBreakdown,
-      });
-
-      // Cache the calculations for metrics
       this.lastCalculatedTotals = freshAggregate;
       this.lastBreakdownData = freshBreakdown;
 
       finalAggregate = freshAggregate;
       finalBreakdown = freshBreakdown;
     } else {
-      // Use cached data for display-only refreshes
       finalAggregate = this.lastCalculatedTotals;
       finalBreakdown = this.lastBreakdownData;
-      this.plugin.logger.debug('MacrosCalc using cached calculations for display refresh');
     }
+
+    // Apply active sort order to breakdown so sort indicators match rendered rows
+    if (this.sortConfig.column) {
+      const col = this.sortConfig.column;
+      const asc = this.sortConfig.ascending ? 1 : -1;
+      finalBreakdown = [...finalBreakdown].sort((a, b) => {
+        if (col === t('table.headers.calories'))
+          return (a.totals.calories - b.totals.calories) * asc;
+        if (col === t('table.headers.protein')) return (a.totals.protein - b.totals.protein) * asc;
+        if (col === t('table.headers.fat')) return (a.totals.fat - b.totals.fat) * asc;
+        if (col === t('table.headers.carbs')) return (a.totals.carbs - b.totals.carbs) * asc;
+        return 0;
+      });
+    }
+
+    // Destroy previous charts & resize handlers before rebuilding DOM
+    this.destroyCharts();
 
     // Get display options
     const displayOptions = this.getDisplayOptions();
@@ -437,12 +453,15 @@ export class MacrosCalcRenderer {
   }
 
   private renderCustomMetrics(container: HTMLElement, totals: MacroTotals): void {
-    // Create metrics data with configs included
+    // Derive dateIds from logged entries in breakdown so unlogged days don't skew averages
+    const loggedDateIds = this.lastBreakdownData
+      .map((item) => item.id)
+      .filter((id) => /^\d{4}-\d{2}-\d{2}$/.test(id));
     const metricsData: MetricData & { configs?: MetricConfig[] } = {
       id: this.ids.join(','),
       totals,
       breakdown: this.lastBreakdownData,
-      dateIds: this.ids.filter((id) => /^\d{4}-\d{2}-\d{2}$/.test(id)),
+      dateIds: loggedDateIds,
       targets: {
         calories: this.plugin.settings.dailyCaloriesTarget,
         protein: this.plugin.settings.dailyProteinTarget,
@@ -583,8 +602,8 @@ export class MacrosCalcRenderer {
       this.metricsConfigs = newConfigs;
       this.saveMetricsConfig();
 
-      // Force a complete re-render instead of just refreshing the dashboard
-      this.forceCompleteRerender();
+      // Refresh ALL macroscalc blocks globally (not just this instance)
+      void this.plugin.refreshManager.refreshAllMacroscalc();
     });
     modal.open();
   }
@@ -666,7 +685,7 @@ export class MacrosCalcRenderer {
       const lastDate = dates[dates.length - 1];
 
       // Format dates nicely
-      const formatDate = (date: Date): string => {
+      const formatDate = (date: Date, includeYear = true): string => {
         const months = [
           'January',
           'February',
@@ -687,23 +706,23 @@ export class MacrosCalcRenderer {
         const year = date.getFullYear();
 
         // If same year as last date, omit year from first date
-        if (firstDate !== lastDate && firstDate.getFullYear() === lastDate.getFullYear()) {
-          return `${month} ${day}`;
+        if (includeYear) {
+          return `${month} ${day}, ${year}`;
         }
-        return `${month} ${day}, ${year}`;
+        return `${month} ${day}`;
       };
 
       // Special case: single date
       if (dates.length === 1) {
         return t('calculator.summarySingleDate', {
-          date: formatDate(firstDate),
+          date: formatDate(firstDate, true),
         });
       }
 
       // Special case: same date (shouldn't happen but handle it)
       if (firstDate.getTime() === lastDate.getTime()) {
         return t('calculator.summarySingleDate', {
-          date: formatDate(firstDate),
+          date: formatDate(firstDate, true),
         });
       }
 
@@ -735,10 +754,11 @@ export class MacrosCalcRenderer {
         });
       }
 
-      // Different months or years
+      // Different months or years: omit year on firstDate only when same year, always include year on lastDate
+      const sameYear = firstDate.getFullYear() === lastDate.getFullYear();
       return t('calculator.summaryDateRange', {
-        startDate: formatDate(firstDate),
-        endDate: formatDate(lastDate),
+        startDate: formatDate(firstDate, !sameYear),
+        endDate: formatDate(lastDate, true),
       });
     } else {
       // Mixed IDs or non-date IDs - use the original logic
@@ -862,7 +882,8 @@ export class MacrosCalcRenderer {
       caloriesCell.textContent = formatCalories(item.totals.calories);
     }
 
-    const caloriePercentage = (item.totals.calories / aggregate.calories) * 100;
+    const caloriePercentage =
+      aggregate.calories > 0 ? (item.totals.calories / aggregate.calories) * 100 : 0;
     ProgressBarFactory.createMacroProgressBar(
       caloriesCell,
       caloriePercentage,
@@ -1567,7 +1588,7 @@ export class MacrosCalcRenderer {
       chartCanvas.width = 800;
       chartCanvas.height = 300;
 
-      const chartId = `macroscalc-${this.ids.join('-')}-chart`;
+      const chartId = `macroscalc-${this.ids.join('-')}-${this.instanceId}-chart`;
       chartCanvas.id = chartId;
 
       const ctx = chartCanvas.getContext('2d');
@@ -1655,19 +1676,15 @@ export class MacrosCalcRenderer {
             tooltip: {
               callbacks: {
                 label: function (context: import('chart.js').TooltipItem<'line'>) {
-                  let value = context.parsed.y.toFixed(1);
-                  let unit = '';
+                  // Note: calorieData is already converted to kJ when isKjUnit is true,
+                  // so DO NOT call convertEnergyUnit() a second time here!
+                  const value = context.parsed.y.toFixed(1);
                   const isCalorieDataset = context.dataset.yAxisID === 'y1';
-
-                  if (isCalorieDataset && isKjUnit) {
-                    const kjValue = convertEnergyUnit(context.parsed.y, 'kcal', 'kJ');
-                    value = kjValue.toFixed(1);
-                    unit = t('units.kj');
-                  } else if (isCalorieDataset) {
-                    unit = t('units.kcal');
-                  } else {
-                    unit = t('units.grams');
-                  }
+                  const unit = isCalorieDataset
+                    ? isKjUnit
+                      ? t('units.kj')
+                      : t('units.kcal')
+                    : t('units.grams');
 
                   return `${context.dataset.label}: ${value} ${unit}`;
                 },

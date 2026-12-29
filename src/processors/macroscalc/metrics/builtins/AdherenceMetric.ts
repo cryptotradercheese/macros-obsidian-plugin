@@ -2,6 +2,8 @@ import { MacroscalcMetric, MetricValue, MetricData, MetricConfig } from '../Metr
 import { MetricsCalculator } from '../MetricsCalculator';
 import { Setting } from 'obsidian';
 import { t } from '../../../../lang/I18nManager';
+import { getCurrentEnergyUnitString } from '../../../../utils/formatters';
+import { convertEnergyUnit } from '../../../../utils/energyUtils';
 
 export class AdherenceMetric implements MacroscalcMetric {
   id = 'adherence';
@@ -155,27 +157,27 @@ export class AdherenceMetric implements MacroscalcMetric {
       config.carbsTolerance
     );
 
-    // Calculate current streaks for all macros WITH TOLERANCE
+    // Calculate current streaks for all macros WITH TOLERANCE & consecutive-day check
     const calorieStreak = MetricsCalculator.calculateStreak(
-      sortedData.map((item) => ({ value: item.calories })),
+      sortedData.map((item) => ({ date: item.date, value: item.calories })),
       targets.calories,
       config.calorieTolerance
     );
 
     const proteinStreak = MetricsCalculator.calculateStreak(
-      sortedData.map((item) => ({ value: item.protein })),
+      sortedData.map((item) => ({ date: item.date, value: item.protein })),
       targets.protein,
       config.proteinTolerance
     );
 
     const fatStreak = MetricsCalculator.calculateStreak(
-      sortedData.map((item) => ({ value: item.fat })),
+      sortedData.map((item) => ({ date: item.date, value: item.fat })),
       targets.fat,
       config.fatTolerance
     );
 
     const carbsStreak = MetricsCalculator.calculateStreak(
-      sortedData.map((item) => ({ value: item.carbs })),
+      sortedData.map((item) => ({ date: item.date, value: item.carbs })),
       targets.carbs,
       config.carbsTolerance
     );
@@ -205,6 +207,12 @@ export class AdherenceMetric implements MacroscalcMetric {
       config.carbsTolerance
     );
 
+    const isKj = getCurrentEnergyUnitString() === 'kJ';
+    const calorieTargetDisplay = isKj
+      ? `${Math.round(convertEnergyUnit(targets.calories, 'kcal', 'kJ'))} ${t('units.kj')}`
+      : targets.calories.toString();
+    const normalizeKjTooltip = (msg: string) => (isKj ? msg.replace(/\s*kcal\b/gi, '') : msg);
+
     // Add adherence metrics
     results.push({
       label: t('metrics.adherence.calorieAdherence'),
@@ -212,12 +220,14 @@ export class AdherenceMetric implements MacroscalcMetric {
       subtext: t('metrics.adherence.withinTolerance', {
         tolerance: config.calorieTolerance.toString(),
       }),
-      tooltip: t('metrics.adherence.calorieAdherenceTooltip', {
-        percent: MetricsCalculator.formatValue(calorieAdherence, 1),
-        tolerance: config.calorieTolerance.toString(),
-        target: targets.calories.toString(),
-        days: breakdown.length.toString(),
-      }),
+      tooltip: normalizeKjTooltip(
+        t('metrics.adherence.calorieAdherenceTooltip', {
+          percent: MetricsCalculator.formatValue(calorieAdherence, 1),
+          tolerance: config.calorieTolerance.toString(),
+          target: calorieTargetDisplay,
+          days: breakdown.length.toString(),
+        })
+      ),
     });
 
     results.push({
@@ -267,11 +277,13 @@ export class AdherenceMetric implements MacroscalcMetric {
       label: t('metrics.adherence.calorieStreak'),
       value: calorieStreak.toString(),
       subtext: calorieStreak === 1 ? t('metrics.adherence.day') : t('metrics.adherence.days'),
-      tooltip: t('metrics.adherence.calorieStreakTooltipWithTolerance', {
-        streak: calorieStreak.toString(),
-        target: targets.calories.toString(),
-        tolerance: config.calorieTolerance.toString(),
-      }),
+      tooltip: normalizeKjTooltip(
+        t('metrics.adherence.calorieStreakTooltipWithTolerance', {
+          streak: calorieStreak.toString(),
+          target: calorieTargetDisplay,
+          tolerance: config.calorieTolerance.toString(),
+        })
+      ),
     });
 
     results.push({
@@ -326,19 +338,23 @@ export class AdherenceMetric implements MacroscalcMetric {
         longestCalorieStreak.length > 0 &&
         longestCalorieStreak.startDate &&
         longestCalorieStreak.endDate
-          ? t('metrics.adherence.longestCalorieStreakTooltip', {
-              streak: longestCalorieStreak.length.toString(),
-              target: targets.calories.toString(),
-              tolerance: config.calorieTolerance.toString(),
-              dateRange: MetricsCalculator.formatDateRange(
-                longestCalorieStreak.startDate,
-                longestCalorieStreak.endDate
-              ),
-            })
-          : t('metrics.adherence.noStreakTooltip', {
-              target: targets.calories.toString(),
-              tolerance: config.calorieTolerance.toString(),
-            }),
+          ? normalizeKjTooltip(
+              t('metrics.adherence.longestCalorieStreakTooltip', {
+                streak: longestCalorieStreak.length.toString(),
+                target: calorieTargetDisplay,
+                tolerance: config.calorieTolerance.toString(),
+                dateRange: MetricsCalculator.formatDateRange(
+                  longestCalorieStreak.startDate,
+                  longestCalorieStreak.endDate
+                ),
+              })
+            )
+          : normalizeKjTooltip(
+              t('metrics.adherence.noStreakTooltip', {
+                target: calorieTargetDisplay,
+                tolerance: config.calorieTolerance.toString(),
+              })
+            ),
     });
 
     results.push({

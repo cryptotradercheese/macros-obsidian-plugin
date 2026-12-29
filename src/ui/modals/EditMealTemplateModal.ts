@@ -1,5 +1,6 @@
-import { Modal, Notice, normalizePath, Component } from 'obsidian';
+import { Modal, Notice, Component } from 'obsidian';
 import { parseGrams, processNutritionalData } from '../../utils';
+import { isPathInFolder } from '../../utils/rename';
 import { MealTemplate } from '../../settings/StorageService';
 import MacrosPlugin from '../../main';
 import { CustomServingSizeModal } from './CustomServingSizeModal';
@@ -31,7 +32,8 @@ export class EditMealTemplateModal extends Modal {
   private selectedItemsContainer: HTMLElement;
   private saveButton: HTMLElement;
 
-  // Data
+  // Data (edit a working copy so Cancel reverts cleanly without persisting partial edits)
+  private workingItems: string[] = [];
   private allFoods: FoodItemData[] = [];
   private filteredFoods: FoodItemData[] = [];
 
@@ -39,6 +41,7 @@ export class EditMealTemplateModal extends Modal {
     super(plugin.app);
     this.plugin = plugin;
     this.meal = meal;
+    this.workingItems = [...meal.items];
     this.component = new Component();
   }
 
@@ -62,24 +65,27 @@ export class EditMealTemplateModal extends Modal {
   }
 
   private async loadData(): Promise<void> {
-    // Load all food items
-    const folder = normalizePath(this.plugin.settings.storageFolder);
-    const fileList = this.app.vault.getFiles().filter((f) => f.path.startsWith(folder));
+    // Load all markdown food items strictly inside storageFolder
+    const folder = this.plugin.settings.storageFolder;
+    const fileList = this.app.vault
+      .getMarkdownFiles()
+      .filter((f) => isPathInFolder(f.path, folder));
 
     this.allFoods = await Promise.all(
       fileList.map(async (file): Promise<FoodItemData> => {
-        const name = file.name.replace(/\.md$/, '');
+        const name = file.basename;
         const nutrition = processNutritionalData(this.app, file);
 
-        // Check if this food is already in the meal template
-        const existingItem = this.meal.items.find((item) => {
+        // Check if this food is already in the meal template working copy
+        const existingItem = this.workingItems.find((item) => {
           const itemName = item.includes(':') ? item.split(':')[0].trim() : item.trim();
           return itemName.toLowerCase() === name.toLowerCase();
         });
 
         let customServing: number | undefined;
         if (existingItem && existingItem.includes(':')) {
-          customServing = parseGrams(existingItem.split(':')[1]);
+          const parsed = parseGrams(existingItem.split(':')[1]);
+          if (Number.isFinite(parsed) && parsed > 0) customServing = parsed;
         }
 
         return {
@@ -282,24 +288,27 @@ export class EditMealTemplateModal extends Modal {
       return;
     }
 
-    const defaultServing = parseGrams(food.nutrition.serving);
+    const parsedDefault = parseGrams(food.nutrition.serving);
+    const defaultServing =
+      Number.isFinite(parsedDefault) && parsedDefault > 0 ? parsedDefault : 100;
 
     new CustomServingSizeModal(
       this.app,
       food.name,
       defaultServing,
       async (customServing: number) => {
-        // Update the food item
         food.isSelected = true;
         food.customServing = customServing;
 
-        // Add to meal template
+        // Mutate workingItems only; commit to this.meal.items on Save
         const itemString = `${food.name}:${customServing}g`;
-        this.meal.items.push(itemString);
+        this.workingItems = this.workingItems.filter((item) => {
+          const itemName = item.includes(':') ? item.split(':')[0].trim() : item.trim();
+          return itemName.toLowerCase() !== food.name.toLowerCase();
+        });
+        this.workingItems.push(itemString);
 
-        await this.plugin.saveSettings();
         this.updateUI();
-
         new Notice(t('notifications.itemsAdded', { count: '1' }));
       },
       this.plugin
@@ -307,49 +316,48 @@ export class EditMealTemplateModal extends Modal {
   }
 
   private async removeFood(food: FoodItemData): Promise<void> {
-    // Update the food item
     food.isSelected = false;
     food.customServing = undefined;
 
-    // Remove from meal template
-    this.meal.items = this.meal.items.filter((item) => {
+    this.workingItems = this.workingItems.filter((item) => {
       const itemName = item.includes(':') ? item.split(':')[0].trim() : item.trim();
       return itemName.toLowerCase() !== food.name.toLowerCase();
     });
 
-    await this.plugin.saveSettings();
     this.updateUI();
-
     new Notice(`${t('general.remove')} ${food.name}`);
   }
 
   private async editFoodServing(food: FoodItemData): Promise<void> {
-    if (!food.nutrition || !food.customServing) return;
+    if (!food.nutrition) return;
+
+    const parsedBase = parseGrams(food.nutrition.serving);
+    const currentServing =
+      food.customServing ?? (Number.isFinite(parsedBase) && parsedBase > 0 ? parsedBase : 100);
 
     new CustomServingSizeModal(
       this.app,
       food.name,
-      food.customServing,
+      currentServing,
       async (newServing: number) => {
-        // Update the food item
         food.customServing = newServing;
 
-        // Update meal template
-        const itemIndex = this.meal.items.findIndex((item) => {
+        const itemIndex = this.workingItems.findIndex((item) => {
           const itemName = item.includes(':') ? item.split(':')[0].trim() : item.trim();
           return itemName.toLowerCase() === food.name.toLowerCase();
         });
 
         if (itemIndex !== -1) {
-          this.meal.items[itemIndex] = `${food.name}:${newServing}g`;
+          this.workingItems[itemIndex] = `${food.name}:${newServing}g`;
+        } else {
+          this.workingItems.push(`${food.name}:${newServing}g`);
         }
 
-        await this.plugin.saveSettings();
         this.updateUI();
-
         new Notice(t('general.success'));
       },
-      this.plugin
+      this.plugin,
+      false
     ).open();
   }
 
@@ -432,6 +440,7 @@ export class EditMealTemplateModal extends Modal {
     });
 
     this.component.registerDomEvent(this.saveButton, 'click', async () => {
+      this.meal.items = [...this.workingItems];
       await this.plugin.saveSettings();
       new Notice(t('notifications.mealTemplateUpdated', { name: this.meal.name }));
       this.close();

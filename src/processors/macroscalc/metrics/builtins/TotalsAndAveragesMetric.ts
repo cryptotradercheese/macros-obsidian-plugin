@@ -18,8 +18,14 @@ export class TotalsAndAveragesMetric implements MacroscalcMetric {
 
     if (breakdown.length === 0) return results;
 
-    const range = MetricsCalculator.calculateDateRange(dateIds);
-    const dayCount = range?.dayCount || breakdown.length;
+    const loggedDateIds = breakdown
+      .map((item) => item.id)
+      .filter((id) => /^\d{4}-\d{2}-\d{2}$/.test(id));
+    const range = MetricsCalculator.calculateDateRange(
+      loggedDateIds.length > 0 ? loggedDateIds : dateIds
+    );
+    // Always divide by the number of logged entries (breakdown.length) so unlogged days don't skew averages
+    const dayCount = breakdown.length;
 
     // Use the totals directly (this is the aggregate)
     const aggregateTotals = totals;

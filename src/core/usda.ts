@@ -69,6 +69,7 @@ export interface UsdaFoodResult {
   fdcId: number;
   description: string;
   brandName?: string;
+  gtinUpc?: string;
   gramsServing: number;
   displayDescription: string;
   dataType: string;
@@ -93,6 +94,7 @@ interface UsdaFood {
   dataType: string;
   brandOwner?: string;
   brandName?: string;
+  gtinUpc?: string;
   ingredients?: string;
   servingSize?: number;
   servingSizeUnit?: string;
@@ -132,20 +134,21 @@ export async function searchFoods(
   query: string,
   page: number,
   pageSize: number,
-  apiKey: string
+  apiKey: string,
+  dataTypes?: string[]
 ): Promise<UsdaFoodResult[]> {
   try {
     // USDA FDC API endpoint
     const baseUrl = 'https://api.nal.usda.gov/fdc/v1/foods/search';
 
-    // Strategy: Search Foundation foods first, then supplement with others
+    // Strategy: Search requested data types (or Foundation > SR Legacy > Branded)
     const searchQuery = query.trim();
 
     const buildBody = (dataType: string, size: number) => ({
       query: searchQuery,
       dataType: [dataType],
       pageSize: Math.min(size, 50),
-      pageNumber: page,
+      pageNumber: page + 1, // USDA FDC API is 1-based; callers pass 0-based page
       requireAllWords: false,
     });
 
@@ -169,20 +172,29 @@ export async function searchFoods(
       return [];
     };
 
-    // Fetch all data types concurrently for speed, then combine in priority
-    // order (Foundation > SR Legacy > Branded) and de-duplicate by fdcId.
-    const [foundation, srLegacy, branded] = await Promise.all([
-      fetchType('Foundation', Math.min(pageSize, 50)),
-      fetchType('SR Legacy', Math.min(pageSize, 25)),
-      fetchType('Branded', Math.min(pageSize, 25)),
-    ]);
+    const requestedTypes =
+      dataTypes && dataTypes.length > 0 ? dataTypes : ['Foundation', 'SR Legacy', 'Branded'];
+
+    const typeResults = await Promise.all(
+      requestedTypes.map((dt) => {
+        const size =
+          requestedTypes.length === 1
+            ? Math.min(pageSize, 50)
+            : dt === 'Foundation'
+              ? Math.min(pageSize, 50)
+              : Math.min(pageSize, 25);
+        return fetchType(dt, size);
+      })
+    );
 
     const seen = new Set<number>();
     const allResults: UsdaFoodResult[] = [];
-    for (const item of [...foundation, ...srLegacy, ...branded]) {
-      if (seen.has(item.fdcId)) continue;
-      seen.add(item.fdcId);
-      allResults.push(item);
+    for (const batch of typeResults) {
+      for (const item of batch) {
+        if (seen.has(item.fdcId)) continue;
+        seen.add(item.fdcId);
+        allResults.push(item);
+      }
     }
 
     return allResults.slice(0, pageSize);
@@ -212,6 +224,7 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
       fdcId: food.fdcId,
       description: food.description,
       brandName: food.brandOwner || food.brandName,
+      gtinUpc: food.gtinUpc,
       gramsServing,
       displayDescription,
       dataType: food.dataType,
@@ -227,31 +240,17 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
 }
 
 /**
- * Compute the factor needed to express a food's nutrient values per 100g.
- * Foundation and SR Legacy foods are already per 100g; branded foods may use a
- * label serving size and are scaled accordingly. Mirrors the logic used by
- * `createDisplayDescription` so macros and micronutrients stay consistent.
- */
-function getUsdaPer100gScaleFactor(food: UsdaFood): number {
-  if (food.dataType === 'Branded' && food.servingSize && food.servingSizeUnit) {
-    const servingGrams = convertToGrams(food.servingSize, food.servingSizeUnit);
-    if (servingGrams && servingGrams > 0 && servingGrams !== 100) {
-      return 100 / servingGrams;
-    }
-  }
-  return 1;
-}
-
-/**
  * Extract canonical micronutrient amounts (per 100g) from a USDA food's
  * detailed `foodNutrients` list.
+ *
+ * Note: USDA FoodData Central `/fdc/v1/foods/search` already normalizes
+ * `foodNutrients` per 100g (or 100ml) across all dataTypes, including Branded.
  */
 function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | undefined {
   if (!Array.isArray(food.foodNutrients) || food.foodNutrients.length === 0) {
     return undefined;
   }
 
-  const scaleFactor = getUsdaPer100gScaleFactor(food);
   const result: Record<string, number> = {};
   // Track which USDA nutrient number populated each key so a preferred source
   // (e.g. Folate DFE) can override a less specific one (Folate total).
@@ -273,11 +272,7 @@ function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | und
       }
     }
 
-    const converted = toCanonicalMicronutrient(
-      key,
-      nutrient.value * scaleFactor,
-      nutrient.unitName || ''
-    );
+    const converted = toCanonicalMicronutrient(key, nutrient.value, nutrient.unitName || '');
     if (converted == null) continue;
 
     result[key] = converted;
@@ -304,53 +299,94 @@ function createDisplayDescription(food: UsdaFood, _gramsServing: number): string
     let fat = 0;
     let carbs = 0;
 
-    // Try label nutrients first (more accurate for branded foods)
+    // Try label nutrients first (which are per serving for branded foods);
+    // fall back to foodNutrients (which USDA already returns per 100g).
+    let usedLabelNutrients = false;
     if (food.labelNutrients) {
+      usedLabelNutrients = true;
       calories = food.labelNutrients.calories?.value || 0;
       protein = food.labelNutrients.protein?.value || 0;
       fat = food.labelNutrients.fat?.value || 0;
       carbs = food.labelNutrients.carbohydrates?.value || 0;
     } else if (food.foodNutrients) {
-      // Fall back to detailed nutrients with enhanced mapping
+      // Fall back to detailed nutrients (already per 100g in USDA FDC API).
+      // USDA Foundation Foods often report Energy under 957/958 (Atwater kcal)
+      // or 268 (kJ) instead of 208 (kcal).
+      let calories208: number | null = null;
+      let calories957: number | null = null;
+      let calories958: number | null = null;
+      let caloriesKj: number | null = null;
+
       for (const nutrient of food.foodNutrients) {
+        const unitLower = (nutrient.unitName || '').toLowerCase();
         switch (nutrient.nutrientNumber) {
           case '208': // Energy (kcal)
-            if (nutrient.unitName.toLowerCase() === 'kcal') {
-              calories = nutrient.value;
+            if (unitLower === 'kcal') {
+              calories208 = nutrient.value;
+            } else if (unitLower === 'kj' && caloriesKj === null) {
+              caloriesKj = nutrient.value / 4.184;
+            }
+            break;
+          case '957': // Energy (Atwater General Factors, kcal)
+            if (unitLower === 'kcal') {
+              calories957 = nutrient.value;
+            }
+            break;
+          case '958': // Energy (Atwater Specific Factors, kcal)
+            if (unitLower === 'kcal') {
+              calories958 = nutrient.value;
+            }
+            break;
+          case '268': // Energy (kJ)
+            if (unitLower === 'kj') {
+              caloriesKj = nutrient.value / 4.184;
             }
             break;
           case '203': // Protein
-            if (nutrient.unitName.toLowerCase() === 'g') {
+            if (unitLower === 'g') {
               protein = nutrient.value;
             }
             break;
           case '204': // Total lipid (fat)
-            if (nutrient.unitName.toLowerCase() === 'g') {
+            if (unitLower === 'g') {
               fat = nutrient.value;
             }
             break;
           case '205': // Carbohydrate, by difference
-            if (nutrient.unitName.toLowerCase() === 'g') {
+            if (unitLower === 'g') {
               carbs = nutrient.value;
             }
             break;
           case '269': // Total sugars - could be useful for carbs if main carbs not available
-            if (nutrient.unitName.toLowerCase() === 'g' && carbs === 0) {
+            if (unitLower === 'g' && carbs === 0) {
               carbs = nutrient.value;
             }
             break;
         }
       }
+
+      if (calories208 !== null) {
+        calories = calories208;
+      } else if (calories957 !== null) {
+        calories = calories957;
+      } else if (calories958 !== null) {
+        calories = calories958;
+      } else if (caloriesKj !== null) {
+        calories = caloriesKj;
+      } else if (protein > 0 || fat > 0 || carbs > 0) {
+        calories = protein * 4 + fat * 9 + carbs * 4;
+      }
     }
 
-    // Enhanced scaling logic
+    // Only scale to 100g when values came from per-serving labelNutrients.
+    // foodNutrients from USDA FDC are already normalized per 100g!
     let scaleFactor = 1;
-
-    // For Foundation and SR Legacy foods, data is typically per 100g already
-    if (food.dataType === 'Foundation' || food.dataType === 'SR Legacy') {
-      scaleFactor = 1; // No scaling needed
-    } else if (food.dataType === 'Branded' && food.servingSize && food.servingSizeUnit) {
-      // For branded foods, scale to 100g if serving size is different
+    if (
+      usedLabelNutrients &&
+      food.dataType === 'Branded' &&
+      food.servingSize &&
+      food.servingSizeUnit
+    ) {
       const servingGrams = convertToGrams(food.servingSize, food.servingSizeUnit);
       if (servingGrams && servingGrams > 0 && servingGrams !== 100) {
         scaleFactor = 100 / servingGrams;
@@ -391,6 +427,7 @@ function convertToGrams(value: number, unit: string): number | null {
   const conversions: Record<string, number> = {
     // Weight units
     g: 1,
+    grm: 1,
     gram: 1,
     grams: 1,
     oz: 28.35,
@@ -406,6 +443,7 @@ function convertToGrams(value: number, unit: string): number | null {
 
     // Volume units (approximate for water-like density)
     ml: 1,
+    mlt: 1,
     milliliter: 1,
     milliliters: 1,
     l: 1000,
@@ -462,51 +500,61 @@ export async function searchFoodsWithFallback(
   query: string,
   page: number,
   pageSize: number,
-  apiKey: string
+  apiKey: string,
+  dataTypes?: string[]
 ): Promise<UsdaFoodResult[]> {
   try {
-    // First attempt: Full search with all data types
-    const results = await searchFoods(app, query, page, pageSize, apiKey);
+    // First attempt: Full search with requested data types
+    const results = await searchFoods(app, query, page, pageSize, apiKey, dataTypes);
 
     if (results.length > 0) {
       return results;
     }
 
     // Fallback 1: Try with simplified query (remove special characters)
-    const simplifiedQuery = query.replace(/[^\w\s]/g, ' ').trim();
+    const simplifiedQuery = query.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
     if (simplifiedQuery !== query && simplifiedQuery.length > 0) {
-      const fallbackResults = await searchFoods(app, simplifiedQuery, page, pageSize, apiKey);
+      const fallbackResults = await searchFoods(
+        app,
+        simplifiedQuery,
+        page,
+        pageSize,
+        apiKey,
+        dataTypes
+      );
       if (fallbackResults.length > 0) {
         return fallbackResults;
       }
     }
 
-    // Fallback 2: Try Foundation foods only for common ingredients
-    const foundationOnlyBody = {
-      query: query.trim(),
-      dataType: ['Foundation'],
-      pageSize: Math.min(pageSize, 50),
-      pageNumber: page,
-      requireAllWords: false,
-    };
+    // Fallback 2: Try Foundation foods only when not restricted to another type
+    if (!dataTypes || dataTypes.includes('Foundation')) {
+      const foundationOnlyBody = {
+        query: query.trim(),
+        dataType: ['Foundation'],
+        pageSize: Math.min(pageSize, 50),
+        pageNumber: page + 1,
+        requireAllWords: false,
+      };
 
-    const foundationResponse = await requestUrl({
-      url: `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${apiKey}`,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(foundationOnlyBody),
-    });
+      const foundationResponse = await requestUrl({
+        url: `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${apiKey}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(foundationOnlyBody),
+      });
 
-    const foundationData = foundationResponse.json as UsdaApiResponse;
-    if (foundationData && foundationData.foods) {
-      const foundationFoods = foundationData.foods
-        .map((food) => processFoodItem(food))
-        .filter((food): food is UsdaFoodResult => food !== null);
+      const foundationData = foundationResponse.json as UsdaApiResponse;
+      if (foundationData && foundationData.foods) {
+        const foundationFoods = foundationData.foods
+          .map((food) => processFoodItem(food))
+          .filter((food): food is UsdaFoodResult => food !== null);
 
-      if (foundationFoods.length > 0) {
-        return foundationFoods.slice(0, pageSize);
+        if (foundationFoods.length > 0) {
+          return foundationFoods.slice(0, pageSize);
+        }
       }
     }
 

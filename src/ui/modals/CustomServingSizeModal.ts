@@ -8,13 +8,15 @@ export class CustomServingSizeModal extends Modal {
   onSubmit: (customServing: number) => void | Promise<void>;
   private component: Component;
   private plugin?: MacrosPlugin;
+  private overrideWithDefaultServing: boolean;
 
   constructor(
     app: App,
     foodName: string,
     defaultServing: number,
     onSubmit: (customServing: number) => void | Promise<void>,
-    plugin?: MacrosPlugin
+    plugin?: MacrosPlugin,
+    overrideWithDefaultServing = true
   ) {
     super(app);
     this.foodName = foodName;
@@ -22,6 +24,7 @@ export class CustomServingSizeModal extends Modal {
     this.onSubmit = onSubmit;
     this.component = new Component();
     this.plugin = plugin;
+    this.overrideWithDefaultServing = overrideWithDefaultServing;
   }
 
   onOpen() {
@@ -40,7 +43,7 @@ export class CustomServingSizeModal extends Modal {
     let suggestedServing = this.defaultServing;
     let isUsingCustomDefault = false;
 
-    if (this.plugin) {
+    if (this.plugin && this.overrideWithDefaultServing) {
       const foodFile = this.plugin.dataManager.findFoodFile(this.foodName);
       if (foodFile) {
         const cache = this.plugin.app.metadataCache.getFileCache(foodFile);

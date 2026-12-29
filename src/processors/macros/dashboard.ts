@@ -63,10 +63,13 @@ export class MacrosDashboard {
 
       this.dashboardContent.dataset.dashboardId = this.id;
 
-      const caloriePercentage = (combinedTotals.calories / dailyTargets.calories) * 100;
-      const proteinPercentage = (combinedTotals.protein / dailyTargets.protein) * 100;
-      const fatPercentage = (combinedTotals.fat / dailyTargets.fat) * 100;
-      const carbsPercentage = (combinedTotals.carbs / dailyTargets.carbs) * 100;
+      const safePct = (val: number, tgt: number): number =>
+        tgt > 0 && Number.isFinite(val) && Number.isFinite(tgt) ? (val / tgt) * 100 : 0;
+
+      const caloriePercentage = safePct(combinedTotals.calories, dailyTargets.calories);
+      const proteinPercentage = safePct(combinedTotals.protein, dailyTargets.protein);
+      const fatPercentage = safePct(combinedTotals.fat, dailyTargets.fat);
+      const carbsPercentage = safePct(combinedTotals.carbs, dailyTargets.carbs);
 
       // FIXED: Pass raw calorie value for accurate tooltip calculation
       this.createMetricCard(
@@ -273,14 +276,15 @@ export class MacrosDashboard {
         cls: `${CLASS_NAMES.DASHBOARD.METRIC_PROGRESS_BAR} ${macroType}-progress ${statusClass} progress-bar-width`,
       });
 
-      const safeWidth = Math.min(100, percentage);
+      const safePctValue = Number.isFinite(percentage) ? Math.max(0, percentage) : 0;
+      const safeWidth = Math.min(100, safePctValue);
       const roundedWidth = Math.round(safeWidth / 5) * 5;
       progressBar.addClass(`progress-width-${roundedWidth}`);
 
-      if (percentage > 115) {
+      if (safePctValue > 115) {
         progressContainer.createDiv({
           cls: 'overflow-indicator',
-          text: `+${Math.round(percentage - 100)}%`,
+          text: `+${Math.round(safePctValue - 100)}%`,
         });
       }
 

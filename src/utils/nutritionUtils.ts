@@ -40,7 +40,7 @@ export interface MacroRow {
  */
 export function extractServingSize(description: string): string {
   try {
-    const regex = /Per\s*(\d+(\.\d+)?)\s*(g|medium|large|slice|cup|tbsp|oz)/i;
+    const regex = /Per\s*(\d+(\.\d+)?)\s*(g|medium|large|slice|cup|tbsp|oz)\b/i;
     const match = description.match(regex);
     return match ? `${match[1]}${match[3]}` : 'Unknown';
   } catch (error) {
@@ -96,14 +96,17 @@ export function processNutritionalData(
   if (!cache || !cache.frontmatter) return null;
 
   const fm = cache.frontmatter as Record<string, unknown>;
-  // Coerce to string: YAML may parse `serving_size: 100` as a number, and a
-  // runtime number would throw on `.toLowerCase()`.
+  // Coerce to string: YAML may parse `serving_size: 100` as a number.
+  // Accept gram strings ("100g") and plain numeric values (grams), rejecting non-gram units.
   const sv = fm['serving_size'];
-  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv) : '';
-  if (!storedServing.toLowerCase().includes('g')) return null;
+  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
+  if (!storedServing) return null;
+  const isPlainNumber = /^\d+(?:\.\d+)?$/.test(storedServing);
+  const isGramString = /\d+(?:\.\d+)?\s*g\b/i.test(storedServing);
+  if (!isPlainNumber && !isGramString) return null;
 
   const storedServingGrams = parseGrams(storedServing);
-  if (isNaN(storedServingGrams)) return null;
+  if (isNaN(storedServingGrams) || storedServingGrams <= 0) return null;
 
   const quantity =
     specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;

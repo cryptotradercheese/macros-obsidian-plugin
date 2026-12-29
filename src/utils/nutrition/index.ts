@@ -47,14 +47,17 @@ export function processNutritionalData(
 
   const fm = cache.frontmatter as Record<string, unknown>;
   // Frontmatter values can be non-strings (e.g. YAML parses `serving_size: 100`
-  // as a number). A `as string` cast does nothing at runtime, so coerce here to
-  // avoid "toLowerCase is not a function" on numeric/other values.
+  // as a number). Accept gram strings (e.g. "100g") and plain numeric values
+  // (treated as grams), while rejecting explicit non-gram units (e.g. "1 cup").
   const sv = fm['serving_size'];
-  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv) : '';
-  if (!storedServing.toLowerCase().includes('g')) return null;
+  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
+  if (!storedServing) return null;
+  const isPlainNumber = /^\d+(?:\.\d+)?$/.test(storedServing);
+  const isGramString = /\d+(?:\.\d+)?\s*g\b/i.test(storedServing);
+  if (!isPlainNumber && !isGramString) return null;
 
   const storedServingGrams = parseGrams(storedServing);
-  if (isNaN(storedServingGrams)) return null;
+  if (isNaN(storedServingGrams) || storedServingGrams <= 0) return null;
 
   const quantity =
     specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;

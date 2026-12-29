@@ -1,44 +1,69 @@
 /**
- * Run `draw` once `el` is actually visible on screen.
+ * Run `draw` once `el` is visible in the viewport with non-zero width.
  *
  * Why this exists: on a cold start, Obsidian restores the last open note and
- * runs markdown code-block processors while the leaf is still deferred/hidden.
- * In that state `requestAnimationFrame` is paused, so Chart.js creates the chart
- * but never paints it, and responsive charts measure a 0x0 container. The chart
- * only appears once the user navigates away and back (which re-runs the
- * processor while the view is visible).
+ * runs markdown code-block processors while the leaf is still deferred/hidden
+ * (width === 0) or while off-screen Reading Mode sections are far outside the
+ * viewport. Drawing Chart.js while hidden or off-screen can leave canvases
+ * blank. Note that an initially empty block container may have height === 0
+ * until `draw` populates it, so we check `width > 0` and viewport intersection
+ * rather than requiring `height > 0`.
  *
- * By waiting for the element to be genuinely visible before drawing, the chart
- * paints correctly on first load. If the element is already visible, `draw`
- * runs synchronously.
- *
- * Returns a disposer that cancels a pending observation.
+ * Returns a disposer that cancels pending observations.
  */
 export function drawWhenVisible(el: HTMLElement, draw: () => void): () => void {
-  const visibleNow = () =>
+  const hasLayoutWidth = () =>
     el.isConnected && el.offsetParent !== null && el.getBoundingClientRect().width > 0;
 
-  if (visibleNow()) {
+  const isInViewportNow = () => {
+    if (!hasLayoutWidth()) return false;
+    const rect = el.getBoundingClientRect();
+    const viewHeight = window.innerHeight || document.documentElement.clientHeight || 1000;
+    const viewWidth = window.innerWidth || document.documentElement.clientWidth || 1000;
+    return rect.bottom >= 0 && rect.top <= viewHeight && rect.right >= 0 && rect.left <= viewWidth;
+  };
+
+  if (isInViewportNow()) {
     draw();
     return () => {};
   }
 
   let disposed = false;
-  const observer = new IntersectionObserver((entries) => {
-    if (disposed) return;
-    for (const entry of entries) {
-      if (entry.isIntersecting) {
-        disposed = true;
-        observer.disconnect();
-        draw();
-        return;
-      }
-    }
-  });
-  observer.observe(el);
+  let observer: IntersectionObserver | null = null;
+  let resizeObserver: ResizeObserver | null = null;
 
-  return () => {
+  const cleanup = () => {
     disposed = true;
-    observer.disconnect();
+    observer?.disconnect();
+    resizeObserver?.disconnect();
+    observer = null;
+    resizeObserver = null;
   };
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    observer = new IntersectionObserver((entries) => {
+      if (disposed) return;
+      for (const entry of entries) {
+        if (entry.isIntersecting && hasLayoutWidth()) {
+          cleanup();
+          draw();
+          return;
+        }
+      }
+    });
+    observer.observe(el);
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (disposed) return;
+      if (isInViewportNow()) {
+        cleanup();
+        draw();
+      }
+    });
+    resizeObserver.observe(el);
+  }
+
+  return cleanup;
 }

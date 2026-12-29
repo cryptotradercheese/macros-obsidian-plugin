@@ -74,6 +74,17 @@ const FATSECRET_FIELD_TO_KEY: Record<string, { key: string; unit: string }> = {
 };
 
 /**
+ * RFC 5849 §3.6 percent-encoding for OAuth 1.0a signature generation.
+ * Unlike encodeURIComponent, also encodes `!`, `'`, `(`, `)`, and `*`.
+ */
+function oauthPercentEncode(str: string): string {
+  return encodeURIComponent(str).replace(
+    /[!'()*]/g,
+    (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()
+  );
+}
+
+/**
  * Compute an HMAC-SHA1 signature of `message` keyed by `key` and return it
  * Base64-encoded, using the built-in Web Crypto API (replaces crypto-js).
  */
@@ -130,18 +141,18 @@ export async function fetchFoodData(
     // Sort parameters alphabetically
     const sortedParamKeys = Object.keys(params).sort();
     const paramString = sortedParamKeys
-      .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`)
+      .map((key) => `${oauthPercentEncode(key)}=${oauthPercentEncode(params[key])}`)
       .join('&');
 
     // Create signature base string
     const signatureBaseString = [
       method,
-      encodeURIComponent(baseUrl),
-      encodeURIComponent(paramString),
+      oauthPercentEncode(baseUrl),
+      oauthPercentEncode(paramString),
     ].join('&');
 
     // Create signing key
-    const signingKey = `${encodeURIComponent(apiSecret)}&`;
+    const signingKey = `${oauthPercentEncode(apiSecret)}&`;
 
     // Generate signature using the Web Crypto API
     const signature = await hmacSha1Base64(signatureBaseString, signingKey);
@@ -163,7 +174,10 @@ export async function fetchFoodData(
     const response = await requestUrl({ url: fullUrl, method: 'GET' });
     const json = response.json as FatSecretFoodsSearchResponse;
 
-    if (json?.error) return [];
+    if (json?.error) {
+      console.error('FatSecret API error:', json.error.code, json.error.message);
+      return [];
+    }
 
     const foods = json?.foods?.food;
     if (foods) {
@@ -211,16 +225,16 @@ async function buildSignedFatSecretUrl(
 
   const sortedParamKeys = Object.keys(params).sort();
   const paramString = sortedParamKeys
-    .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`)
+    .map((key) => `${oauthPercentEncode(key)}=${oauthPercentEncode(params[key])}`)
     .join('&');
 
   const signatureBaseString = [
     'GET',
-    encodeURIComponent(baseUrl),
-    encodeURIComponent(paramString),
+    oauthPercentEncode(baseUrl),
+    oauthPercentEncode(paramString),
   ].join('&');
 
-  const signingKey = `${encodeURIComponent(apiSecret)}&`;
+  const signingKey = `${oauthPercentEncode(apiSecret)}&`;
   const signature = await hmacSha1Base64(signatureBaseString, signingKey);
 
   const urlParams = new URLSearchParams();

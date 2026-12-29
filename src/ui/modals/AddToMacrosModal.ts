@@ -1,5 +1,6 @@
-import { App, Modal, Notice, TFile, normalizePath, Component } from 'obsidian';
+import { App, Modal, Notice, TFile, Component } from 'obsidian';
 import { parseGrams, processNutritionalData } from '../../utils';
+import { isPathInFolder } from '../../utils/rename';
 import { MealTemplate } from '../../settings/StorageService';
 import MacrosPlugin from '../../main';
 import { CustomServingSizeModal } from './CustomServingSizeModal';
@@ -138,13 +139,15 @@ export class AddToMacrosModal extends Modal {
     // Calculate nutrition data for each meal
     await this.calculateMealNutrition();
 
-    // Load food items
-    const folder = normalizePath(this.plugin.settings.storageFolder);
-    const fileList = this.app.vault.getFiles().filter((f: TFile) => f.path.startsWith(folder));
+    // Load markdown food items strictly inside storageFolder
+    const folder = this.plugin.settings.storageFolder;
+    const fileList = this.app.vault
+      .getMarkdownFiles()
+      .filter((f: TFile) => isPathInFolder(f.path, folder));
 
     this.allFoods = await Promise.all(
       fileList.map(async (file): Promise<FoodItemData> => {
-        const name = file.name.replace(/\.md$/, '');
+        const name = file.basename;
         const nutrition = processNutritionalData(this.app, file);
 
         return {
@@ -191,11 +194,13 @@ export class AddToMacrosModal extends Modal {
           quantity = parseGrams(parts[1]) || 100;
         }
 
-        // Find the food file
-        const folder = normalizePath(this.plugin.settings.storageFolder);
-        const fileList = this.app.vault.getFiles().filter((f: TFile) => f.path.startsWith(folder));
+        // Find the food file strictly inside storageFolder
+        const folder = this.plugin.settings.storageFolder;
+        const fileList = this.app.vault
+          .getMarkdownFiles()
+          .filter((f: TFile) => isPathInFolder(f.path, folder));
         const matchingFile = fileList.find(
-          (f) => f.name.replace(/\.md$/, '').toLowerCase() === foodName.toLowerCase()
+          (f) => f.basename.toLowerCase() === foodName.toLowerCase()
         );
 
         if (matchingFile) {
@@ -384,10 +389,15 @@ export class AddToMacrosModal extends Modal {
       this.switchTab('group');
     });
 
-    // Add keyboard navigation for tabs
-    [this.mealsTab, this.foodsTab, this.groupTab].forEach((tab, index) => {
+    // Add keyboard navigation for tabs using explicit tab keys (respects custom tab order)
+    const tabBindings: Array<[HTMLElement, 'meals' | 'foods' | 'group']> = [
+      [this.mealsTab, 'meals'],
+      [this.foodsTab, 'foods'],
+      [this.groupTab, 'group'],
+    ];
+    tabBindings.forEach(([tab, tabKey]) => {
       this.component.registerDomEvent(tab, 'keydown', (e: KeyboardEvent) => {
-        this.handleTabKeyboardNavigation(e, index);
+        this.handleTabKeyboardNavigation(e, tabKey);
       });
     });
   }
@@ -415,9 +425,10 @@ export class AddToMacrosModal extends Modal {
       attr: { placeholder: t('meals.addTo.groupNamePlaceholder') },
     });
 
-    // Add validation and update functionality - re-render group foods when name changes
+    // Add validation and update functionality - re-render group foods and selected display when name changes
     this.component.registerDomEvent(this.groupNameInput, 'input', () => {
-      this.renderGroupFoods(); // Re-render to update click handlers and state
+      this.renderGroupFoods();
+      this.updateSelectedItemsDisplay();
       this.updateConfirmButtonState();
     });
 
@@ -504,12 +515,9 @@ export class AddToMacrosModal extends Modal {
     }
   }
 
-  private handleTabKeyboardNavigation(e: KeyboardEvent, tabIndex: number): void {
-    const tabOrder = this.plugin.settings.addToMacrosTabOrder;
-
+  private handleTabKeyboardNavigation(e: KeyboardEvent, tabKey: 'meals' | 'foods' | 'group'): void {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      const tabKey = tabOrder[tabIndex];
       this.switchTab(tabKey);
 
       window.setTimeout(() => {
@@ -567,12 +575,11 @@ export class AddToMacrosModal extends Modal {
     });
 
     this.component.registerDomEvent(createMealButton, 'click', () => {
-      // Open the Add Meal Template Modal
+      // Open the Add Meal Template Modal while preserving its original onClose cleanup
       const addMealModal = new AddMealTemplateModal(this.plugin);
 
-      // When the modal closes, refresh the meals list
       addMealModal.onClose = () => {
-        // Reload meal data and re-render
+        AddMealTemplateModal.prototype.onClose.call(addMealModal);
         void this.loadData().then(() => {
           this.filterAndRender(this.searchInput.value);
         });
@@ -921,7 +928,9 @@ export class AddToMacrosModal extends Modal {
       return;
     }
 
-    const defaultServing = parseGrams(food.nutrition.serving);
+    const parsedDefault = parseGrams(food.nutrition.serving);
+    const defaultServing =
+      Number.isFinite(parsedDefault) && parsedDefault > 0 ? parsedDefault : 100;
 
     new CustomServingSizeModal(
       this.app,

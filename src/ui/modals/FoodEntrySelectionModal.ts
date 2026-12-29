@@ -1,4 +1,4 @@
-import { App, Modal, Component } from 'obsidian';
+import { App, Modal, Component, Notice } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { LiveFoodSearchModal } from '../live-search/LiveSearchModal';
 import { ManualFoodEntryModal } from './ManualFoodEntryModal';
@@ -175,17 +175,7 @@ export class FoodEntrySelectionModal extends Modal {
       ).open();
     } catch (error) {
       this.plugin.logger.error('Error opening live search:', error);
-
-      const errorEl = this.contentEl.createDiv({
-        cls: 'api-error-message macros-api-error-message',
-        text: t('errors.apiConnectionFailed'),
-      });
-
-      window.setTimeout(() => {
-        if (errorEl.parentNode) {
-          errorEl.parentNode.removeChild(errorEl);
-        }
-      }, 5000);
+      new Notice(t('errors.apiConnectionFailed'));
     }
   }
 

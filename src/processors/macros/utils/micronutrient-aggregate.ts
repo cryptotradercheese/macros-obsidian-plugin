@@ -1,5 +1,5 @@
 import MacrosPlugin from '../../../main';
-import { extractMicronutrients, parseGrams } from '../../../utils';
+import { extractMicronutrients, parseMacroFoodLine } from '../../../utils';
 
 export interface MicronutrientAggregateResult {
   /** Map of micronutrient key -> total scaled amount across all foods. */
@@ -17,13 +17,8 @@ export interface MicronutrientAggregateResult {
  * into a query and optional quantity.
  */
 function parseFoodReference(text: string): { query: string; quantity: number | null } {
-  const trimmed = text.trim();
-  if (trimmed.includes(':')) {
-    const parts = trimmed.split(':').map((s) => s.trim());
-    const quantity = parseGrams(parts[1]);
-    return { query: parts[0], quantity: isNaN(quantity) ? null : quantity };
-  }
-  return { query: trimmed, quantity: null };
+  const { foodQuery, specifiedQuantity } = parseMacroFoodLine(text);
+  return { query: foodQuery, quantity: specifiedQuantity };
 }
 
 /**

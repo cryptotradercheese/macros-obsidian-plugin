@@ -4,6 +4,7 @@ import { ChartLoader, MacrosState, DOMUtils } from '../utils';
 import { formatChartTitle, getCurrentEnergyUnitString } from '../utils/formatters';
 import { t } from '../lang/I18nManager';
 import { convertEnergyUnit } from '../utils/energyUtils';
+import { drawWhenVisible } from '../utils/visibility';
 
 interface ExtendedWindow extends Window {
   Chart?: typeof Chart;
@@ -20,6 +21,14 @@ interface ExtendedWindow extends Window {
 export class ChartManager {
   private plugin: MacrosPlugin;
   private chartLoader: ChartLoader = ChartLoader.getInstance();
+  private containerChartIds = new WeakMap<HTMLElement, string>();
+  private containerRenderGen = new WeakMap<HTMLElement, number>();
+  private containerVisDisposers = new WeakMap<HTMLElement, () => void>();
+  private chartIdCounter = 0;
+  private containerListeners = new WeakMap<
+    HTMLElement,
+    { el: HTMLElement; handler: EventListener }
+  >();
 
   constructor(plugin: MacrosPlugin) {
     this.plugin = plugin;
@@ -37,9 +46,20 @@ export class ChartManager {
    * Enhanced with kJ support
    */
   async drawMacrospc(id: string | string[], el: HTMLElement, width = 300, height = 300) {
+    const renderGen = (this.containerRenderGen.get(el) || 0) + 1;
+    this.containerRenderGen.set(el, renderGen);
+    const prevDisposer = this.containerVisDisposers.get(el);
+    if (prevDisposer) {
+      prevDisposer();
+      this.containerVisDisposers.delete(el);
+    }
+
     try {
       // Ensure Chart.js is loaded first - this is critical
       await this.chartLoader.loadChart();
+      if (this.containerRenderGen.get(el) !== renderGen || !el.isConnected) {
+        return;
+      }
 
       // Clear any existing content and add container class
       el.empty();
@@ -160,8 +180,10 @@ export class ChartManager {
         flexContainer.classList.add('collapsed');
       }
 
-      // Chart container with explicit sizing
+      // Chart container with explicit sizing (matching custom width/height)
       const chartContainer = flexContainer.createDiv({ cls: 'macro-pie-chart-container' });
+      chartContainer.style.width = `${width}px`;
+      chartContainer.style.height = `${height}px`;
       const canvas = chartContainer.createEl('canvas', {
         attr: {
           'data-width': width.toString(),
@@ -235,6 +257,7 @@ export class ChartManager {
       const totalMacros = totalProtein + totalFat + totalCarbs;
 
       if (totalMacros <= 0) {
+        el.empty();
         el.createDiv({ text: t('charts.noMacros', { ids: ids.join(', ') }) });
         return;
       }
@@ -289,44 +312,70 @@ export class ChartManager {
         this.plugin.settings.carbsColor
       );
 
-      // Create chart with retry logic
-      const chartId = `macro-pie-${combinedId}`;
+      // Assign a per-container unique chart ID so multiple charts with identical IDs don't destroy each other
+      let chartId = this.containerChartIds.get(el);
+      if (!chartId) {
+        this.chartIdCounter += 1;
+        chartId = `macro-pie-${combinedId}-${this.chartIdCounter}`;
+        this.containerChartIds.set(el, chartId);
+      }
       canvas.id = chartId;
 
       // Add a small delay to ensure DOM is ready
       await new Promise((resolve) => window.setTimeout(resolve, 50));
 
+      if (this.containerRenderGen.get(el) !== renderGen || !el.isConnected || !canvas.isConnected) {
+        return;
+      }
+
       // Verify Chart.js is still available
       if (!window.Chart) {
         this.plugin.logger.error('Chart.js not available when creating pie chart');
+        el.empty();
         el.createDiv({ text: t('charts.error') });
         return;
       }
 
-      // Create the pie chart with error handling
-      try {
-        const chart = this.createPieChart(
-          ctx,
-          chartId,
-          [totalProtein, totalFat, totalCarbs],
-          [t('table.headers.protein'), t('table.headers.fat'), t('table.headers.carbs')],
-          [
-            this.plugin.settings.proteinColor,
-            this.plugin.settings.fatColor,
-            this.plugin.settings.carbsColor,
-          ],
-          totalMacros
-        );
-
-        if (!chart) {
-          throw new Error('Chart creation failed');
+      // Defer Chart.js creation until canvas is visible so off-screen refreshes never paint blank
+      const disposer = drawWhenVisible(canvas, () => {
+        if (
+          this.containerRenderGen.get(el) !== renderGen ||
+          !el.isConnected ||
+          !canvas.isConnected
+        ) {
+          return;
         }
+        try {
+          const chart = this.createPieChart(
+            ctx,
+            chartId,
+            [totalProtein, totalFat, totalCarbs],
+            [t('table.headers.protein'), t('table.headers.fat'), t('table.headers.carbs')],
+            [
+              this.plugin.settings.proteinColor,
+              this.plugin.settings.fatColor,
+              this.plugin.settings.carbsColor,
+            ],
+            totalMacros
+          );
 
-        this.plugin.logger.debug(`Successfully created pie chart with ID: ${chartId}`);
-      } catch (chartError) {
-        this.plugin.logger.error('Error creating pie chart:', chartError);
-        el.createDiv({ text: t('charts.error') });
-        return;
+          if (!chart) {
+            throw new Error('Chart creation failed');
+          }
+
+          this.plugin.logger.debug(`Successfully created pie chart with ID: ${chartId}`);
+        } catch (chartError) {
+          this.plugin.logger.error('Error creating pie chart:', chartError);
+          el.empty();
+          el.createDiv({ text: t('charts.error') });
+        }
+      });
+      this.containerVisDisposers.set(el, disposer);
+
+      // Clean up any previous header click listener for this container before attaching the new one
+      const prevListener = this.containerListeners.get(el);
+      if (prevListener) {
+        prevListener.el.removeEventListener('click', prevListener.handler);
       }
 
       // Setup header click handler
@@ -349,8 +398,8 @@ export class ChartManager {
         );
       };
 
-      // Use plugin's registerDomListener for proper cleanup
-      this.plugin.registerDomListener(dashboardHeader, 'click', headerClickHandler);
+      dashboardHeader.addEventListener('click', headerClickHandler);
+      this.containerListeners.set(el, { el: dashboardHeader, handler: headerClickHandler });
 
       // Register containers for refresh
       for (const currentId of ids) {
@@ -406,7 +455,7 @@ export class ChartManager {
 
     progressContainer.createDiv({
       cls: 'macro-pie-progress-text',
-      text: `${value.toFixed(1)}g (${percentage}%)`,
+      text: `${value.toFixed(1)} ${t('units.grams')} (${percentage}%)`,
     });
   }
 
@@ -500,7 +549,7 @@ export class ChartManager {
                   const label = context.label || '';
                   const value = context.raw as number;
                   const percentage = ((value / total) * 100).toFixed(1) + '%';
-                  return `${label}: ${value.toFixed(1)}g (${percentage})`;
+                  return `${label}: ${value.toFixed(1)} ${t('units.grams')} (${percentage})`;
                 },
               },
             },
@@ -589,13 +638,18 @@ export class ChartManager {
               label: function (context: TooltipItem<'line'>) {
                 let value = context.parsed.y.toFixed(1);
                 let unit = '';
+                const labelLower = (context.dataset.label || '').toLowerCase();
+                const localizedCalories = t('table.headers.calories').toLowerCase();
+                const isCalorieDataset =
+                  labelLower.includes('calorie') ||
+                  (localizedCalories.length > 0 && labelLower.includes(localizedCalories));
 
                 // Check if this is a calorie dataset and convert if needed
-                if (context.dataset.label?.toLowerCase().includes('calorie') && isKjUnit) {
+                if (isCalorieDataset && isKjUnit) {
                   const kjValue = convertEnergyUnit(context.parsed.y, 'kcal', 'kJ');
                   value = kjValue.toFixed(1);
                   unit = t('units.kj');
-                } else if (context.dataset.label?.toLowerCase().includes('calorie')) {
+                } else if (isCalorieDataset) {
                   unit = t('units.kcal');
                 } else {
                   unit = t('units.grams');
@@ -610,7 +664,7 @@ export class ChartManager {
           x: {
             title: {
               display: true,
-              text: 'Table ID (Date)',
+              text: t('calculator.chartAxisDate'),
             },
           },
           y: {
@@ -636,118 +690,42 @@ export class ChartManager {
     return chart;
   }
 
-  async redrawAllMacrospc() {
-    try {
-      const idsToRefresh = new Set([...this.plugin.dataManager.macroTables.keys()]);
-
-      for (const [id] of this.plugin.dataManager.macrospcContainers.entries()) {
-        if (typeof id === 'string') {
-          if (id.includes(',')) {
-            id.split(',')
-              .map((i) => i.trim())
-              .forEach((singleId) => {
-                idsToRefresh.add(singleId);
-              });
-          } else {
-            idsToRefresh.add(id);
-          }
-        }
-      }
-
-      for (const id of idsToRefresh) {
-        try {
-          const loaded = await this.plugin.dataManager.getFullMacrosData(id);
-          if (loaded && loaded.length > 0) {
-            this.plugin.dataManager.macroTables.set(id, loaded);
-          }
-        } catch (error) {
-          this.plugin.logger.error(`Error reloading macro table ${id}: ${error}`);
-        }
-      }
-
-      for (const [id, containerSet] of this.plugin.dataManager.macrospcContainers.entries()) {
-        const aliveElements = new Set<HTMLElement>();
-        for (const el of containerSet) {
-          if (el.isConnected) {
-            // Get dimensions from data attributes if available
-            const widthAttr = el.getAttribute('data-width');
-            const heightAttr = el.getAttribute('data-height');
-            const width = widthAttr ? parseInt(widthAttr) : 300;
-            const height = heightAttr ? parseInt(heightAttr) : 300;
-
-            await this.drawMacrospc(id, el, width, height);
-            aliveElements.add(el);
-          }
-        }
-        this.plugin.dataManager.macrospcContainers.set(id, aliveElements);
-      }
-    } catch (error) {
-      this.plugin.logger.error('Error in redrawAllMacrospc:', error);
+  public destroyContainerChart(el: HTMLElement): void {
+    // Invalidate any in-flight async drawMacrospc for this container
+    this.containerRenderGen.set(el, (this.containerRenderGen.get(el) || 0) + 1);
+    const disposer = this.containerVisDisposers.get(el);
+    if (disposer) {
+      disposer();
+      this.containerVisDisposers.delete(el);
     }
+    const chartId = this.containerChartIds.get(el);
+    if (chartId) {
+      this.chartLoader.destroyChart(chartId);
+      this.containerChartIds.delete(el);
+    }
+    const prevListener = this.containerListeners.get(el);
+    if (prevListener) {
+      prevListener.el.removeEventListener('click', prevListener.handler);
+      this.containerListeners.delete(el);
+    }
+  }
+
+  async redrawAllMacrospc() {
+    await this.plugin.refreshManager.refreshAllMacrospc();
   }
 
   async redrawAllMacrocalc(): Promise<void> {
-    try {
-      this.plugin.logger.debug('Redrawing all macroscalc tables');
-
-      for (const id of this.plugin.dataManager.macroTables.keys()) {
-        const freshData = await this.plugin.dataManager.getFullMacrosData(id);
-        if (freshData && freshData.length > 0) {
-          this.plugin.dataManager.macroTables.set(id, freshData);
-          this.plugin.logger.debug(`Refreshed data for ${id}: ${freshData.length} lines`);
-        } else {
-          this.plugin.logger.debug(`No data found for ${id} during refresh`);
-        }
-      }
-
-      if (
-        this.plugin.dataManager._activeMacrosCalcRenderers &&
-        this.plugin.dataManager._activeMacrosCalcRenderers.size > 0
-      ) {
-        this.plugin.logger.debug(
-          `Updating ${this.plugin.dataManager._activeMacrosCalcRenderers.size} macroscalc renderers`
-        );
-
-        for (const renderer of this.plugin.dataManager._activeMacrosCalcRenderers) {
-          try {
-            renderer.setNeedsRefresh();
-
-            const ids = renderer.getIds();
-            this.plugin.logger.debug(`Recalculating for IDs: ${ids.join(',')}`);
-            const { aggregate, breakdown } = this.plugin.processNutritionalDataFromLines(ids);
-
-            await renderer.render(aggregate, breakdown);
-            this.plugin.logger.debug(`Renderer updated successfully`);
-          } catch (error) {
-            this.plugin.logger.error('Error updating macroscalc renderer:', error);
-          }
-        }
-      } else {
-        this.plugin.logger.debug('No active macroscalc renderers to update');
-      }
-    } catch (error) {
-      this.plugin.logger.error('Error in redrawAllMacrocalc:', error);
-    }
+    await this.plugin.refreshManager.refreshAllMacroscalc();
   }
 
   /**
-   * Cleanup handled by plugin's onunload - no explicit cleanup needed
+   * Cleanup handled by plugin's onunload
    */
   cleanup(): void {
     try {
       this.chartLoader.destroyAllCharts();
-
       const windowExt = window as ExtendedWindow;
       if (windowExt.macroCharts) {
-        Object.values(windowExt.macroCharts).forEach((chart: Chart) => {
-          if (chart && typeof chart.destroy === 'function') {
-            try {
-              chart.destroy();
-            } catch (err) {
-              this.plugin.logger.debug(`Error destroying legacy chart: ${err}`);
-            }
-          }
-        });
         windowExt.macroCharts = {};
       }
     } catch (error) {

@@ -1,0 +1,245 @@
+import { App, TFile, TFolder } from 'obsidian';
+import { DataManager } from '../managers/DataManager';
+import { MacroService } from '../macros/MacroService';
+import { MetricsCalculator } from '../processors/macroscalc/metrics/MetricsCalculator';
+import { TotalsAndAveragesMetric } from '../processors/macroscalc/metrics/builtins/TotalsAndAveragesMetric';
+import { TrendsMetric } from '../processors/macroscalc/metrics/builtins/TrendsMetric';
+import { MetricData } from '../processors/macroscalc/metrics/MetricsRegistry';
+import MacrosPlugin from '../main';
+
+function makeTFile(path: string): TFile {
+  const file = new TFile();
+  const normalized = path
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  const parts = normalized.split('/');
+  const name = parts[parts.length - 1] || '';
+  const dotIdx = name.lastIndexOf('.');
+  file.path = normalized;
+  file.name = name;
+  file.basename = dotIdx > 0 ? name.slice(0, dotIdx) : name;
+  file.extension = dotIdx > 0 ? name.slice(dotIdx + 1) : '';
+  return file;
+}
+
+function createMockPlugin(
+  activeFile?: TFile,
+  initialContent = ''
+): {
+  plugin: MacrosPlugin;
+  getSavedContent: () => string;
+} {
+  const chicken = makeTFile('Nutrition/Chicken Breast.md');
+  const rice = makeTFile('Nutrition/Brown Rice.md');
+  const nutritionFolder = new TFolder();
+  nutritionFolder.path = 'Nutrition';
+  nutritionFolder.name = 'Nutrition';
+  nutritionFolder.children = [chicken, rice];
+
+  const files = [chicken, rice];
+  const frontmatters: Record<string, Record<string, unknown>> = {
+    'Nutrition/Chicken Breast.md': {
+      calories: 165,
+      protein: 31,
+      fat: 3.6,
+      carbs: 0,
+      serving_size: '100g',
+    },
+    'Nutrition/Brown Rice.md': {
+      calories: 112,
+      protein: 2.6,
+      fat: 0.9,
+      carbs: 23.5,
+      serving_size: '100g',
+    },
+  };
+
+  let savedContent = initialContent;
+
+  const mockApp = {
+    vault: {
+      getMarkdownFiles: () => (activeFile ? [...files, activeFile] : files),
+      getFiles: () => (activeFile ? [...files, activeFile] : files),
+      getAbstractFileByPath: () => null,
+      getFolderByPath: (p: string) => (p === 'Nutrition' ? nutritionFolder : null),
+      cachedRead: jest.fn(() => Promise.resolve(savedContent)),
+      read: jest.fn(() => Promise.resolve(savedContent)),
+      modify: jest.fn((_file: TFile, content: string) => {
+        savedContent = content;
+        return Promise.resolve();
+      }),
+    },
+    metadataCache: {
+      getFileCache: (file: TFile) =>
+        frontmatters[file.path] ? { frontmatter: frontmatters[file.path] } : null,
+      trigger: jest.fn(),
+    },
+    workspace: {
+      getActiveFile: () => activeFile ?? null,
+    },
+  } as unknown as App;
+
+  const plugin = {
+    app: mockApp,
+    settings: {
+      storageFolder: 'Nutrition',
+      mealTemplates: [
+        {
+          name: 'Lunch Bowl',
+          items: ['Chicken Breast:150g', 'Brown Rice:200g'],
+        },
+      ],
+      energyUnit: 'kcal',
+      dailyCaloriesTarget: 2000,
+      dailyProteinTarget: 150,
+      dailyFatTarget: 65,
+      dailyCarbsTarget: 200,
+    },
+    logger: {
+      debug: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    },
+    refreshMacrosTables: jest.fn(),
+    redrawAllMacrospc: jest.fn().mockResolvedValue(undefined),
+    redrawAllMacrocalc: jest.fn().mockResolvedValue(undefined),
+  } as unknown as MacrosPlugin;
+
+  return { plugin, getSavedContent: () => savedContent };
+}
+
+describe('DataManager group/meal/timestamp/comment preservation', () => {
+  test('updateMacrosCodeBlock preserves existing group: blocks, meal: blocks, @HH:MM timestamps, and // comments', async () => {
+    const noteFile = makeTFile('Daily/2026-12-30.md');
+    const initialNote = [
+      '# Daily Log',
+      '```macros',
+      'id: 2026-12-30',
+      'group: Morning Shake @07:30 // pre-gym',
+      '- Chicken Breast:100g @07:35 // weird shake',
+      'meal: Lunch Bowl',
+      '- Chicken Breast:150g',
+      '- Brown Rice:200g',
+      'Brown Rice:100g @19:00 // dinner side',
+      '```',
+    ].join('\n');
+
+    const { plugin, getSavedContent } = createMockPlugin(noteFile, initialNote);
+    const dm = new DataManager(plugin);
+    plugin.dataManager = dm;
+
+    dm.additionalMacros.set('2026-12-30', ['Chicken Breast:50g']);
+    await dm.updateMacrosCodeBlock();
+
+    const updated = getSavedContent();
+    expect(updated).toMatch(/group:\s*Morning Shake @07:30 \/\/ pre-gym/);
+    expect(updated).toContain('- Chicken Breast:100g @07:35 // weird shake');
+    expect(updated).toMatch(/meal:\s*Lunch Bowl/);
+    expect(updated).toContain('Brown Rice:100g @19:00 // dinner side');
+    expect(updated).toContain('Chicken Breast:50g');
+    // Must NEVER corrupt a group directive into "group:0g"
+    expect(updated).not.toMatch(/^group:\s*0g/im);
+  });
+});
+
+describe('MacroService calculations with meal: and group: blocks', () => {
+  afterEach(() => {
+    MacroService.unload();
+  });
+
+  test('calculateMacrosFromLinesAsync counts foods inside group: and meal: sections with comments/timestamps', async () => {
+    const { plugin } = createMockPlugin();
+    plugin.dataManager = new DataManager(plugin);
+    const service = MacroService.init(plugin);
+
+    const lines = [
+      'group: Breakfast @08:00',
+      '- Chicken Breast:100g @08:05 // lean',
+      'meal: Lunch Bowl',
+      '- Brown Rice:200g // steamed',
+    ];
+
+    const totals = await service.calculateMacrosFromLinesAsync(lines);
+    expect(totals.calories).toBeCloseTo(389, 1);
+    expect(totals.protein).toBeCloseTo(36.2, 1);
+    expect(totals.fat).toBeCloseTo(5.4, 1);
+    expect(totals.carbs).toBeCloseTo(47, 1);
+  });
+});
+
+describe('MetricsCalculator & Built-in Metrics', () => {
+  test('calculateStreak requires consecutive calendar days when dates are provided', () => {
+    const dataWithGap = [
+      { date: new Date(2026, 11, 27), value: 2000 },
+      { date: new Date(2026, 11, 29), value: 2000 },
+      { date: new Date(2026, 11, 30), value: 2000 },
+    ];
+    expect(MetricsCalculator.calculateStreak(dataWithGap, 2000, 10)).toBe(2);
+
+    const consecutive = [
+      { date: new Date(2026, 11, 28), value: 2000 },
+      { date: new Date(2026, 11, 29), value: 2050 },
+      { date: new Date(2026, 11, 30), value: 1950 },
+    ];
+    expect(MetricsCalculator.calculateStreak(consecutive, 2000, 10)).toBe(3);
+  });
+
+  test('TotalsAndAveragesMetric divides by active logged days (breakdown.length), not unlogged dateIds', () => {
+    const metric = new TotalsAndAveragesMetric();
+    const data: MetricData = {
+      id: 'calc-test',
+      totals: { calories: 4000, protein: 300, fat: 120, carbs: 400 },
+      targets: { calories: 2000, protein: 150, fat: 65, carbs: 200 },
+      breakdown: [
+        { id: '2026-12-28', totals: { calories: 2000, protein: 150, fat: 60, carbs: 200 } },
+        { id: '2026-12-30', totals: { calories: 2000, protein: 150, fat: 60, carbs: 200 } },
+      ],
+      dateIds: [
+        '2026-12-24',
+        '2026-12-25',
+        '2026-12-26',
+        '2026-12-27',
+        '2026-12-28',
+        '2026-12-29',
+        '2026-12-30',
+      ],
+    };
+
+    const values = metric.calculate(data);
+    const avgCalStr = String(values[1].value);
+    // 4000 / 2 = 2000 (formatted as 2,000 or 2000 depending on locale)
+    expect(avgCalStr.replace(/,/g, '')).toContain('2000');
+  });
+
+  test('TrendsMetric handles < 2 days gracefully and computes 2-day rolling average for 2 days', () => {
+    const metric = new TrendsMetric();
+
+    const oneDayData: MetricData = {
+      id: 'calc-1',
+      totals: { calories: 2000, protein: 150, fat: 60, carbs: 200 },
+      targets: { calories: 2000, protein: 150, fat: 65, carbs: 200 },
+      breakdown: [
+        { id: '2026-12-30', totals: { calories: 2000, protein: 150, fat: 60, carbs: 200 } },
+      ],
+      dateIds: ['2026-12-30'],
+    };
+    const oneDayRes = metric.calculate(oneDayData);
+    expect(oneDayRes).toHaveLength(1);
+
+    const twoDayData: MetricData = {
+      id: 'calc-2',
+      totals: { calories: 4200, protein: 300, fat: 120, carbs: 420 },
+      targets: { calories: 2000, protein: 150, fat: 65, carbs: 200 },
+      breakdown: [
+        { id: '2026-12-29', totals: { calories: 2000, protein: 140, fat: 60, carbs: 200 } },
+        { id: '2026-12-30', totals: { calories: 2200, protein: 160, fat: 60, carbs: 220 } },
+      ],
+      dateIds: ['2026-12-29', '2026-12-30'],
+    };
+    const twoDayRes = metric.calculate(twoDayData);
+    expect(twoDayRes.length).toBeGreaterThanOrEqual(4);
+    expect(String(twoDayRes[0].value).replace(/,/g, '')).toContain('2100');
+  });
+});

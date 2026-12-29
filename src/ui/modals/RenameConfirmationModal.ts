@@ -1,7 +1,7 @@
-import { Modal, Setting, ButtonComponent } from 'obsidian';
+import { Modal, Setting, ButtonComponent, TFile } from 'obsidian';
 import MacrosPlugin from '../../main';
-import { TFile } from 'obsidian';
 import { t } from '../../lang/I18nManager';
+import { replaceFoodNameInLine } from '../../utils/rename';
 
 interface AffectedFile {
   file: TFile;
@@ -22,17 +22,17 @@ export class RenameConfirmationModal extends Modal {
   private oldName: string;
   private newName: string;
   private affectedFiles: AffectedFile[];
-  private onConfirm: (selectedFiles: AffectedFile[]) => Promise<void>;
+  private onConfirm: (selectedFiles: AffectedFile[], shouldBackup?: boolean) => Promise<void>;
   private onCancel?: () => Promise<void>;
   private selectedFiles: Set<string> = new Set();
-  private createBackupCheckbox: HTMLInputElement | null = null;
+  private createBackup: boolean;
 
   constructor(
     plugin: MacrosPlugin,
     oldName: string,
     newName: string,
     affectedFiles: AffectedFile[],
-    onConfirm: (selectedFiles: AffectedFile[]) => Promise<void>,
+    onConfirm: (selectedFiles: AffectedFile[], shouldBackup?: boolean) => Promise<void>,
     onCancel?: () => Promise<void>
   ) {
     super(plugin.app);
@@ -42,6 +42,7 @@ export class RenameConfirmationModal extends Modal {
     this.affectedFiles = affectedFiles;
     this.onConfirm = onConfirm;
     this.onCancel = onCancel;
+    this.createBackup = this.plugin.settings.backupOnRename;
 
     // Initially select all files
     this.affectedFiles.forEach(({ file }) => {
@@ -122,12 +123,11 @@ export class RenameConfirmationModal extends Modal {
           cls: 'rename-preview-before',
         });
 
-        const afterPreview = match.preview.replace(
-          new RegExp(
-            this.escapeRegExp(this.oldName),
-            this.plugin.settings.caseSensitiveFoodMatch ? 'g' : 'gi'
-          ),
-          this.newName
+        const afterPreview = replaceFoodNameInLine(
+          match.preview,
+          this.oldName,
+          this.newName,
+          this.plugin.settings.caseSensitiveFoodMatch
         );
 
         previewItem.createDiv({
@@ -149,13 +149,11 @@ export class RenameConfirmationModal extends Modal {
 
     new Setting(optionsSection)
       .setName(t('rename.backup'))
-      .setDesc('Create backup before modifying files')
+      .setDesc(t('rename.backup'))
       .addToggle((toggle) => {
-        toggle.setValue(this.plugin.settings.backupOnRename);
-        this.createBackupCheckbox = toggle.toggleEl.querySelector('input');
-        toggle.onChange(async (value) => {
-          // Update the setting temporarily for this operation
-          this.plugin.settings.backupOnRename = value;
+        toggle.setValue(this.createBackup);
+        toggle.onChange((value) => {
+          this.createBackup = value;
         });
       });
 
@@ -200,7 +198,7 @@ export class RenameConfirmationModal extends Modal {
     }
 
     this.close();
-    await this.onConfirm(selectedFileObjects);
+    await this.onConfirm(selectedFileObjects, this.createBackup);
   }
 
   private async handleCancel(): Promise<void> {
@@ -208,10 +206,6 @@ export class RenameConfirmationModal extends Modal {
     if (this.onCancel) {
       await this.onCancel();
     }
-  }
-
-  private escapeRegExp(string: string): string {
-    return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
   onClose(): void {

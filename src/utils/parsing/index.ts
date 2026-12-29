@@ -25,13 +25,70 @@ export function normalizeName(name: string): string {
  */
 export function extractServingSize(description: string): string {
   try {
-    const regex = /Per\s*(\d+(\.\d+)?)\s*(g|medium|large|slice|cup|tbsp|oz)/i;
+    const regex = /Per\s*(\d+(\.\d+)?)\s*(g|medium|large|slice|cup|tbsp|oz)\b/i;
     const match = description.match(regex);
     return match ? `${match[1]}${match[3]}` : 'Unknown';
   } catch (error) {
     console.error('Error extracting serving size:', error);
     return 'Unknown';
   }
+}
+
+export interface ParsedMacroFoodLine {
+  foodQuery: string;
+  specifiedQuantity: number | null;
+  timestamp: string | null;
+  comment: string | null;
+}
+
+/**
+ * Parse a food item line from a macros code block, safely handling
+ * optional leading bullet (`- `), comments (`// ...`), timestamps (`@HH:MM`),
+ * and optional quantity (`:150g` or `:150`).
+ *
+ * Strips comments and timestamps BEFORE checking for `:` so lines like
+ * `Apple @08:30` or `Apple // snack: sweet` are never misparsed as quantities.
+ */
+export function parseMacroFoodLine(rawLine: string): ParsedMacroFoodLine {
+  let working = rawLine.trim();
+  if (working.startsWith('-')) {
+    working = working.substring(1).trim();
+  }
+
+  let comment: string | null = null;
+  const commentIndex = working.indexOf('//');
+  if (commentIndex !== -1) {
+    comment = working.substring(commentIndex + 2).trim();
+    working = working.substring(0, commentIndex).trim();
+  }
+
+  let timestamp: string | null = null;
+  const timestampMatch = working.match(/\s*@(\d{1,2}:\d{2})(?:\s|$)/);
+  if (timestampMatch) {
+    timestamp = timestampMatch[1];
+    working = working.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/, ' ').trim();
+  }
+
+  let foodQuery = working;
+  let specifiedQuantity: number | null = null;
+
+  const lastColon = working.lastIndexOf(':');
+  if (lastColon !== -1) {
+    const left = working.substring(0, lastColon).trim();
+    const right = working.substring(lastColon + 1).trim();
+    const qtyMatch = right.match(/^([\d.]+)\s*g?$/i);
+    if (left && qtyMatch) {
+      const parsed = parseFloat(qtyMatch[1]);
+      if (!isNaN(parsed)) {
+        foodQuery = left;
+        specifiedQuantity = parsed;
+      }
+    } else if (left && right === '') {
+      foodQuery = left;
+    }
+  }
+
+  return { foodQuery, specifiedQuantity, timestamp, comment };
 }
 
 /**

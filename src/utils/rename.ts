@@ -12,6 +12,42 @@ interface AffectedFile {
 }
 
 /**
+ * Check whether a file path lives inside a normalized folder path.
+ * Handles vault root ("/" or "") and avoids sibling-folder prefix collisions
+ * (e.g. "Nutrition" does NOT match "Nutrition Notes/foo.md").
+ */
+export function isPathInFolder(filePath: string, folderPath: string): boolean {
+  const normalizedFile = normalizePath(filePath);
+  const normalizedFolder = normalizePath(folderPath || '').replace(/^\/+|\/+$/g, '');
+  if (!normalizedFolder) {
+    return true;
+  }
+  return normalizedFile.startsWith(`${normalizedFolder}/`);
+}
+
+/**
+ * Check whether a macro line is a structural directive (`id:`, `meal:`, `group:`)
+ * rather than a food reference.
+ */
+function isDirectiveLine(line: string): boolean {
+  return /^\s*(?:id|meal|group)\s*:/i.test(line);
+}
+
+/**
+ * Build regex matching a food reference in a macro block line, supporting both:
+ * - `food: 150g` / `- food:150g @12:00 // comment`
+ * - bare default-serving lines: `food`, `- food`, `food @08:30`, `food // comment`
+ */
+function buildFoodLineRegex(foodName: string, caseSensitive: boolean): RegExp {
+  const escapedFoodName = escapeRegExp(foodName);
+  const flags = caseSensitive ? '' : 'i';
+  return new RegExp(
+    `^(\\s*(?:[-*]\\s*)?)${escapedFoodName}((?:\\s*:\\s*|\\s+@\\d{1,2}:\\d{2}|\\s*\\/\\/|$).*)$`,
+    flags
+  );
+}
+
+/**
  * Scan the vault for files containing references to a food name in macro blocks
  */
 export async function scanVaultForFoodReferences(
@@ -23,16 +59,12 @@ export async function scanVaultForFoodReferences(
   const affectedFiles: AffectedFile[] = [];
   const markdownFiles = vault.getMarkdownFiles();
 
-  // Escape special regex characters in food name
-  const escapedFoodName = escapeRegExp(foodName);
-
-  // Create regex for food key matching (before first colon)
-  const flags = caseSensitive ? 'g' : 'gi';
-  const foodKeyRegex = new RegExp(`^(\\s*(?:[-*]\\s*)?)${escapedFoodName}(\\s*:\\s*)(.*)$`, flags);
+  const normalizedExclude = normalizePath(excludeFolder || '').replace(/^\/+|\/+$/g, '');
+  const foodKeyRegex = buildFoodLineRegex(foodName, caseSensitive);
 
   for (const file of markdownFiles) {
-    // Skip files in the exclude folder (the nutrition folder itself)
-    if (file.path.startsWith(excludeFolder)) {
+    // Skip files in the exclude folder (the nutrition folder itself), unless vault root
+    if (normalizedExclude && isPathInFolder(file.path, normalizedExclude)) {
       continue;
     }
 
@@ -64,7 +96,7 @@ export async function scanVaultForFoodReferences(
         }
 
         // If we're in a macro block, check for food name matches
-        if (inMacroBlock) {
+        if (inMacroBlock && !isDirectiveLine(line)) {
           const match = line.match(foodKeyRegex);
           if (match) {
             matches.push({
@@ -132,13 +164,14 @@ export function replaceFoodNameInLine(
   newName: string,
   caseSensitive: boolean
 ): string {
-  const escapedOldName = escapeRegExp(oldName);
-  const flags = caseSensitive ? 'g' : 'gi';
+  if (isDirectiveLine(line)) {
+    return line;
+  }
 
-  // Pattern to match food key before first colon, preserving indentation and bullets
-  const pattern = new RegExp(`^(\\s*(?:[-*]\\s*)?)${escapedOldName}(\\s*:\\s*)(.*)$`, flags);
-
-  return line.replace(pattern, `$1${newName}$2$3`);
+  const pattern = buildFoodLineRegex(oldName, caseSensitive);
+  return line.replace(pattern, (_match, prefix: string, suffix: string) => {
+    return `${prefix}${newName}${suffix}`;
+  });
 }
 
 /**
@@ -270,9 +303,9 @@ async function getAllFoodNamesFromVaultAsync(
   const markdownFiles = vault.getMarkdownFiles();
 
   for (const file of markdownFiles) {
-    if (file.path.startsWith(nutritionFolder)) {
+    if (isPathInFolder(file.path, nutritionFolder)) {
       // Extract food name from filename (without extension)
-      const fileName = file.name.replace(/\.md$/, '');
+      const fileName = file.basename;
       if (fileName && !foodNames.includes(fileName)) {
         foodNames.push(fileName);
       }

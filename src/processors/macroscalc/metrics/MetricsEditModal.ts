@@ -257,10 +257,9 @@ export class MetricsEditModal extends Modal {
     });
 
     this.plugin.registerDomListener(saveButton, 'click', () => {
-      // Filter out disabled metrics and ensure all enabled metrics have proper config
-      const enabledConfigs = this.workingConfigs.filter((config) => config.enabled);
-
-      this.onSave(enabledConfigs);
+      // Persist ALL metric configs (including enabled: false and their settings)
+      // so disabling a metric doesn't erase its settings or reset defaults.
+      this.onSave(this.workingConfigs.map((c) => ({ ...c, settings: { ...c.settings } })));
       this.close();
     });
   }

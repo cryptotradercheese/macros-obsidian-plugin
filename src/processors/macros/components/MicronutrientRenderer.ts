@@ -157,7 +157,7 @@ function buildMicronutrientTable(
 
         const barWrap = pctCell.createDiv({ cls: 'macrosmicro-bar-wrap' });
         const bar = barWrap.createDiv({ cls: 'macrosmicro-bar' });
-        bar.style.width = `${Math.min(pct, 100)}%`;
+        bar.style.width = `${Math.max(0, Math.min(pct, 100))}%`;
 
         let statusClass = 'is-low';
         if (def.isLimit) {
@@ -232,8 +232,9 @@ export function appendMicronutrientSection(
   try {
     const result = aggregateMicronutrientsFromLines(lines, plugin);
 
-    // Only show the section when at least one food actually carries micro data
-    if (!result.hasAnyData) return false;
+    // Show the section when at least one food carries micro data OR when the user pinned micronutrients
+    const hasPinned = getPinnedMicronutrientKeys(plugin.settings.pinnedMicronutrients).length > 0;
+    if (!result.hasAnyData && !hasPinned) return false;
 
     const table = buildMicronutrientTable(plugin, result, false, state);
     if (!table) return false;

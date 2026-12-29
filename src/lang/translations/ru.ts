@@ -29,6 +29,8 @@ export const ruTranslations: LocaleData = {
     updating: 'Обновление',
     remaining: 'Остаток',
     view: 'Просмотр',
+    enabled: 'Включено',
+    disabled: 'Отключено',
   },
   settings: {
     title: 'Настройки макросов',
@@ -605,8 +607,8 @@ export const ruTranslations: LocaleData = {
     summarySingleDate: 'Сводка расчёта: {date}',
     summaryDateRange: 'Сводка расчёта: {startDate} — {endDate}',
     summaryDateRangeSameMonth: 'Сводка расчёта: {month} {startDay} — {endDay}, {year}',
-    summaryDays: 'Сводка расчёта (последние {count} дн.{days})',
-    summaryTables: 'Сводка расчёта ({count} табл.{tables})',
+    summaryDays: 'Сводка расчёта (последние {count} дн.)',
+    summaryTables: 'Сводка расчёта ({count} табл.)',
     chartAxisDate: 'Дата/ID',
     chartAxisGrams: 'Граммы',
     tableHeaders: {
@@ -1040,5 +1042,17 @@ export const ruTranslations: LocaleData = {
     error: 'Ошибка при переименовании: {error}',
     cancelled: 'Переименование файла отменено. «{fileName}» возвращён к исходному имени.',
     revertError: 'Ошибка отката переименования файла: {error}',
+  },
+  barcode: {
+    manual: {
+      checksumWarning: 'Контрольная сумма штрихкода выглядит необычно; выполняется поиск...',
+    },
+    scanner: {
+      foundResults: 'Найдено продуктов: {count} по штрихкоду {code}',
+      noResults: 'Продукты по штрихкоду {code} не найдены',
+    },
+    errors: {
+      apiError: 'Ошибка поиска по штрихкоду: {error}',
+    },
   },
 };

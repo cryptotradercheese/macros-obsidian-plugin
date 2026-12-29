@@ -6,6 +6,7 @@ import {
   DailyTargets,
   Group,
   MacroRow,
+  parseMacroFoodLine,
 } from '../../../utils';
 import { TableHeader } from '../table-header';
 import { MacrosDashboard } from '../dashboard';
@@ -104,11 +105,7 @@ export class MacrosTableRenderer {
    * @returns The food name without quantity
    */
   private extractFoodName(macroLine: string): string {
-    // Check if line has a quantity
-    if (macroLine.includes(':')) {
-      return macroLine.split(':')[0].trim();
-    }
-    return macroLine.trim();
+    return parseMacroFoodLine(macroLine).foodQuery;
   }
 
   private async refreshTable(lines: string[]): Promise<void> {
@@ -210,12 +207,13 @@ export class MacrosTableRenderer {
       this.plugin.logger.debug(`Dashboard calories for ${this.id}: ${combinedTotals.calories}`);
     }
 
-    // Create header with toggle functionality
+    // Create header with toggle functionality (pass host `this.el` for scoped queries)
     this.tableHeader = new TableHeader(
       fragment as unknown as HTMLElement,
       this.id,
       (collapse) => this.toggleAllSections(collapse),
-      this.plugin
+      this.plugin,
+      this.el
     );
     this.tableHeader.render();
 
@@ -281,17 +279,31 @@ export class MacrosTableRenderer {
 
       this.plugin.logger.debug(`Searching for meal: "${mealName}" in block with id: "${this.id}"`);
 
-      // Find meal line - SIMPLIFIED: No multiplier matching
+      const cleanSectionHeaderName = (raw: string): string => {
+        let name = raw.trim();
+        const commentIdx = name.indexOf('//');
+        if (commentIdx !== -1) name = name.substring(0, commentIdx).trim();
+        return name.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
+      };
+
+      const targetSectionName = cleanSectionHeaderName(mealName).toLowerCase();
+
+      // Find meal: or group: line
       const mealLineIndex = context.allLines.findIndex((line) => {
         const trimmedLine = line.trim();
-        if (!trimmedLine.toLowerCase().startsWith('meal:')) return false;
+        const lower = trimmedLine.toLowerCase();
+        if (!lower.startsWith('meal:') && !lower.startsWith('group:')) return false;
 
-        const extractedMealName = trimmedLine.substring(5).trim();
-        return extractedMealName.toLowerCase() === mealName.toLowerCase();
+        const extractedName = lower.startsWith('group:')
+          ? trimmedLine.substring(6).trim()
+          : trimmedLine.substring(5).trim();
+        return cleanSectionHeaderName(extractedName).toLowerCase() === targetSectionName;
       });
 
       if (mealLineIndex === -1) {
-        this.plugin.logger.error(`Meal '${mealName}' not found. Available lines in the block:`);
+        this.plugin.logger.error(
+          `Meal/group '${mealName}' not found. Available lines in the block:`
+        );
         context.allLines.forEach((line, i) => {
           this.plugin.logger.debug(`Line ${i}: ${line}`);
         });
@@ -300,18 +312,20 @@ export class MacrosTableRenderer {
 
       const updatedLines = [...context.allLines];
 
-      // Look for the food item in the bullet points following the meal line
+      // Look for the food item in the bullet points following the meal/group line
       let itemFound = false;
       let i = mealLineIndex + 1;
 
       while (i < context.allLines.length && context.allLines[i].trim().startsWith('-')) {
         const line = context.allLines[i].trim();
         const itemText = line.substring(1).trim();
-        const itemFoodName = this.extractFoodName(itemText);
+        const parsed = parseMacroFoodLine(itemText);
 
-        if (itemFoodName.toLowerCase() === foodName.toLowerCase()) {
-          // Update this item's quantity
-          const newLine = `- ${foodName}:${newQuantity}g`;
+        if (parsed.foodQuery.toLowerCase() === foodName.toLowerCase()) {
+          // Preserve existing @HH:MM timestamp and // comment
+          let newLine = `- ${parsed.foodQuery}:${newQuantity}g`;
+          if (parsed.timestamp) newLine += ` @${parsed.timestamp}`;
+          if (parsed.comment) newLine += ` // ${parsed.comment}`;
           updatedLines[i] = newLine;
           itemFound = true;
           break;
@@ -374,22 +388,26 @@ export class MacrosTableRenderer {
           throw new Error('Could not load macros data for update');
         }
 
-        // Update the lines with the new quantity
+        // Update the lines with the new quantity while preserving @HH:MM and // comments
         const newLines = context.allLines.map((line) => {
-          // Skip meal items as they're handled separately
-          if (line.toLowerCase().startsWith('meal:') || line.startsWith('-')) {
+          const lower = line.trim().toLowerCase();
+          if (
+            lower.startsWith('meal:') ||
+            lower.startsWith('group:') ||
+            line.trim().startsWith('-')
+          ) {
             return line;
           }
 
-          const lineFoodName = this.extractFoodName(line);
+          const parsed = parseMacroFoodLine(line);
 
-          // If this line matches our food item (ignoring quantity)
-          if (lineFoodName.toLowerCase() === foodName.toLowerCase()) {
-            // Create a new line with the updated quantity
-            return `${foodName}:${newQuantity}g`;
+          if (parsed.foodQuery.toLowerCase() === foodName.toLowerCase()) {
+            let updatedLine = `${parsed.foodQuery}:${newQuantity}g`;
+            if (parsed.timestamp) updatedLine += ` @${parsed.timestamp}`;
+            if (parsed.comment) updatedLine += ` // ${parsed.comment}`;
+            return updatedLine;
           }
 
-          // Keep other lines unchanged
           return line;
         });
 
@@ -504,14 +522,16 @@ export class MacrosTableRenderer {
       headers.forEach((header) => {
         header.classList.add(CLASS_NAMES.TABLE.COLLAPSED);
         header.classList.add('collapsed');
-        const toggleIcon = header.querySelector(`.${CLASS_NAMES.TABLE.MEAL_TOGGLE_ICON}`);
-        if (toggleIcon) toggleIcon.textContent = '▶';
 
         const headerRow = header.parentElement as HTMLTableRowElement;
         if (!headerRow || !headerRow.dataset.section) return;
         const sectionName = headerRow.dataset.section;
+        const escaped =
+          typeof CSS !== 'undefined' && CSS.escape
+            ? CSS.escape(sectionName)
+            : sectionName.replace(/"/g, '\\"');
 
-        const childRows = table.querySelectorAll(`tr[data-parent="${sectionName}"]`);
+        const childRows = table.querySelectorAll(`tr[data-parent="${escaped}"]`);
         childRows.forEach((row) => {
           const el = row as HTMLElement;
           el.classList.add('table-row-hidden');
@@ -544,14 +564,16 @@ export class MacrosTableRenderer {
       headers.forEach((header) => {
         header.classList.remove(CLASS_NAMES.TABLE.COLLAPSED);
         header.classList.remove('collapsed');
-        const toggleIcon = header.querySelector(`.${CLASS_NAMES.TABLE.MEAL_TOGGLE_ICON}`);
-        if (toggleIcon) toggleIcon.textContent = '▼';
 
         const headerRow = header.parentElement as HTMLTableRowElement;
         if (!headerRow || !headerRow.dataset.section) return;
         const sectionName = headerRow.dataset.section;
+        const escaped =
+          typeof CSS !== 'undefined' && CSS.escape
+            ? CSS.escape(sectionName)
+            : sectionName.replace(/"/g, '\\"');
 
-        const childRows = table.querySelectorAll(`tr[data-parent="${sectionName}"]`);
+        const childRows = table.querySelectorAll(`tr[data-parent="${escaped}"]`);
         childRows.forEach((row) => {
           const el = row as HTMLElement;
           el.classList.add('table-row-visible');

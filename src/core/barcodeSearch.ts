@@ -68,28 +68,26 @@ async function searchOpenFoodFactsByBarcode(
       return convertToUnifiedResult(directProduct);
     }
 
-    // Method 2: Search by barcode as text using search API
-    const { searchOpenFoodFacts } = await import('./openFoodFacts');
-    const searchResults = await searchOpenFoodFacts(app, barcode, 0, 5, userLocale);
-
-    if (searchResults.length > 0) {
-      // Look for exact barcode match
-      const exactMatch = searchResults.find((result) => result.code === barcode);
-      if (exactMatch) {
-        return convertToUnifiedResult(exactMatch);
-      }
-
-      // If no exact match, return the first result
-      return convertToUnifiedResult(searchResults[0]);
-    }
-
-    // Method 3: Try alternative barcode formats
+    // Method 2: Try alternative barcode formats via direct product lookup
     const alternativeFormats = generateBarcodeAlternatives(barcode);
 
     for (const altBarcode of alternativeFormats) {
       const altProduct = await getOffProductDetails(app, altBarcode, userLocale);
       if (altProduct) {
         return convertToUnifiedResult(altProduct);
+      }
+    }
+
+    // Method 3: Search by barcode text and require an exact barcode match
+    const { searchOpenFoodFacts } = await import('./openFoodFacts');
+    const searchResults = await searchOpenFoodFacts(app, barcode, 0, 5, userLocale);
+
+    if (searchResults.length > 0) {
+      const exactMatch = searchResults.find(
+        (result) => result.code === barcode || alternativeFormats.includes(result.code)
+      );
+      if (exactMatch) {
+        return convertToUnifiedResult(exactMatch);
       }
     }
 
@@ -118,6 +116,7 @@ function convertToUnifiedResult(product: OffFoodResult): UnifiedFoodResult {
     imageUrl: product.imageUrl,
     categories: product.categories,
     ingredients: product.ingredientsText,
+    micronutrients: product.micronutrients,
     raw: product,
   };
 }
@@ -147,7 +146,7 @@ function generateBarcodeAlternatives(barcode: string): string[] {
     alternatives.push('0' + barcode);
   }
 
-  return alternatives.filter((alt) => alt !== barcode); // Remove duplicates
+  return Array.from(new Set(alternatives)).filter((alt) => alt !== barcode); // Remove duplicates
 }
 
 /**
@@ -163,19 +162,20 @@ async function searchUsdaByBarcode(
     // Import USDA search function
     const { searchFoods } = await import('./usda');
 
-    // Try searching by UPC number (convert barcode to UPC format)
+    // Try searching by UPC number (original and alternate EAN/UPC form)
     const upcQuery = formatBarcodeForUsda(barcode);
+    const candidateCodes = Array.from(new Set([barcode, upcQuery]));
 
-    const results = await searchFoods(app, upcQuery, 0, 10, apiKey);
+    const results = await searchFoods(app, barcode, 0, 10, apiKey, ['Branded']);
 
-    // Filter results that might match the barcode
+    // Match against USDA gtinUpc field (or fallback to description/ingredients)
     const matchingResults = results.filter((result) => {
-      // Look for UPC/barcode in the description or ingredients
+      const normalizedUpc = result.gtinUpc ? result.gtinUpc.replace(/[^\d]/g, '') : '';
+      if (normalizedUpc && candidateCodes.some((c) => normalizedUpc === c)) {
+        return true;
+      }
       const searchText = `${result.description} ${result.ingredients || ''}`.toLowerCase();
-      const hasBarcode =
-        searchText.includes(barcode.toLowerCase()) || searchText.includes(upcQuery.toLowerCase());
-
-      return hasBarcode;
+      return candidateCodes.some((c) => searchText.includes(c.toLowerCase()));
     });
 
     // Convert to UnifiedFoodResult format
@@ -190,6 +190,7 @@ async function searchUsdaByBarcode(
       isBranded: item.isBranded,
       isSrLegacy: item.isSrLegacy,
       dataType: item.dataType,
+      micronutrients: item.micronutrients,
       raw: item,
     }));
   } catch {

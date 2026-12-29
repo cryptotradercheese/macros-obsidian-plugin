@@ -3,6 +3,7 @@ import MacrosPlugin from '../main';
 import { FoodEntrySelectionModal } from '../ui';
 import { LiveFoodSearchModal } from '../ui/live-search/LiveSearchModal';
 import { ManualFoodEntryModal } from '../ui/modals/ManualFoodEntryModal';
+import { t } from '../lang/I18nManager';
 
 /**
  * CommandManager
@@ -10,31 +11,47 @@ import { ManualFoodEntryModal } from '../ui/modals/ManualFoodEntryModal';
  * Registers all commands for the Macros plugin.
  */
 export function registerCommands(plugin: MacrosPlugin): void {
+  const safeSaveFood = (
+    food: Parameters<ReturnType<typeof plugin.dataManager.createFoodItemCallback>>[0]
+  ) => {
+    void plugin.dataManager
+      .createFoodItemCallback()(food)
+      .catch((error: unknown) => {
+        plugin.logger.error('Error saving food item:', error);
+        new Notice(
+          t('notifications.foodSaveError', {
+            error:
+              error instanceof Error
+                ? error.message
+                : typeof error === 'string'
+                  ? error
+                  : t('errors.unknownError'),
+          })
+        );
+      });
+  };
+
   // Command: Force reload macros (always available)
   plugin.addCommand({
     id: 'force-reload',
-    name: 'Force reload all tables',
+    name: t('commands.forceReload'),
     callback: async () => {
-      new Notice('Forcing complete reload of all macros data...');
+      new Notice(t('notifications.reloadInProgress'));
       await plugin.forceCompleteReload();
-      new Notice('Reload complete!');
+      new Notice(t('notifications.reloadComplete'));
     },
   });
 
   // Command: Add food item (search or manual entry)
   plugin.addCommand({
     id: 'add-food-item',
-    name: 'Add food item (search or manual entry)',
+    name: t('commands.addFood'),
     callback: () => {
       try {
-        new FoodEntrySelectionModal(
-          plugin.app,
-          plugin,
-          (food) => void plugin.dataManager.createFoodItemCallback()(food)
-        ).open();
+        new FoodEntrySelectionModal(plugin.app, plugin, safeSaveFood).open();
       } catch (error) {
         plugin.logger.error('Error opening food entry selection:', error);
-        new Notice('Unable to open food entry selection. Please try again.');
+        new Notice(t('errors.unknownError'));
       }
     },
   });
@@ -42,10 +59,9 @@ export function registerCommands(plugin: MacrosPlugin): void {
   // Command: Direct access to Live Search modal (API search)
   plugin.addCommand({
     id: 'open-live-search',
-    name: 'Search food databases (live search)',
+    name: `${t('food.entry.liveSearch')} (${t('food.search.title')})`,
     callback: () => {
       try {
-        // Get API credentials for backward compatibility with LiveFoodSearchModal
         const fallbackKey = plugin.settings.fatSecretApiKey || '';
         const fallbackSecret = plugin.settings.fatSecretApiSecret || '';
 
@@ -53,12 +69,12 @@ export function registerCommands(plugin: MacrosPlugin): void {
           plugin.app,
           fallbackKey,
           fallbackSecret,
-          (food) => void plugin.dataManager.createFoodItemCallback()(food),
+          safeSaveFood,
           plugin
         ).open();
       } catch (error) {
         plugin.logger.error('Error opening live search modal:', error);
-        new Notice('Unable to open live search. Please try again.');
+        new Notice(t('errors.apiConnectionFailed'));
       }
     },
   });
@@ -66,17 +82,13 @@ export function registerCommands(plugin: MacrosPlugin): void {
   // Command: Direct access to Manual Entry modal
   plugin.addCommand({
     id: 'open-manual-entry',
-    name: 'Add food item manually (manual entry)',
+    name: t('food.manual.title'),
     callback: () => {
       try {
-        new ManualFoodEntryModal(
-          plugin.app,
-          plugin,
-          (food) => void plugin.dataManager.createFoodItemCallback()(food)
-        ).open();
+        new ManualFoodEntryModal(plugin.app, plugin, safeSaveFood).open();
       } catch (error) {
         plugin.logger.error('Error opening manual entry modal:', error);
-        new Notice('Unable to open manual entry. Please try again.');
+        new Notice(t('errors.unknownError'));
       }
     },
   });
@@ -85,12 +97,15 @@ export function registerCommands(plugin: MacrosPlugin): void {
   if (plugin.settings.developerModeEnabled) {
     plugin.addCommand({
       id: 'toggle-debug-mode',
-      name: 'Toggle debug mode',
+      name: t('commands.toggleDebug'),
       callback: () => {
-        // Toggle the current debug mode state
         const isCurrentlyEnabled = plugin.logger.getDebugMode();
         plugin.logger.setDebugMode(!isCurrentlyEnabled);
-        new Notice(`Debug mode ${plugin.logger.getDebugMode() ? 'enabled' : 'disabled'}`);
+        new Notice(
+          plugin.logger.getDebugMode()
+            ? t('notifications.debugEnabled')
+            : t('notifications.debugDisabled')
+        );
       },
     });
   }

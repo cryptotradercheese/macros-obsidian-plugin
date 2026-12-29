@@ -46,6 +46,7 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
    * Called when the input value changes, returns matching folders
    */
   getSuggestions(inputStr: string): TFolder[] {
+    this.loadFolders();
     const inputLower = inputStr.toLowerCase();
 
     // If input is empty, return all folders
@@ -73,6 +74,7 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
   selectSuggestion(folder: TFolder): void {
     this.inputEl.value = folder.path;
     this.inputEl.trigger('input');
+    this.inputEl.trigger('change');
     this.close();
   }
 }

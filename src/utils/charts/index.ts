@@ -147,6 +147,7 @@ export function createPieChartLegend(
     const colorBox = legendItem.createSpan();
     colorBox.addClass('macrospc-legend-color-box');
     colorBox.setAttribute('data-color', slice.color);
+    colorBox.style.setProperty('--box-color', slice.color);
 
     legendItem.createSpan({ text: `${slice.label}: ${slice.value.toFixed(2)} g` });
   });

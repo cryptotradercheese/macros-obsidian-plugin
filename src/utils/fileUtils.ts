@@ -37,11 +37,11 @@ export function findMatchingFoodFile(files: TFile[], foodQuery: string): TFile |
     return null;
   }
 
-  const queryLower = foodQuery.toLowerCase();
-  const exactMatches = files.filter((f) => f.name.replace(/.md$/, '').toLowerCase() === queryLower);
-  if (exactMatches.length === 1) return exactMatches[0];
+  const queryLower = foodQuery.trim().toLowerCase();
+  const exactMatches = files.filter((f) => f.basename.toLowerCase() === queryLower);
+  if (exactMatches.length >= 1) return exactMatches[0];
 
-  const partialMatches = files.filter((f) => f.name.toLowerCase().includes(queryLower));
+  const partialMatches = files.filter((f) => f.basename.toLowerCase().includes(queryLower));
   if (partialMatches.length === 1) return partialMatches[0];
 
   if (partialMatches.length > 1) {

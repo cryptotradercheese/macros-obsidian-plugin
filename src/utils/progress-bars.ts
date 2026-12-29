@@ -16,15 +16,17 @@ export class ProgressBarFactory {
   static createMacroProgressBar(container: HTMLElement, value: number, macroType: string): void {
     const progressContainer = container.createDiv({ cls: CLASS_NAMES.PROGRESS.CONTAINER });
 
-    const safeValue = Math.max(0, Math.min(100, value));
-    const widthClass =
-      value < 5 ? 'progress-width-5px' : `progress-width-${Math.round(safeValue / 5) * 5}`;
+    const safeValue = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+    const isMicroValue = safeValue > 0 && safeValue < 5;
+    const widthClass = isMicroValue
+      ? 'progress-width-5px'
+      : `progress-width-${Math.round(safeValue / 5) * 5}`;
 
     const _progressBar = progressContainer.createDiv({
       cls: `${CLASS_NAMES.PROGRESS.BAR} ${macroType}-progress ${widthClass}`,
     });
 
-    if (value < 5) {
+    if (isMicroValue) {
       _progressBar.classList.add(CLASS_NAMES.PROGRESS.MICRO_VALUE);
     }
   }
@@ -35,12 +37,8 @@ export class ProgressBarFactory {
     target: number,
     macroType?: string
   ): void {
-    if (target <= 0) {
-      console.warn(`Invalid target value: ${target}. Using fallback.`);
-      target = 1;
-    }
-
-    const percentage = (value / target) * 100;
+    const safeVal = Number.isFinite(value) ? Math.max(0, value) : 0;
+    const percentage = target > 0 && Number.isFinite(target) ? (safeVal / target) * 100 : 0;
     const progressContainer = container.createDiv({ cls: CLASS_NAMES.PROGRESS.TARGET_CONTAINER });
 
     let statusClass: string = CLASS_NAMES.PROGRESS.UNDER_TARGET;

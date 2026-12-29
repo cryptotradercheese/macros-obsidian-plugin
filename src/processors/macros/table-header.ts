@@ -12,7 +12,8 @@ export class TableHeader {
     private container: HTMLElement,
     private id: string | null,
     private onToggleClick: (collapse: boolean) => void,
-    private plugin: MacrosPlugin
+    private plugin: MacrosPlugin,
+    private hostEl?: HTMLElement
   ) {}
 
   render(): void {
@@ -42,30 +43,21 @@ export class TableHeader {
 
     this.toggleButton.addClass(CLASS_NAMES.ICONS.COLLAPSE_ALL);
 
-    // Find dashboard elements after rendering
+    // Find dashboard elements scoped to this table's host element
     window.setTimeout(() => {
-      let macrosContainer = this.container;
-      let parent = this.container.parentElement;
-      while (parent) {
-        if (parent.classList && parent.classList.contains('macros-container')) {
-          macrosContainer = parent;
-          break;
-        }
-        parent = parent.parentElement;
-      }
-
-      if (macrosContainer) {
-        const dashboardHeader = macrosContainer.querySelector('.macro-dashboard-header');
-        const dashboardContent = macrosContainer.querySelector('.macro-dashboard-content');
+      const scopeRoot = this.hostEl || this.container;
+      if (scopeRoot && scopeRoot.isConnected) {
+        const dashboardHeader = scopeRoot.querySelector('.macro-dashboard-header');
+        const dashboardContent = scopeRoot.querySelector('.macro-dashboard-content');
         const toggleIcon = dashboardHeader?.querySelector('.toggle-icon');
 
+        this.dashboardElements = [];
         if (dashboardHeader) this.dashboardElements.push(dashboardHeader as HTMLElement);
         if (dashboardContent) this.dashboardElements.push(dashboardContent as HTMLElement);
         if (toggleIcon) this.dashboardElements.push(toggleIcon as HTMLElement);
-
-        this.plugin.logger.debug(`Found ${this.dashboardElements.length} dashboard elements`);
       }
-    }, 100);
+      this.initializeButtonState();
+    }, 50);
 
     const toggleClickHandler = (e: MouseEvent) => {
       e.stopPropagation();
@@ -105,27 +97,25 @@ export class TableHeader {
 
     this.plugin.registerDomListener(headerContainer, 'click', headerClickHandler);
 
-    const addBtn = controls.createSpan({
-      cls: `${CLASS_NAMES.TABLE.CONTROL_ICON} ${CLASS_NAMES.ICONS.ADD}`,
-      attr: { 'aria-label': t('table.actions.addItems') },
-      text: '+',
-    });
+    if (this.id) {
+      const addBtn = controls.createSpan({
+        cls: `${CLASS_NAMES.TABLE.CONTROL_ICON} ${CLASS_NAMES.ICONS.ADD}`,
+        attr: { 'aria-label': t('table.actions.addItems') },
+        text: '+',
+      });
 
-    const addBtnClickHandler = (e: MouseEvent) => {
-      e.stopPropagation();
+      const addBtnClickHandler = (e: MouseEvent) => {
+        e.stopPropagation();
 
-      if (this.id) {
-        new AddToMacrosModal(this.plugin.app, this.plugin, this.id, async () => {
-          await this.plugin.updateMacrosCodeBlock();
-        }).open();
-      }
-    };
+        if (this.id) {
+          new AddToMacrosModal(this.plugin.app, this.plugin, this.id, async () => {
+            await this.plugin.updateMacrosCodeBlock();
+          }).open();
+        }
+      };
 
-    this.plugin.registerDomListener(addBtn, 'click', addBtnClickHandler);
-
-    window.setTimeout(() => {
-      this.initializeButtonState();
-    }, 50);
+      this.plugin.registerDomListener(addBtn, 'click', addBtnClickHandler);
+    }
   }
 
   private toggleDashboardElements(collapse: boolean): void {
@@ -162,7 +152,10 @@ export class TableHeader {
 
   public initializeButtonState(): void {
     try {
-      const sections = activeDocument.querySelectorAll('.meal-header');
+      const scopeRoot = this.hostEl || this.container;
+      const sections: Element[] = scopeRoot
+        ? Array.from(scopeRoot.querySelectorAll('.meal-header'))
+        : [];
 
       if (sections.length === 0) {
         this.isCollapsed = false;
@@ -170,9 +163,9 @@ export class TableHeader {
         return;
       }
 
-      const allSectionsCollapsed = Array.from(sections).every((section) => {
+      const allSectionsCollapsed = sections.every((section) => {
         const headerCell = section.querySelector('.meal-header-cell');
-        return headerCell && headerCell.classList.contains('collapsed');
+        return Boolean(headerCell && headerCell.classList.contains('collapsed'));
       });
 
       if (allSectionsCollapsed) {

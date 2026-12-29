@@ -59,13 +59,6 @@ export default class MacrosPlugin extends Plugin {
     // Clean up any DOM event listeners we registered directly
     this.cleanupDomEventListeners();
 
-    // Make sure each manager's cleanup method is called
-    // This is already done in shutdownPlugin/ManagerRegistry, but let's be explicit here:
-    this.refreshManager?.cleanup?.();
-    this.chartManager?.cleanup?.();
-    this.dataManager?.cleanup?.();
-    this.uiManager?.cleanup?.();
-
     this.logger.debug('Plugin shutdown complete');
   }
 

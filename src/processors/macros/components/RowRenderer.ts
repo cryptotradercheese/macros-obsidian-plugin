@@ -12,9 +12,9 @@ import {
   MACRO_TYPES,
   ProgressBarFactory,
 } from '../../../utils';
-import { parseGrams } from '../../../utils/parsingUtils';
+import { parseGrams, parseMacroFoodLine } from '../../../utils/parsingUtils';
 import { formatServing } from '../../../utils/formatters';
-import { Notice, Modal, ButtonComponent } from 'obsidian';
+import { Notice, Modal, ButtonComponent, Platform } from 'obsidian';
 import { t } from '../../../lang/I18nManager';
 import { ContextMenuManager, CommentTarget } from '../../../ui/modals/ContextMenuManager';
 import { ToleranceData } from '../../../ui/modals/ToleranceModal';
@@ -162,10 +162,7 @@ export class RowRenderer {
   }
 
   private extractFoodName(macroLine: string): string {
-    if (macroLine.includes(':')) {
-      return macroLine.split(':')[0].trim();
-    }
-    return macroLine.trim();
+    return parseMacroFoodLine(macroLine).foodQuery;
   }
 
   /**
@@ -259,9 +256,9 @@ export class RowRenderer {
           // Refresh the table after comment update
           await this.plugin.forceCompleteReload();
         },
-        // Add remove callback for mobile
+        // Add remove callback with exact macrosId
         async () => {
-          await this.handleRemoveItem(row, isMealItem, containerName);
+          await this.handleRemoveItem(row, isMealItem, containerName, macrosId);
         },
         isMealItem,
         containerName
@@ -383,11 +380,12 @@ export class RowRenderer {
   private async handleRemoveItem(
     row: MacroRow,
     isMealItem: boolean,
-    containerName: string
+    containerName: string,
+    macrosId?: string
   ): Promise<void> {
     try {
       if (isMealItem) {
-        await this.onRemoveMealItem(containerName, row.name, row.macroLine);
+        await this.onRemoveMealItem(containerName, row.name, row.macroLine, macrosId);
       } else {
         await this.onRemove(row.macroLine);
       }
@@ -429,7 +427,7 @@ export class RowRenderer {
    * Detects if the current device is mobile/touch-capable
    */
   private isMobileDevice(): boolean {
-    return window.innerWidth <= 768 || 'ontouchstart' in window;
+    return Platform.isMobile;
   }
 
   /**
@@ -519,19 +517,17 @@ export class RowRenderer {
         containerName,
         originalItemText
       );
-
-      await this.plugin.forceCompleteReload();
     }
   }
 
   /**
-   * Remove a meal/group item by modifying the macros block with clean names
-   * FIX: Use underscore prefix for unused parameter
+   * Remove a meal/group item by modifying the exact macros block
    */
   async onRemoveMealItem(
     containerName: string,
     foodName: string,
-    _macroLine: string
+    _macroLine: string,
+    explicitMacrosId?: string
   ): Promise<void> {
     if (!this.plugin.dataManager.getActiveFile()) {
       new Notice(t('errors.noActiveFile'));
@@ -539,12 +535,11 @@ export class RowRenderer {
     }
 
     try {
-      // Find the macros block ID from the current context
-      const macrosContainer = activeDocument.querySelector('[data-macros-id]');
-      const macrosId = macrosContainer?.getAttribute('data-macros-id');
+      const macrosId =
+        explicitMacrosId ||
+        activeDocument.querySelector('[data-macros-id]')?.getAttribute('data-macros-id');
 
       if (!macrosId) {
-        // Fallback: try to find ID from DOM or use a different approach
         this.plugin.logger.warn('Could not find macros ID, attempting fallback');
 
         const activeFile = this.plugin.dataManager.getActiveFile();
@@ -553,7 +548,7 @@ export class RowRenderer {
         }
 
         const content = await this.plugin.dataManager.readFileContent(activeFile, true);
-        const regex = /```macros\s+id:\s*(\S+)\s*([\s\S]*?)```/g;
+        const regex = /```macros\s+id:\s*(\S+)\s*([\s\S]*?)```/gi;
         let foundId: string | null = null;
         let match: RegExpExecArray | null = null;
 
@@ -605,14 +600,12 @@ export class RowRenderer {
 
     const containerLineIndex = context.allLines.findIndex((line) => {
       const trimmedLine = line.trim();
-      if (
-        !trimmedLine.toLowerCase().startsWith('meal:') &&
-        !trimmedLine.toLowerCase().startsWith('group:')
-      ) {
+      const lowerLine = trimmedLine.toLowerCase();
+      if (!lowerLine.startsWith('meal:') && !lowerLine.startsWith('group:')) {
         return false;
       }
 
-      const extractedContainerName = trimmedLine.startsWith('meal:')
+      const extractedContainerName = lowerLine.startsWith('meal:')
         ? trimmedLine.substring(5).trim()
         : trimmedLine.substring(6).trim();
 
@@ -776,7 +769,11 @@ export class RowRenderer {
 
       const input = createEl('input', {
         type: 'number',
-        attr: { min: '0', step: '1', value: servingValue.toString() },
+        attr: {
+          min: '0',
+          step: '1',
+          value: Number.isFinite(servingValue) ? servingValue.toString() : '',
+        },
       });
       quantityCell.appendChild(input);
       input.focus();
@@ -846,7 +843,8 @@ export class RowRenderer {
     // Create custom tooltip for calories with proper energy unit handling
     let calorieTooltipMessage: string;
     const currentUnit = this.plugin.settings.energyUnit;
-    const caloriePercentage = (row.calories / dailyTargets.calories) * 100;
+    const caloriePercentage =
+      dailyTargets.calories > 0 ? (row.calories / dailyTargets.calories) * 100 : 0;
 
     if (currentUnit === 'kJ') {
       const caloriesInKj = row.calories * 4.184;
@@ -952,11 +950,14 @@ export class RowRenderer {
   }
 
   renderTargetCells(row: HTMLTableRowElement, totals: MacroTotals, targets: DailyTargets): void {
+    const safePct = (val: number, tgt: number): number =>
+      tgt > 0 && Number.isFinite(val) && Number.isFinite(tgt) ? (val / tgt) * 100 : 0;
+
     const caloriesCell = row.insertCell();
     caloriesCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.CALORIES_CELL);
     caloriesCell.textContent = formatCalories(targets.calories);
 
-    const caloriePercentage = (totals.calories / targets.calories) * 100;
+    const caloriePercentage = safePct(totals.calories, targets.calories);
 
     if (this.plugin.settings.showCellPercentages) {
       caloriesCell.createSpan({
@@ -973,9 +974,9 @@ export class RowRenderer {
 
     const proteinCell = row.insertCell();
     proteinCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.PROTEIN_CELL);
-    proteinCell.textContent = targets.protein.toString();
+    proteinCell.textContent = formatGrams(targets.protein);
     if (this.plugin.settings.showCellPercentages) {
-      const proteinPercentage = formatPercentage((totals.protein / targets.protein) * 100);
+      const proteinPercentage = formatPercentage(safePct(totals.protein, targets.protein));
       proteinCell.createSpan({
         cls: CLASS_NAMES.MACRO.PERCENTAGE,
         text: `(${proteinPercentage}%)`,
@@ -990,9 +991,9 @@ export class RowRenderer {
 
     const fatCell = row.insertCell();
     fatCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.FAT_CELL);
-    fatCell.textContent = targets.fat.toString();
+    fatCell.textContent = formatGrams(targets.fat);
     if (this.plugin.settings.showCellPercentages) {
-      const fatPercentage = formatPercentage((totals.fat / targets.fat) * 100);
+      const fatPercentage = formatPercentage(safePct(totals.fat, targets.fat));
       fatCell.createSpan({
         cls: CLASS_NAMES.MACRO.PERCENTAGE,
         text: `(${fatPercentage}%)`,
@@ -1002,9 +1003,9 @@ export class RowRenderer {
 
     const carbsCell = row.insertCell();
     carbsCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.CARBS_CELL);
-    carbsCell.textContent = targets.carbs.toString();
+    carbsCell.textContent = formatGrams(targets.carbs);
     if (this.plugin.settings.showCellPercentages) {
-      const carbsPercentage = formatPercentage((totals.carbs / targets.carbs) * 100);
+      const carbsPercentage = formatPercentage(safePct(totals.carbs, targets.carbs));
       carbsCell.createSpan({
         cls: CLASS_NAMES.MACRO.PERCENTAGE,
         text: `(${carbsPercentage}%)`,
@@ -1028,9 +1029,9 @@ export class RowRenderer {
     caloriesCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.CALORIES_CELL);
     if (remainingCalories < 0) {
       caloriesCell.classList.add(CLASS_NAMES.TABLE.EXCEEDED);
-      caloriesCell.textContent = `${formatCalories(remainingCalories)} (${t('table.summary.over')})`;
+      caloriesCell.textContent = `${formatCalories(Math.abs(remainingCalories))} (${t('table.summary.over')})`;
     } else if (remainingCalories === 0) {
-      caloriesCell.textContent = '0';
+      caloriesCell.textContent = formatCalories(0);
     } else {
       caloriesCell.textContent = formatCalories(remainingCalories);
     }
@@ -1039,9 +1040,9 @@ export class RowRenderer {
     proteinCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.PROTEIN_CELL);
     if (remainingProtein < 0) {
       proteinCell.classList.add(CLASS_NAMES.TABLE.EXCEEDED);
-      proteinCell.textContent = `${formatGrams(remainingProtein)} (${t('table.summary.over')})`;
+      proteinCell.textContent = `${formatGrams(Math.abs(remainingProtein))} (${t('table.summary.over')})`;
     } else if (remainingProtein === 0) {
-      proteinCell.textContent = `0.0${t('units.grams')}`;
+      proteinCell.textContent = formatGrams(0);
     } else {
       proteinCell.textContent = formatGrams(remainingProtein);
     }
@@ -1050,9 +1051,9 @@ export class RowRenderer {
     fatCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.FAT_CELL);
     if (remainingFat < 0) {
       fatCell.classList.add(CLASS_NAMES.TABLE.EXCEEDED);
-      fatCell.textContent = `${formatGrams(remainingFat)} (${t('table.summary.over')})`;
+      fatCell.textContent = `${formatGrams(Math.abs(remainingFat))} (${t('table.summary.over')})`;
     } else if (remainingFat === 0) {
-      fatCell.textContent = `0.0${t('units.grams')}`;
+      fatCell.textContent = formatGrams(0);
     } else {
       fatCell.textContent = formatGrams(remainingFat);
     }
@@ -1061,9 +1062,9 @@ export class RowRenderer {
     carbsCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.CARBS_CELL);
     if (remainingCarbs < 0) {
       carbsCell.classList.add(CLASS_NAMES.TABLE.EXCEEDED);
-      carbsCell.textContent = `${formatGrams(remainingCarbs)} (${t('table.summary.over')})`;
+      carbsCell.textContent = `${formatGrams(Math.abs(remainingCarbs))} (${t('table.summary.over')})`;
     } else if (remainingCarbs === 0) {
-      carbsCell.textContent = `0.0${t('units.grams')}`;
+      carbsCell.textContent = formatGrams(0);
     } else {
       carbsCell.textContent = formatGrams(remainingCarbs);
     }

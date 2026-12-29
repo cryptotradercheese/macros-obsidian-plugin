@@ -88,9 +88,9 @@ export function fuseSearch(tabKey: string, query: string): UnifiedFoodResult[] {
     return [];
   }
 
-  // If query is empty or too short, return all documents
+  // If query is empty or too short, don't return unrelated cached docs
   if (!trimmedQuery || trimmedQuery.length < 2) {
-    return indexData.docs.map((doc) => doc.original);
+    return [];
   }
 
   // Perform the fuzzy search
@@ -124,18 +124,19 @@ export function fuseSearch(tabKey: string, query: string): UnifiedFoodResult[] {
  */
 export function generateSearchVariants(term: string): string[] {
   const trimmed = term.trim().toLowerCase();
-  const variants: string[] = [trimmed];
+  const variants: string[] = [];
 
-  // Simple plural/singular logic
-  if (trimmed.endsWith('s') && trimmed.length > 3) {
-    // Try removing 's' for singular
-    variants.push(trimmed.slice(0, -1));
-  } else if (trimmed.endsWith('ies') && trimmed.length > 4) {
+  // Order matters: check -ies and -es BEFORE generic -s so they are reachable!
+  if (trimmed.endsWith('ies') && trimmed.length > 4) {
     // berries -> berry
     variants.push(trimmed.slice(0, -3) + 'y');
   } else if (trimmed.endsWith('es') && trimmed.length > 3) {
-    // tomatoes -> tomato
+    // tomatoes -> tomato, peaches -> peach
     variants.push(trimmed.slice(0, -2));
+    variants.push(trimmed.slice(0, -1));
+  } else if (trimmed.endsWith('s') && trimmed.length > 3) {
+    // apples -> apple
+    variants.push(trimmed.slice(0, -1));
   } else {
     // Try adding 's' for plural
     variants.push(trimmed + 's');
@@ -157,8 +158,8 @@ export function generateSearchVariants(term: string): string[] {
     }
   }
 
-  // Remove duplicates while preserving order
-  return Array.from(new Set(variants));
+  // Remove duplicates and exclude original term
+  return Array.from(new Set(variants)).filter((v) => v !== trimmed);
 }
 
 /**

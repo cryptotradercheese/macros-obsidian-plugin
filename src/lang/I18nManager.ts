@@ -33,12 +33,6 @@ interface WindowWithMoment {
   };
 }
 
-interface GlobalWithMoment {
-  moment?: {
-    locale?: () => string;
-  };
-}
-
 /**
  * I18nManager
  * -----------
@@ -236,44 +230,38 @@ export class I18nManager {
     try {
       // FIX: Use typed interfaces instead of 'any'
       const obsidianLocale =
-        this.getMomentLocale() || // Use existing safe method
+        this.getMomentLocale() ||
+        window.localStorage?.getItem('language') ||
         activeDocument.documentElement.lang ||
-        (this.app as ObsidianAppWithConfig).vault?.config?.userInterfaceMode ||
         (this.app as ObsidianAppWithConfig).locale;
 
       this.plugin.logger.debug(`Detected Obsidian locale: ${obsidianLocale}`);
 
-      if (obsidianLocale) {
-        // Handle Chinese locale variants - map both to zh-CN
-        if (obsidianLocale.toLowerCase().startsWith('zh')) {
-          this.plugin.logger.debug(`Mapping Chinese variant ${obsidianLocale} to zh-CN`);
+      const resolveLocaleCandidate = (candidate?: string | null): string | null => {
+        if (!candidate) return null;
+        if (candidate.toLowerCase().startsWith('zh')) {
           return 'zh-CN';
         }
-
-        // Check if exactly supported
-        if (this.isLocaleSupported(obsidianLocale)) {
-          return obsidianLocale;
+        if (this.isLocaleSupported(candidate)) {
+          return candidate;
         }
-
-        // Try language code only (e.g., en-GB -> en)
-        const languageCode = obsidianLocale.split('-')[0].toLowerCase();
+        const languageCode = candidate.split('-')[0].toLowerCase();
         if (this.isLocaleSupported(languageCode)) {
-          this.plugin.logger.debug(`Using language code: ${languageCode}`);
           return languageCode;
         }
+        return null;
+      };
+
+      const resolvedObsidian = resolveLocaleCandidate(obsidianLocale);
+      if (resolvedObsidian) {
+        return resolvedObsidian;
       }
 
-      // Fallback to browser locale
+      // Fallback to browser locale (also maps zh* -> zh-CN)
       const browserLocale = navigator.language || navigator.languages?.[0];
-      if (browserLocale) {
-        if (this.isLocaleSupported(browserLocale)) {
-          return browserLocale;
-        }
-
-        const languageCode = browserLocale.split('-')[0];
-        if (this.isLocaleSupported(languageCode)) {
-          return languageCode;
-        }
+      const resolvedBrowser = resolveLocaleCandidate(browserLocale);
+      if (resolvedBrowser) {
+        return resolvedBrowser;
       }
     } catch (error) {
       this.plugin.logger.debug('Error detecting user locale:', error);
@@ -288,23 +276,11 @@ export class I18nManager {
    */
   private getMomentLocale(): string | null {
     try {
-      // FIX: Use typed interfaces for window and global moment access
-      // Check if moment is available on window object
-      if (typeof window !== 'undefined' && (window as WindowWithMoment).moment) {
-        const momentInstance = (window as WindowWithMoment).moment;
-        if (momentInstance?.locale && typeof momentInstance.locale === 'function') {
-          return momentInstance.locale();
-        }
+      const momentInstance =
+        typeof window !== 'undefined' ? (window as WindowWithMoment).moment : undefined;
+      if (momentInstance?.locale && typeof momentInstance.locale === 'function') {
+        return momentInstance.locale();
       }
-
-      // Check global moment
-      if (typeof (window as GlobalWithMoment).moment !== 'undefined') {
-        const momentInstance = (window as GlobalWithMoment).moment;
-        if (momentInstance?.locale && typeof momentInstance.locale === 'function') {
-          return momentInstance.locale();
-        }
-      }
-
       return null;
     } catch (error) {
       this.plugin.logger.debug('Error getting moment locale:', error);
@@ -368,6 +344,12 @@ export class I18nManager {
         locale = this.fallbackLocale;
       }
 
+      // Always ensure fallback locale ('en') translations are loaded so missing keys fall back cleanly
+      if (!this.translations.has(this.fallbackLocale)) {
+        const fallbackData = await this.loadLocaleData(this.fallbackLocale);
+        this.translations.set(this.fallbackLocale, fallbackData);
+      }
+
       // Load locale data
       const localeData = await this.loadLocaleData(locale);
 
@@ -377,8 +359,6 @@ export class I18nManager {
           `No translations found for ${locale}, falling back to ${this.fallbackLocale}`
         );
         locale = this.fallbackLocale;
-        const fallbackData = await this.loadLocaleData(locale);
-        this.translations.set(locale, fallbackData);
       } else {
         this.translations.set(locale, localeData);
       }

@@ -8,6 +8,7 @@ import { t } from '../../lang/I18nManager';
 import {
   buildFuseIndex,
   fuseSearch,
+  clearAllIndexes,
   unifiedResultToFoodDoc,
   generateSearchVariants,
   FoodDoc,
@@ -165,11 +166,12 @@ export class LiveFoodSearchModal extends Modal {
       this.currentSearchAbortController = null;
     }
 
-    // Clean up scroll handler
+    // Clean up scroll handler & clear module-level Fuse cache so next session starts fresh
     if (this.scrollHandler && this.resultsContainer) {
       this.resultsContainer.removeEventListener('scroll', this.scrollHandler);
       this.scrollHandler = undefined;
     }
+    clearAllIndexes();
 
     // Component cleanup handles all registered DOM events
     this.component.unload();
@@ -531,12 +533,16 @@ export class LiveFoodSearchModal extends Modal {
       return;
     }
 
-    // Use Fuse search if we have results indexed for current tab
+    // Show instant Fuse preview if the new query refines the current tab's indexed results,
+    // but ALWAYS schedule the debounced API search so new queries are never blocked by stale cache.
     const fuseResults = fuseSearch(this.currentTab, searchTerm);
-    if (fuseResults.length > 0) {
+    if (
+      fuseResults.length > 0 &&
+      this.currentSearchTerm &&
+      searchTerm.toLowerCase().startsWith(this.currentSearchTerm.toLowerCase())
+    ) {
       this.results = fuseResults;
       this.renderResults(searchTerm);
-      return;
     }
 
     this.loadingIndicator.classList.remove('is-hidden');
@@ -802,14 +808,15 @@ export class LiveFoodSearchModal extends Modal {
         );
       }
     } else if (this.currentTab === 'usda-branded') {
-      // Branded only search
+      // Branded only search (pass ['Branded'] so Foundation/SR Legacy don't starve Branded)
       if (settings.usdaEnabled && settings.usdaApiKey) {
         const usdaResults = await searchFoods(
           this.app,
           searchTerm,
           0,
           this.maxResults,
-          settings.usdaApiKey
+          settings.usdaApiKey,
+          ['Branded']
         );
         newResults = usdaResults
           .filter((item) => item.isBranded)
@@ -829,14 +836,15 @@ export class LiveFoodSearchModal extends Modal {
           }));
       }
     } else if (this.currentTab === 'usda-legacy') {
-      // Legacy only search
+      // Legacy only search (pass ['SR Legacy'])
       if (settings.usdaEnabled && settings.usdaApiKey) {
         const usdaResults = await searchFoods(
           this.app,
           searchTerm,
           0,
           this.maxResults,
-          settings.usdaApiKey
+          settings.usdaApiKey,
+          ['SR Legacy']
         );
         newResults = usdaResults
           .filter((item) => item.isSrLegacy)
@@ -988,13 +996,11 @@ export class LiveFoodSearchModal extends Modal {
 
     this.noResultsMessage.classList.add('is-hidden');
 
-    const normalizedQuery = searchTerm.toLowerCase();
     const escapedSearchTerm = this.escapeRegExp(searchTerm);
 
-    // For barcode searches, show all results regardless of name matching
-    const resultsToShow = this.isBarcodeSearch
-      ? this.results
-      : this.results.filter((food) => food.name.toLowerCase().includes(normalizedQuery));
+    // Render all results directly so fuzzy/USDA multi-word matches aren't dropped
+    // and keyboard navigation (selectedIndex) always stays 1:1 with rendered rows.
+    const resultsToShow = this.results;
 
     resultsToShow.forEach((food, index) => {
       const foodDiv = this.resultsContainer.createDiv({
@@ -1349,31 +1355,54 @@ carbs: ${carbs}
 serving_size: ${servingSize}g${defaultServing ? `\ndefault_serving_size: ${defaultServing}g` : ''}
 source: ${food.source}`;
 
-    // Add source-specific metadata
+    // Track emitted frontmatter keys to prevent duplicate YAML keys (e.g. `fiber`)
+    const emittedKeys = new Set<string>([
+      'calories',
+      'protein',
+      'fat',
+      'carbs',
+      'serving_size',
+      'default_serving_size',
+      'source',
+    ]);
+
+    // Add source-specific metadata (YAML-escaped)
     if (food.source === 'usda') {
-      frontmatter += `\nfdc_id: ${fdcId}\ndata_type: ${food.dataType || ''}`;
+      frontmatter += `\nfdc_id: ${fdcId}\ndata_type: ${JSON.stringify(food.dataType || '')}`;
     } else if (food.source === 'openfoodfacts') {
       const offCode =
         food.raw && typeof food.raw === 'object' && 'code' in food.raw
           ? String((food.raw as Record<string, string>).code)
           : '';
-      frontmatter += `\noff_code: ${offCode}`;
+      frontmatter += `\noff_code: ${JSON.stringify(offCode)}`;
 
-      if (fiber) frontmatter += `\nfiber: ${fiber}`;
-      if (sugars) frontmatter += `\nsugars: ${sugars}`;
-      if (salt) frontmatter += `\nsalt: ${salt}`;
+      if (fiber && micronutrients.fiber == null) {
+        frontmatter += `\nfiber: ${fiber}`;
+        emittedKeys.add('fiber');
+      }
+      if (sugars && micronutrients.sugar == null) {
+        frontmatter += `\nsugars: ${sugars}`;
+        emittedKeys.add('sugars');
+      }
+      if (salt) {
+        frontmatter += `\nsalt: ${salt}`;
+        emittedKeys.add('salt');
+      }
     }
 
-    if (food.brandName) frontmatter += `\nbrand: ${food.brandName}`;
-    if (food.nutritionGrade) frontmatter += `\nnutrition_grade: ${food.nutritionGrade}`;
+    if (food.brandName) frontmatter += `\nbrand: ${JSON.stringify(food.brandName)}`;
+    if (food.nutritionGrade)
+      frontmatter += `\nnutrition_grade: ${JSON.stringify(food.nutritionGrade)}`;
     if (food.novaGroup) frontmatter += `\nnova_group: ${food.novaGroup}`;
-    if (food.dataQuality) frontmatter += `\ndata_quality: ${food.dataQuality}`;
+    if (food.dataQuality) frontmatter += `\ndata_quality: ${JSON.stringify(food.dataQuality)}`;
 
     // Add micronutrient keys (read back by extractMicronutrients()).
     for (const microKey of MICRONUTRIENT_KEYS) {
+      if (emittedKeys.has(microKey)) continue;
       const microValue = micronutrients[microKey];
       if (microValue == null || !Number.isFinite(microValue) || microValue === 0) continue;
       frontmatter += `\n${microKey}: ${formatMicroAmount(microValue)}`;
+      emittedKeys.add(microKey);
     }
 
     frontmatter += `\ncreated: ${new Date().toISOString()}
@@ -1479,19 +1508,13 @@ ${food.description}
     // Store current search term
     this.currentSearchTerm = searchTerm;
 
-    // Remove existing scroll listener if it exists
-    if (this.scrollHandler) {
-      this.resultsContainer.removeEventListener('scroll', this.scrollHandler);
+    // Register scroll listener only once to avoid accumulating component cleanup entries
+    if (!this.scrollHandler) {
+      this.scrollHandler = (_event: Event) => {
+        void this.handleScroll();
+      };
+      this.component.registerDomEvent(this.resultsContainer, 'scroll', this.scrollHandler);
     }
-
-    // Create new scroll handler
-    // Fixed: Prefix unused parameter with underscore
-    this.scrollHandler = (_event: Event) => {
-      void this.handleScroll();
-    };
-
-    // Add new scroll listener
-    this.component.registerDomEvent(this.resultsContainer, 'scroll', this.scrollHandler);
   }
 
   private handleScroll = async () => {
@@ -1565,7 +1588,8 @@ ${food.description}
             searchTerm,
             this.currentPage,
             this.maxResults,
-            settings.usdaApiKey
+            settings.usdaApiKey,
+            ['Branded']
           );
           newResults = usdaResults
             .filter((item) => item.isBranded)
@@ -1592,7 +1616,8 @@ ${food.description}
             searchTerm,
             this.currentPage,
             this.maxResults,
-            settings.usdaApiKey
+            settings.usdaApiKey,
+            ['SR Legacy']
           );
           newResults = usdaResults
             .filter((item) => item.isSrLegacy)
@@ -1840,12 +1865,16 @@ class FileNameModal extends Modal {
       return;
     }
 
-    // Validate serving size
-    const defaultServing = parseFloat(defaultServingStr);
-    if (isNaN(defaultServing) || defaultServing <= 0) {
-      new Notice('Please enter a valid serving size greater than 0.');
-      this.defaultServingInput.focus();
-      return;
+    // Validate optional serving size (empty -> fall back to originalServingSize)
+    let defaultServing: number | undefined = undefined;
+    if (defaultServingStr !== '') {
+      const parsed = parseFloat(defaultServingStr);
+      if (isNaN(parsed) || parsed <= 0) {
+        new Notice('Please enter a valid serving size greater than 0.');
+        this.defaultServingInput.focus();
+        return;
+      }
+      defaultServing = parsed;
     }
 
     // Disable button during submission

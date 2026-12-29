@@ -72,7 +72,17 @@ export class MetricsCalculator {
     return (withinTarget / data.length) * 100;
   }
 
-  static calculateStreak(data: { value: number }[], target: number, tolerancePercent = 0): number {
+  private static isNextCalendarDay(prevDate: Date, nextDate: Date): boolean {
+    const utcPrev = Date.UTC(prevDate.getFullYear(), prevDate.getMonth(), prevDate.getDate());
+    const utcNext = Date.UTC(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate());
+    return Math.round((utcNext - utcPrev) / 86400000) === 1;
+  }
+
+  static calculateStreak(
+    data: { date?: Date; value: number }[],
+    target: number,
+    tolerancePercent = 0
+  ): number {
     if (data.length === 0) return 0;
 
     // Calculate the tolerance range based on the percentage
@@ -82,10 +92,14 @@ export class MetricsCalculator {
 
     let streak = 0;
 
-    // Count from the end (most recent) backwards
+    // Count from the end (most recent) backwards, requiring consecutive calendar days when dates exist
     for (let i = data.length - 1; i >= 0; i--) {
-      // Check if the value is within the tolerance range
       if (data[i].value >= minAcceptable && data[i].value <= maxAcceptable) {
+        if (streak > 0 && data[i].date && data[i + 1]?.date) {
+          if (!this.isNextCalendarDay(data[i].date, data[i + 1].date)) {
+            break;
+          }
+        }
         streak++;
       } else {
         break;
@@ -131,11 +145,19 @@ export class MetricsCalculator {
       const isWithinTarget = item.value >= minAcceptable && item.value <= maxAcceptable;
 
       if (isWithinTarget) {
-        if (currentStreak === 0) {
-          // Start a new streak
+        const isConsecutive =
+          currentStreak === 0 ||
+          (i > 0 && this.isNextCalendarDay(sortedData[i - 1].date, item.date));
+
+        if (!isConsecutive) {
+          currentStreak = 1;
           currentStartDate = item.date;
+        } else {
+          if (currentStreak === 0) {
+            currentStartDate = item.date;
+          }
+          currentStreak++;
         }
-        currentStreak++;
 
         // Update longest streak if current is longer
         if (currentStreak > longestStreak) {

@@ -34,9 +34,10 @@ class MacrosBlockChild extends MarkdownRenderChild implements LiveMacrosBlock {
 
   async render(): Promise<void> {
     if (this.id) {
-      // Store only non-bullet point lines in the global macro tables
-      const nonBulletLines = this.lines.filter((l) => !l.startsWith('-'));
-      this.plugin.macroService.macroTables.set(this.id, nonBulletLines);
+      // Keep full block lines (including bullet items, excluding the id: directive)
+      // so MacroService computes meal/group totals accurately.
+      const tableLines = this.lines.filter((l) => !l.toLowerCase().startsWith('id:'));
+      this.plugin.macroService.macroTables.set(this.id, tableLines);
     }
     await this.renderer.render(this.lines);
   }

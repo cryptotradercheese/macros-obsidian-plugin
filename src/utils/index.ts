@@ -1,6 +1,7 @@
 import { findMatchingFoodFile } from './file';
 import {
   parseGrams,
+  parseMacroFoodLine,
   extractServingSize,
   extractNutritionalData,
   escapeRegExp,
@@ -48,7 +49,14 @@ export { ensureChartJsLoaded } from './ChartLoader';
 export { findMatchingFoodFile };
 
 // From parsing
-export { parseGrams, extractServingSize, extractNutritionalData, escapeRegExp, normalizeName };
+export {
+  parseGrams,
+  parseMacroFoodLine,
+  extractServingSize,
+  extractNutritionalData,
+  escapeRegExp,
+  normalizeName,
+};
 
 // From charts
 export {

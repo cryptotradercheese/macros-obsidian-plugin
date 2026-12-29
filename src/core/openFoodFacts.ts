@@ -270,11 +270,14 @@ function getLocalizedField(
 function assessDataQuality(product: OffProduct): 'high' | 'medium' | 'low' {
   let score = 0;
 
-  // Basic nutrition data completeness (40 points max)
-  if (product.nutriments?.['energy-kcal_100g']) score += 10;
-  if (product.nutriments?.['proteins_100g']) score += 10;
-  if (product.nutriments?.['fat_100g']) score += 10;
-  if (product.nutriments?.['carbohydrates_100g']) score += 10;
+  // Basic nutrition data completeness (40 points max) — check != null so valid 0g macros aren't penalized
+  const hasEnergy =
+    product.nutriments?.['energy-kcal_100g'] != null ||
+    product.nutriments?.['energy-kj_100g'] != null;
+  if (hasEnergy) score += 10;
+  if (product.nutriments?.['proteins_100g'] != null) score += 10;
+  if (product.nutriments?.['fat_100g'] != null) score += 10;
+  if (product.nutriments?.['carbohydrates_100g'] != null) score += 10;
 
   // Product identification (30 points max)
   if (product.product_name && product.product_name.length > 3) score += 15;
@@ -285,7 +288,8 @@ function assessDataQuality(product: OffProduct): 'high' | 'medium' | 'low' {
   if (product.ingredients_text && product.ingredients_text.length > 10) score += 10;
   if (product.categories && product.categories.length > 0) score += 5;
   if (product.nutrition_grades) score += 5;
-  if (product.completeness && product.completeness > 50) score += 10;
+  // OFF API reports completeness on a 0..1 scale
+  if (product.completeness != null && product.completeness > 0.5) score += 10;
 
   // Quality issues (negative points)
   const errorCount = product.data_quality_errors_tags?.length || 0;
@@ -309,12 +313,19 @@ function processOffProduct(product: OffProduct, userLocale = 'en'): OffFoodResul
       return null;
     }
 
-    // Get nutrition data (always per 100g in OFF)
+    // Get nutrition data (always per 100g in OFF); fall back to energy-kj_100g / 4.184
     const nutriments = product.nutriments || {};
-    const calories = nutriments['energy-kcal_100g'] || 0;
-    const protein = nutriments['proteins_100g'] || 0;
-    const fat = nutriments['fat_100g'] || 0;
-    const carbs = nutriments['carbohydrates_100g'] || 0;
+    const rawKcal = nutriments['energy-kcal_100g'];
+    const rawKj = nutriments['energy-kj_100g'];
+    const calories =
+      rawKcal != null && Number.isFinite(rawKcal)
+        ? rawKcal
+        : rawKj != null && Number.isFinite(rawKj)
+          ? rawKj / 4.184
+          : 0;
+    const protein = nutriments['proteins_100g'] ?? 0;
+    const fat = nutriments['fat_100g'] ?? 0;
+    const carbs = nutriments['carbohydrates_100g'] ?? 0;
 
     // Skip products without any nutrition data
     if (calories === 0 && protein === 0 && fat === 0 && carbs === 0) {
@@ -409,7 +420,8 @@ export async function searchOpenFoodFacts(
   query: string,
   page: number,
   pageSize: number,
-  userLocale = 'en'
+  userLocale = 'en',
+  options?: { throwOnError?: boolean }
 ): Promise<OffFoodResult[]> {
   try {
     // Check if this looks like a barcode (all numbers, 8-14 digits)
@@ -423,23 +435,25 @@ export async function searchOpenFoodFacts(
         return [directProduct];
       }
 
-      // If direct lookup fails, fall through to text search across instances
+      // If direct lookup fails, fall through to text search
     }
 
-    // Use multiple search approaches across different instances for better results
     const languageCode = getOffLanguageCode(userLocale);
 
-    // Try both CGI and v2 APIs across multiple instances
-    const [cgiResults, v2Results] = await Promise.all([
-      searchOpenFoodFactsCGI(app, query, page, Math.ceil(pageSize * 0.7), languageCode),
-      searchOpenFoodFactsV2(app, query, page, Math.ceil(pageSize * 0.3), languageCode),
-    ]);
+    // Use the CGI free-text search endpoint directly.
+    // Note: OFF `/api/v2/search` ignores `?q=` free-text queries and returns unrelated popular items.
+    const cgiResults = await searchOpenFoodFactsCGI(
+      app,
+      query,
+      page,
+      pageSize,
+      languageCode,
+      options?.throwOnError
+    );
 
-    // Combine and deduplicate results
-    const allResults = [...cgiResults, ...v2Results];
+    // Deduplicate results
     const uniqueResults = new Map<string, OffFoodResult>();
-
-    allResults.forEach((result) => {
+    cgiResults.forEach((result) => {
       if (!uniqueResults.has(result.code)) {
         uniqueResults.set(result.code, result);
       }
@@ -468,7 +482,8 @@ export async function searchOpenFoodFacts(
     });
 
     return mergedResults.slice(0, pageSize);
-  } catch {
+  } catch (err) {
+    if (options?.throwOnError) throw err;
     return [];
   }
 }
@@ -481,19 +496,11 @@ async function searchOpenFoodFactsCGI(
   query: string,
   page: number,
   pageSize: number,
-  languageCode = 'en'
+  languageCode = 'en',
+  throwOnError = false
 ): Promise<OffFoodResult[]> {
-  // Open Food Facts instances, ordered by coverage. The primary (world)
-  // instance usually satisfies the request on its own; the regional instances
-  // are only used as a parallel fallback when more results are needed, so the
-  // common case is a single request rather than a sequential chain.
-  const instances = [
-    'https://world.openfoodfacts.org',
-    'https://us.openfoodfacts.org', // United States
-    'https://fr.openfoodfacts.org', // France - many European products
-    'https://uk.openfoodfacts.org', // United Kingdom
-    'https://ci.openfoodfacts.org', // Côte d'Ivoire - African/Middle Eastern products
-  ];
+  // Open Food Facts primary world instance contains the full global catalog.
+  const instances = ['https://world.openfoodfacts.org'];
 
   const fetchInstance = async (baseInstance: string): Promise<OffFoodResult[]> => {
     try {
@@ -519,7 +526,12 @@ async function searchOpenFoodFactsCGI(
         },
       });
 
-      if (!response.json || response.status !== 200) return [];
+      if (!response.json || response.status !== 200) {
+        if (throwOnError) {
+          throw new Error(`HTTP ${response.status} from Open Food Facts`);
+        }
+        return [];
+      }
 
       const data = response.json as OffSearchResponse | OffProduct[];
       let products: OffProduct[] = [];
@@ -537,7 +549,8 @@ async function searchOpenFoodFactsCGI(
         if (processed) out.push(processed);
       }
       return out;
-    } catch {
+    } catch (err) {
+      if (throwOnError) throw err;
       return [];
     }
   };
@@ -545,109 +558,13 @@ async function searchOpenFoodFactsCGI(
   try {
     const merged = new Map<string, OffFoodResult>();
 
-    // Query only the primary (world) instance. It already contains the full
-    // global catalog, so the regional mirrors mostly returned duplicates while
-    // adding several slow cgi/search.pl round-trips. Skipping them keeps the
-    // search responsive (the v2 API call in the orchestrator adds coverage).
     for (const result of await fetchInstance(instances[0])) {
       if (!merged.has(result.code)) merged.set(result.code, result);
     }
 
     return Array.from(merged.values()).slice(0, pageSize);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Search using API v2 endpoint
- */
-async function searchOpenFoodFactsV2(
-  app: App,
-  query: string,
-  page: number,
-  pageSize: number,
-  languageCode = 'en'
-): Promise<OffFoodResult[]> {
-  try {
-    // Use the correct v2 API endpoint
-    const baseUrl = 'https://world.openfoodfacts.org/api/v2/search';
-
-    const searchParams = new URLSearchParams({
-      q: query.trim(), // Use 'q' parameter for general search
-      page: (page + 1).toString(), // OFF uses 1-based page numbers
-      page_size: Math.min(pageSize, 25).toString(),
-      fields: [
-        'code',
-        'product_name',
-        'generic_name',
-        'brands',
-        'categories',
-        'ingredients_text',
-        'nutriments',
-        'completeness',
-        'nutrition_grades',
-        'nova_groups',
-        'ecoscore_grade',
-        'image_small_url',
-        'image_thumb_url',
-        'data_quality_errors_tags',
-        'data_quality_warnings_tags',
-        // Multi-language fields
-        'product_name_en',
-        'product_name_fr',
-        'product_name_de',
-        'product_name_es',
-        'product_name_it',
-        'product_name_pt',
-        'ingredients_text_en',
-        'ingredients_text_fr',
-        'ingredients_text_de',
-        'ingredients_text_es',
-        'ingredients_text_it',
-        'ingredients_text_pt',
-      ].join(','),
-    });
-
-    // Add language-specific search preferences
-    if (languageCode !== 'en') {
-      searchParams.append('lc', languageCode);
-    }
-
-    const url = `${baseUrl}?${searchParams.toString()}`;
-
-    const response = await requestUrl({
-      url,
-      method: 'GET',
-      headers: {
-        'User-Agent': 'ObsidianMacrosPlugin/1.0 (Nutrition tracking for Obsidian)',
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.json || response.status !== 200) {
-      return [];
-    }
-
-    const data = response.json as OffSearchResponse;
-
-    if (!data.products || !Array.isArray(data.products)) {
-      return [];
-    }
-
-    // Process and filter products
-    const results: OffFoodResult[] = [];
-
-    for (const product of data.products) {
-      const processed = processOffProduct(product, languageCode);
-      if (processed) {
-        results.push(processed);
-      }
-    }
-
-    return results;
-  } catch {
+  } catch (err) {
+    if (throwOnError) throw err;
     return [];
   }
 }
@@ -752,25 +669,29 @@ export async function searchOffByCategory(
       categories_tags: category.toLowerCase(),
       page: (page + 1).toString(),
       page_size: Math.min(pageSize, 100).toString(),
-      fields: [
-        'code',
-        'product_name',
-        'generic_name',
-        'brands',
-        'categories',
-        'nutriments',
-        'completeness',
-        'nutrition_grades',
-        'nova_groups',
-        'image_small_url',
-        // Multi-language product names
-        'product_name_en',
-        'product_name_fr',
-        'product_name_de',
-        'product_name_es',
-        'product_name_it',
-        'product_name_pt',
-      ].join(','),
+      fields: Array.from(
+        new Set([
+          'code',
+          'product_name',
+          'generic_name',
+          'brands',
+          'categories',
+          'nutriments',
+          'completeness',
+          'nutrition_grades',
+          'nova_groups',
+          'image_small_url',
+          'product_name_en',
+          'product_name_fr',
+          'product_name_de',
+          'product_name_es',
+          'product_name_it',
+          'product_name_pt',
+          `product_name_${languageCode}`,
+          `generic_name_${languageCode}`,
+          `ingredients_text_${languageCode}`,
+        ])
+      ).join(','),
     });
 
     if (languageCode !== 'en') {

@@ -242,9 +242,10 @@ export function formatCalorieTooltip(calories: number, target: number, percentag
     const remaining = target - calories;
     if (remaining > 0) {
       return `${calories.toFixed(1)} kcal • ${Math.round(percentage)}% ${t('table.summary.dailyTarget')} • ${remaining.toFixed(1)} kcal ${t('general.remaining')}`;
-    } else {
+    } else if (remaining < 0) {
       return `${calories.toFixed(1)} kcal • ${Math.round(percentage)}% ${t('table.summary.dailyTarget')} • ${Math.abs(remaining).toFixed(1)} kcal ${t('table.summary.over')}`;
     }
+    return `${calories.toFixed(1)} kcal • ${Math.round(percentage)}% ${t('table.summary.dailyTarget')}`;
   }
 
   const currentUnit = getCurrentEnergyUnit();
@@ -395,7 +396,7 @@ export function formatEnergy(valueInKcal: number, showUnit = true): string {
  */
 export function formatServing(serving: string): string {
   // Handle various serving size formats and ensure proper spacing
-  return serving.replace(/(\d+(?:\.\d+)?)\s*g/i, `$1 ${t('units.grams')}`);
+  return serving.replace(/(\d+(?:\.\d+)?)\s*g\b/i, `$1 ${t('units.grams')}`);
 }
 
 /**

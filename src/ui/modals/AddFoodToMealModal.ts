@@ -1,5 +1,6 @@
-import { Modal, Notice, normalizePath, Component } from 'obsidian';
+import { Modal, Notice, Component } from 'obsidian';
 import { parseGrams, processNutritionalData, findMatchingFoodFile } from '../../utils';
+import { isPathInFolder } from '../../utils/rename';
 import { MealTemplate } from '../../settings/StorageService';
 import MacrosPlugin from '../../main';
 import { CustomServingSizeModal } from './CustomServingSizeModal';
@@ -24,9 +25,11 @@ export class AddFoodToMealModal extends Modal {
     contentEl.createEl('h2', { text: t('meals.addTo.title') + ` "${this.meal.name}"` });
 
     const row = contentEl.createDiv({ cls: 'add-food-row' });
-    const folder = normalizePath(this.plugin.settings.storageFolder);
-    const fileList = this.app.vault.getFiles().filter((f) => f.path.startsWith(folder));
-    this.files = fileList.map((f) => f.name.replace(/\.md$/, ''));
+    const folder = this.plugin.settings.storageFolder;
+    const fileList = this.app.vault
+      .getMarkdownFiles()
+      .filter((f) => isPathInFolder(f.path, folder));
+    this.files = fileList.map((f) => f.basename);
 
     const dropdown = row.createEl('select');
     dropdown.createEl('option', { text: `-- ${t('food.search.placeholder')} --`, value: '' });
@@ -41,7 +44,11 @@ export class AddFoodToMealModal extends Modal {
     });
     this.component.registerDomEvent(addBtn, 'click', async () => {
       const selected = dropdown.value;
-      if (selected && !this.meal.items.some((item) => item.startsWith(selected))) {
+      const alreadyInMeal = this.meal.items.some((item) => {
+        const itemFood = item.split(':')[0].trim().toLowerCase();
+        return itemFood === selected.toLowerCase();
+      });
+      if (selected && !alreadyInMeal) {
         const matchingFile = findMatchingFoodFile(fileList, selected);
         if (!matchingFile) {
           new Notice(t('errors.fileNotFound'));

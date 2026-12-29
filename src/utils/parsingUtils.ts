@@ -20,6 +20,8 @@ export function parseGrams(value: string): number {
  * @param name The name to normalize
  * @returns Normalized string
  */
+export { parseMacroFoodLine, type ParsedMacroFoodLine } from './parsing';
+
 export function normalizeName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '');
 }

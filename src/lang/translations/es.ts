@@ -29,6 +29,8 @@ export const esTranslations: LocaleData = {
     updating: 'actualizando',
     remaining: 'restante',
     view: 'Ver',
+    enabled: 'Activado',
+    disabled: 'Desactivado',
   },
   settings: {
     title: 'Configuración de Macros',
@@ -1057,5 +1059,17 @@ export const esTranslations: LocaleData = {
     error: 'Error durante la operación de renombrado: {error}',
     cancelled: 'Renombrado de archivo cancelado. Se revirtió "{fileName}" al nombre original.',
     revertError: 'Error al revertir el renombrado del archivo: {error}',
+  },
+  barcode: {
+    manual: {
+      checksumWarning: 'El dígito de verificación parece inusual; buscando de todos modos...',
+    },
+    scanner: {
+      foundResults: 'Se encontraron {count} producto(s) para el código de barras {code}',
+      noResults: 'No se encontraron productos para el código de barras {code}',
+    },
+    errors: {
+      apiError: 'Error al buscar el código de barras: {error}',
+    },
   },
 };

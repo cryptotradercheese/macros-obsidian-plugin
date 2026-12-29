@@ -29,6 +29,8 @@ export const zhCNTranslations: LocaleData = {
     updating: '更新中',
     remaining: '剩余',
     view: '查看',
+    enabled: '已启用',
+    disabled: '已禁用',
   },
   settings: {
     title: '宏营养素设置（三大营养素）',
@@ -992,5 +994,17 @@ export const zhCNTranslations: LocaleData = {
     error: '重命名操作出错：{error}',
     cancelled: '文件重命名已取消。已将 "{fileName}" 恢复为原始名称。',
     revertError: '恢复文件重命名时出错：{error}',
+  },
+  barcode: {
+    manual: {
+      checksumWarning: '条形码校验位可能无效，仍将继续搜索...',
+    },
+    scanner: {
+      foundResults: '条形码 {code} 找到 {count} 个商品',
+      noResults: '未找到条形码 {code} 对应的商品',
+    },
+    errors: {
+      apiError: '条形码查询出错：{error}',
+    },
   },
 };

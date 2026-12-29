@@ -44,8 +44,8 @@ export class MacrosIDSuggest extends EditorSuggest<IDSuggestion> {
       return null;
     }
 
-    // Check if the line matches "id: " or "ids: " pattern
-    const idMatch = line.match(/^(\s*)(ids?:\s*)(.*)$/);
+    // Check if the line matches "id: " or "ids: " pattern (case-insensitive)
+    const idMatch = line.match(/^(\s*)(ids?:\s*)(.*)$/i);
     if (!idMatch) {
       return null;
     }
@@ -105,10 +105,10 @@ export class MacrosIDSuggest extends EditorSuggest<IDSuggestion> {
         icon: '📊',
       });
 
-      // Last week (7 days before this week)
-      const lastWeekStart = new Date(today);
-      lastWeekStart.setDate(today.getDate() - 13); // 13 days ago to start of last week
-      const lastWeekDates = this.getWeekDates(lastWeekStart, 7);
+      // Last week (the 7 days immediately preceding this week: today-13 .. today-7)
+      const lastWeekEnd = new Date(today);
+      lastWeekEnd.setDate(today.getDate() - 7);
+      const lastWeekDates = this.getWeekDates(lastWeekEnd, 6);
       suggestions.push({
         displayText: t('suggestions.lastWeek'),
         insertText: lastWeekDates.join(', '),
@@ -226,11 +226,11 @@ export class MacrosIDSuggest extends EditorSuggest<IDSuggestion> {
         break;
       }
 
-      // Check for opening code block
-      const match = line.match(/^```\s*(macros|macrospc|macroscalc)\s*$/);
+      // Check for opening code block (case-insensitive)
+      const match = line.match(/^```\s*(macros|macrospc|macroscalc)\s*$/i);
       if (match) {
         codeBlockStart = i;
-        codeBlockType = match[1];
+        codeBlockType = match[1].toLowerCase();
         break;
       }
     }

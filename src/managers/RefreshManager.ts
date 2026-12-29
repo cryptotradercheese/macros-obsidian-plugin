@@ -17,6 +17,7 @@ export interface LiveMacrosBlock {
 export class RefreshManager {
   private plugin: MacrosPlugin;
   private refreshInProgress = false;
+  private refreshQueued = false;
 
   /**
    * `macros` blocks currently rendered in a note (Reading view or Live
@@ -130,7 +131,11 @@ export class RefreshManager {
     );
     this.plugin.registerEvent(
       app.vault.on('rename', (file, oldPath) => {
-        if (file instanceof TFile && (this.isFoodFile(file.path) || this.isFoodFile(oldPath))) {
+        if (
+          file instanceof TFile &&
+          (this.isFoodFile(file.path, app.metadataCache.getFileCache(file)) ||
+            this.isFoodFile(oldPath, app.metadataCache.getFileCache(file)))
+        ) {
           this.scheduleFoodRefresh();
         }
       })
@@ -157,7 +162,8 @@ export class RefreshManager {
    */
   async forceCompleteRefresh(): Promise<void> {
     if (this.refreshInProgress) {
-      this.plugin.logger.debug('Refresh already in progress, skipping duplicate call');
+      this.refreshQueued = true;
+      this.plugin.logger.debug('Refresh already in progress, queuing trailing refresh');
       return;
     }
 
@@ -165,67 +171,68 @@ export class RefreshManager {
     this.plugin.logger.debug('Starting complete refresh of all components');
 
     try {
-      // Step 1: Clear all caches
-      this.plugin.dataManager.clearAllCaches();
+      do {
+        this.refreshQueued = false;
+        // Step 1: Clear all caches
+        this.plugin.dataManager.clearAllCaches();
 
-      // Step 2: Find all unique IDs from all containers
-      const allIds = new Set<string>();
+        // Step 2: Find all unique IDs from all containers & active renderers
+        const allIds = new Set<string>();
 
-      // Process macrospc containers
-      for (const [id] of this.plugin.dataManager.macrospcContainers.entries()) {
-        if (typeof id === 'string') {
-          // Handle comma in string ID
-          if (id.includes(',')) {
+        for (const [id] of this.plugin.dataManager.macrospcContainers.entries()) {
+          if (typeof id === 'string') {
             id.split(',')
               .map((i) => i.trim())
-              .forEach((singleId) => {
-                allIds.add(singleId);
-              });
-          } else {
-            allIds.add(id);
+              .filter(Boolean)
+              .forEach((singleId) => allIds.add(singleId));
           }
         }
-      }
 
-      // Process macroscalc containers
-      const macroscalcElements = activeDocument.querySelectorAll('[data-macroscalc-ids]');
-      macroscalcElements.forEach((el) => {
-        const idsAttr = el.getAttribute('data-macroscalc-ids');
-        if (idsAttr) {
-          idsAttr
-            .split(',')
-            .map((id) => id.trim())
-            .forEach((id) => allIds.add(id));
-        }
-      });
-
-      // Step 3: Reload fresh data for all IDs
-      this.plugin.logger.debug(`Reloading data for ${allIds.size} unique IDs`);
-
-      for (const id of allIds) {
-        try {
-          const loaded = await this.plugin.dataManager.getFullMacrosData(id);
-          if (loaded && loaded.length > 0) {
-            this.plugin.dataManager.macroTables.set(id, loaded);
-            this.plugin.logger.debug(`Reloaded ${loaded.length} lines for ID ${id}`);
-          } else {
-            this.plugin.logger.warn(`No data found for ID ${id}`);
+        if (this.plugin.macroService._activeMacrosCalcRenderers) {
+          for (const renderer of this.plugin.macroService._activeMacrosCalcRenderers) {
+            if (renderer.el?.isConnected && typeof renderer.getIds === 'function') {
+              renderer.getIds().forEach((id) => allIds.add(id));
+            }
           }
-        } catch (error) {
-          this.plugin.logger.error(`Error reloading ID ${id}: ${error}`);
         }
-      }
 
-      // Step 4: Refresh all macrospc containers
-      this.plugin.logger.debug('Refreshing macrospc containers');
-      await this.refreshAllMacrospc();
+        const macroscalcElements = activeDocument.querySelectorAll('[data-macroscalc-ids]');
+        macroscalcElements.forEach((el) => {
+          const idsAttr = el.getAttribute('data-macroscalc-ids');
+          if (idsAttr) {
+            idsAttr
+              .split(',')
+              .map((id) => id.trim())
+              .filter(Boolean)
+              .forEach((id) => allIds.add(id));
+          }
+        });
 
-      // Step 5: Refresh all macroscalc containers
-      this.plugin.logger.debug('Refreshing macroscalc containers');
-      await this.refreshAllMacroscalc();
+        // Step 3: Reload fresh data for all IDs (clearing emptied blocks)
+        this.plugin.logger.debug(`Reloading data for ${allIds.size} unique IDs`);
 
-      // Step 6: Redraw live macros tables in place (Reading view and Live Preview)
-      await this.rerenderMacrosBlocks();
+        for (const id of allIds) {
+          try {
+            const loaded = await this.plugin.dataManager.getFullMacrosData(id);
+            if (loaded && loaded.length > 0) {
+              this.plugin.dataManager.macroTables.set(id, loaded);
+            } else {
+              this.plugin.dataManager.macroTables.delete(id);
+            }
+          } catch (error) {
+            this.plugin.logger.error(`Error reloading ID ${id}: ${error}`);
+          }
+        }
+
+        // Step 4: Redraw live macros tables first so macroTables stay fresh
+        await this.rerenderMacrosBlocks();
+
+        // Step 5: Refresh all macrospc containers
+        await this.refreshAllMacrospc();
+
+        // Step 6: Refresh all macroscalc containers
+        await this.refreshAllMacroscalc();
+      } while (this.refreshQueued);
 
       this.plugin.logger.debug('Complete refresh finished');
     } catch (error) {
@@ -236,20 +243,26 @@ export class RefreshManager {
   }
 
   /**
-   * Refreshes all macrospc containers with fresh data
-   * This replaces the old redrawAllMacrospc method
+   * Refreshes all macrospc containers with fresh data (deduplicated per container element)
    */
   async refreshAllMacrospc(): Promise<void> {
     try {
-      // Process each container set
+      const processed = new Set<HTMLElement>();
+
       for (const [id, containerSet] of this.plugin.dataManager.macrospcContainers.entries()) {
         const aliveElements = new Set<HTMLElement>();
 
         for (const el of containerSet) {
           if (el.isConnected) {
-            // Get IDs and dimensions from data attributes
+            aliveElements.add(el);
+            if (processed.has(el)) continue;
+            processed.add(el);
+
             const idsAttr = el.getAttribute('data-ids') || id;
-            const ids = idsAttr.split(',').map((i) => i.trim());
+            const ids = idsAttr
+              .split(',')
+              .map((i) => i.trim())
+              .filter(Boolean);
 
             const widthAttr = el.getAttribute('data-width');
             const heightAttr = el.getAttribute('data-height');
@@ -257,14 +270,15 @@ export class RefreshManager {
             const width = widthAttr ? parseInt(widthAttr) : 300;
             const height = heightAttr ? parseInt(heightAttr) : 300;
 
-            // Redraw the chart with fresh data
             await this.plugin.chartManager.drawMacrospc(ids, el, width, height);
-            aliveElements.add(el);
           }
         }
 
-        // Update container set to only include connected elements
-        this.plugin.dataManager.macrospcContainers.set(id, aliveElements);
+        if (aliveElements.size > 0) {
+          this.plugin.dataManager.macrospcContainers.set(id, aliveElements);
+        } else {
+          this.plugin.dataManager.macrospcContainers.delete(id);
+        }
       }
     } catch (error) {
       this.plugin.logger.error('Error refreshing macrospc containers:', error);
@@ -272,61 +286,55 @@ export class RefreshManager {
   }
 
   /**
-   * Refreshes all macroscalc renderers with fresh data
-   * This replaces the old redrawAllMacrocalc method
+   * Refreshes all macroscalc renderers with fresh data across all open windows
    */
   async refreshAllMacroscalc(): Promise<void> {
     try {
-      // First, find all macroscalc elements in the DOM
-      const macroscalcElements = activeDocument.querySelectorAll('[data-macroscalc-ids]');
+      const renderers = this.plugin.macroService._activeMacrosCalcRenderers;
+      if (!renderers || renderers.size === 0) return;
 
-      if (macroscalcElements.length > 0) {
-        this.plugin.logger.debug(
-          `Found ${macroscalcElements.length} macroscalc elements to refresh`
-        );
-
-        // Get all unique IDs that need refreshing
-        const idsToRefresh = new Set<string>();
-
-        // Collect IDs from all elements
-        macroscalcElements.forEach((el) => {
-          const idsAttr = el.getAttribute('data-macroscalc-ids');
-          if (idsAttr) {
-            idsAttr
-              .split(',')
-              .map((id) => id.trim())
-              .forEach((id) => idsToRefresh.add(id));
-          }
-        });
-
-        // Refresh data for all IDs
-        for (const id of idsToRefresh) {
-          const freshData = await this.plugin.dataManager.getFullMacrosData(id);
-          if (freshData && freshData.length > 0) {
-            this.plugin.macroService.macroTables.set(id, freshData);
-            this.plugin.logger.debug(`Refreshed data for ID ${id}`);
-          }
+      // Prune disconnected renderers and collect all referenced IDs
+      const idsToRefresh = new Set<string>();
+      for (const renderer of [...renderers]) {
+        if (!renderer.el?.isConnected) {
+          renderers.delete(renderer);
+          continue;
         }
+        if (typeof renderer.getIds === 'function') {
+          renderer.getIds().forEach((id) => idsToRefresh.add(id));
+        }
+      }
 
-        // Process each active renderer
-        if (this.plugin.macroService._activeMacrosCalcRenderers) {
-          for (const renderer of this.plugin.macroService._activeMacrosCalcRenderers) {
-            try {
-              // Mark renderer for refresh
-              if (typeof renderer.setNeedsRefresh === 'function') {
-                renderer.setNeedsRefresh();
-              }
+      if (renderers.size === 0) return;
 
-              // Get IDs and recalculate
-              if (typeof renderer.getIds === 'function' && typeof renderer.render === 'function') {
-                const ids = renderer.getIds();
-                const { aggregate, breakdown } = this.plugin.processNutritionalDataFromLines(ids);
-                await renderer.render(aggregate, breakdown);
-              }
-            } catch (error) {
-              this.plugin.logger.error('Error updating macroscalc renderer:', error);
-            }
+      // Refresh data for all IDs (deleting stale cache when a block was emptied)
+      for (const id of idsToRefresh) {
+        const freshData = await this.plugin.dataManager.getFullMacrosData(id);
+        if (freshData && freshData.length > 0) {
+          this.plugin.macroService.macroTables.set(id, freshData);
+        } else {
+          this.plugin.macroService.macroTables.delete(id);
+        }
+      }
+
+      // Process each active connected renderer
+      for (const renderer of [...renderers]) {
+        if (!renderer.el?.isConnected) {
+          renderers.delete(renderer);
+          continue;
+        }
+        try {
+          if (typeof renderer.setNeedsRefresh === 'function') {
+            renderer.setNeedsRefresh();
           }
+
+          if (typeof renderer.getIds === 'function' && typeof renderer.render === 'function') {
+            const ids = renderer.getIds();
+            const { aggregate, breakdown } = this.plugin.processNutritionalDataFromLines(ids);
+            await renderer.render(aggregate, breakdown);
+          }
+        } catch (error) {
+          this.plugin.logger.error('Error updating macroscalc renderer:', error);
         }
       }
     } catch (error) {
@@ -359,12 +367,9 @@ export class RefreshManager {
     try {
       await this.refreshAllMacroscalc();
 
-      // Also force a trigger of the metadataCache changed event
+      // Refresh active markdown views after updating macroscalc blocks
       const activeFile = this.plugin.dataManager.getActiveFile();
       if (activeFile) {
-        this.plugin.app.metadataCache.trigger('changed', activeFile);
-
-        // Add a short delay and refresh markdown views
         window.setTimeout(() => {
           this.refreshMarkdownViews();
         }, 100);

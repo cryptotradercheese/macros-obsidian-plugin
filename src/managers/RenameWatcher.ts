@@ -1,7 +1,12 @@
-import { TFile, EventRef } from 'obsidian';
+import { TFile, EventRef, Notice } from 'obsidian';
 import MacrosPlugin from '../main';
 import { RenameConfirmationModal } from '../ui/modals/RenameConfirmationModal';
-import { scanVaultForFoodReferences, createBackup } from '../utils/rename';
+import {
+  scanVaultForFoodReferences,
+  createBackup,
+  replaceFoodNameInLine,
+  isPathInFolder,
+} from '../utils/rename';
 import { t } from '../lang/I18nManager';
 
 /**
@@ -15,6 +20,7 @@ import { t } from '../lang/I18nManager';
 export class RenameWatcher {
   private plugin: MacrosPlugin;
   private renameEventRef: EventRef | null = null;
+  private revertingPaths = new Set<string>();
 
   constructor(plugin: MacrosPlugin) {
     this.plugin = plugin;
@@ -38,6 +44,11 @@ export class RenameWatcher {
    */
   private async handleFileRename(file: TFile, oldPath: string): Promise<void> {
     try {
+      // Skip re-entrant rename events triggered by revertFileRename()
+      if (this.revertingPaths.has(oldPath) || this.revertingPaths.has(file.path)) {
+        return;
+      }
+
       // Only proceed if rename tracking is enabled
       if (!this.plugin.settings.followRenamesEnabled) {
         return;
@@ -51,8 +62,11 @@ export class RenameWatcher {
       // Get the storage folder from settings (this is the nutrition folder)
       const nutritionFolder = this.plugin.settings.storageFolder;
 
-      // Check if the file is in the nutrition folder
-      if (!oldPath.startsWith(nutritionFolder)) {
+      // Check if both old and new paths live inside the storage folder
+      if (
+        !isPathInFolder(oldPath, nutritionFolder) ||
+        !isPathInFolder(file.path, nutritionFolder)
+      ) {
         return;
       }
 
@@ -60,7 +74,7 @@ export class RenameWatcher {
       const oldName = this.getBaseName(oldPath);
       const newName = this.getBaseName(file.path);
 
-      // Skip if names are the same (shouldn't happen, but safety check)
+      // Skip if names are the same (e.g. moved between subfolders)
       if (oldName === newName) {
         return;
       }
@@ -68,7 +82,6 @@ export class RenameWatcher {
       this.plugin.logger.debug(`Food file renamed: ${oldName} -> ${newName}`);
 
       // Scan vault for references to the old food name
-      // Use the storage folder as the exclude folder to avoid matching the food file itself
       const affectedFiles = await scanVaultForFoodReferences(
         this.plugin.app.vault,
         oldName,
@@ -77,14 +90,20 @@ export class RenameWatcher {
       );
 
       if (affectedFiles.length === 0) {
-        // No references found, show notice and exit
-        this.plugin.app.workspace.trigger('notice', t('rename.noMatches'));
+        // Still update mealTemplates if they reference oldName
+        await this.updateMealTemplatesOnRename(oldName, newName);
+        new Notice(t('rename.noMatches'));
         return;
       }
 
       // If auto-confirm is enabled, proceed directly
       if (this.plugin.settings.autoConfirmRenames) {
-        await this.performRename(oldName, newName, affectedFiles);
+        await this.performRename(
+          oldName,
+          newName,
+          affectedFiles,
+          this.plugin.settings.backupOnRename
+        );
       } else {
         // Show confirmation modal
         const modal = new RenameConfirmationModal(
@@ -92,20 +111,44 @@ export class RenameWatcher {
           oldName,
           newName,
           affectedFiles,
-          (selectedFiles) => this.performRename(oldName, newName, selectedFiles),
-          () => this.revertFileRename(file, oldPath) // Add cancel callback
+          (selectedFiles, shouldBackup) =>
+            this.performRename(oldName, newName, selectedFiles, shouldBackup),
+          () => this.revertFileRename(file, oldPath)
         );
         modal.open();
       }
     } catch (error) {
       this.plugin.logger.error('Error handling file rename:', error);
-      this.plugin.app.workspace.trigger(
-        'notice',
+      new Notice(
         t('rename.error', {
           error: error instanceof Error ? error.message : String(error),
         })
       );
     }
+  }
+
+  /**
+   * Update food references inside saved meal templates when a food file is renamed.
+   */
+  private async updateMealTemplatesOnRename(oldName: string, newName: string): Promise<boolean> {
+    const templates = this.plugin.settings.mealTemplates;
+    if (!Array.isArray(templates) || templates.length === 0) return false;
+
+    const caseSensitive = this.plugin.settings.caseSensitiveFoodMatch;
+    let changed = false;
+    for (const meal of templates) {
+      if (!Array.isArray(meal.items)) continue;
+      meal.items = meal.items.map((item) => {
+        const updated = replaceFoodNameInLine(item, oldName, newName, caseSensitive);
+        if (updated !== item) changed = true;
+        return updated;
+      });
+    }
+
+    if (changed) {
+      await this.plugin.saveSettings();
+    }
+    return changed;
   }
 
   /**
@@ -117,47 +160,40 @@ export class RenameWatcher {
     affectedFiles: Array<{
       file: TFile;
       matches: Array<{ line: number; content: string; preview: string }>;
-    }>
+    }>,
+    shouldBackup = this.plugin.settings.backupOnRename
   ): Promise<void> {
     try {
       let successCount = 0;
       let errorCount = 0;
+      const caseSensitive = this.plugin.settings.caseSensitiveFoodMatch;
 
       for (const { file, matches } of affectedFiles) {
         try {
           // Create backup if enabled
-          if (this.plugin.settings.backupOnRename) {
+          if (shouldBackup) {
             await createBackup(this.plugin.app.vault, file);
           }
 
-          // Read current file content
-          const content = await this.plugin.app.vault.cachedRead(file);
-          const lines = content.split('\n');
-
-          // Apply replacements
           let modified = false;
-          for (const match of matches) {
-            const lineIndex = match.line - 1; // Convert to 0-based index
-            if (lineIndex >= 0 && lineIndex < lines.length) {
-              const oldLine = lines[lineIndex];
-              const newLine = this.replaceFoodNameInLine(
-                oldLine,
-                oldName,
-                newName,
-                this.plugin.settings.caseSensitiveFoodMatch
-              );
-
-              if (newLine !== oldLine) {
-                lines[lineIndex] = newLine;
-                modified = true;
+          // Use atomic vault.process(file, (data) => ...) so edits never clobber concurrent writes
+          await this.plugin.app.vault.process(file, (data) => {
+            const lines = data.split('\n');
+            for (const match of matches) {
+              const lineIndex = match.line - 1;
+              if (lineIndex >= 0 && lineIndex < lines.length) {
+                const oldLine = lines[lineIndex];
+                const newLine = replaceFoodNameInLine(oldLine, oldName, newName, caseSensitive);
+                if (newLine !== oldLine) {
+                  lines[lineIndex] = newLine;
+                  modified = true;
+                }
               }
             }
-          }
+            return modified ? lines.join('\n') : data;
+          });
 
-          // Write back if modified
           if (modified) {
-            const newContent = lines.join('\n');
-            await this.plugin.app.vault.process(file, () => newContent);
             successCount++;
           }
         } catch (error) {
@@ -166,48 +202,29 @@ export class RenameWatcher {
         }
       }
 
+      // Also update meal templates and refresh live views
+      const templatesUpdated = await this.updateMealTemplatesOnRename(oldName, newName);
+      this.plugin.dataManager.invalidateFileCache();
+      if (successCount > 0 || templatesUpdated) {
+        this.plugin.refreshMacrosTables();
+      }
+
       // Show success/error summary
       if (successCount > 0) {
-        this.plugin.app.workspace.trigger(
-          'notice',
-          t('rename.success', { count: successCount, oldName, newName })
-        );
+        new Notice(t('rename.success', { count: successCount, oldName, newName }));
       }
 
       if (errorCount > 0) {
-        this.plugin.app.workspace.trigger(
-          'notice',
-          t('rename.error', { error: `${errorCount} files failed to update` })
-        );
+        new Notice(t('rename.error', { error: `${errorCount} files failed to update` }));
       }
     } catch (error) {
       this.plugin.logger.error('Error performing rename operation:', error);
-      this.plugin.app.workspace.trigger(
-        'notice',
+      new Notice(
         t('rename.error', {
           error: error instanceof Error ? error.message : String(error),
         })
       );
     }
-  }
-
-  /**
-   * Replace food name in a single line, preserving formatting
-   */
-  private replaceFoodNameInLine(
-    line: string,
-    oldName: string,
-    newName: string,
-    caseSensitive: boolean
-  ): string {
-    // Escape special regex characters in the old name
-    const escapedOldName = oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-    // Create regex pattern to match food key before first colon
-    const flags = caseSensitive ? 'g' : 'gi';
-    const pattern = new RegExp(`^(\\s*(?:[-*]\\s*)?)${escapedOldName}(\\s*:\\s*)(.*)$`, flags);
-
-    return line.replace(pattern, `$1${newName}$2$3`);
   }
 
   /**
@@ -222,22 +239,24 @@ export class RenameWatcher {
    * Revert a file rename back to its original name
    */
   private async revertFileRename(file: TFile, originalPath: string): Promise<void> {
+    const currentPath = file.path;
+    this.revertingPaths.add(currentPath);
+    this.revertingPaths.add(originalPath);
     try {
-      this.plugin.logger.debug(`Reverting file rename: ${file.path} -> ${originalPath}`);
+      this.plugin.logger.debug(`Reverting file rename: ${currentPath} -> ${originalPath}`);
 
       // Rename the file back to its original path
       await this.plugin.app.vault.rename(file, originalPath);
 
-      this.plugin.app.workspace.trigger(
-        'notice',
-        t('rename.cancelled', { fileName: this.getBaseName(originalPath) })
-      );
+      new Notice(t('rename.cancelled', { fileName: this.getBaseName(originalPath) }));
     } catch (error) {
       this.plugin.logger.error('Error reverting file rename:', error);
-      this.plugin.app.workspace.trigger(
-        'notice',
+      new Notice(
         t('rename.revertError', { error: error instanceof Error ? error.message : String(error) })
       );
+    } finally {
+      this.revertingPaths.delete(currentPath);
+      this.revertingPaths.delete(originalPath);
     }
   }
 

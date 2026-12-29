@@ -102,12 +102,14 @@ export async function searchFatSecret(
     const results = await fetchFoodData(app, query, page, pageSize, apiKey, apiSecret);
 
     return results.map((item: FoodItem) => {
-      // Extract serving size from description
-      const servingMatch = item.food_description.match(/Per\s*(\d+(?:\.\d+)?)\s*g/i);
+      // Extract serving size from description (word boundary prevents matching "1 glass"/"1 gal")
+      const servingMatch = item.food_description.match(/Per\s*(\d+(?:\.\d+)?)\s*g\b/i);
       const gramsServing = servingMatch ? parseFloat(servingMatch[1]) : 100;
 
-      // Generate a consistent ID for FatSecret items
-      const id = `fs_${item.food_name.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+      // Generate a consistent unique ID for FatSecret items using food_id when available
+      const id = item.food_id
+        ? `fs_${item.food_id}`
+        : `fs_${item.food_name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '_')}`;
 
       return {
         id,
@@ -137,11 +139,12 @@ export async function searchUsda(
   query: string,
   page: number,
   pageSize: number,
-  apiKey: string
+  apiKey: string,
+  dataTypes?: string[]
 ): Promise<UnifiedFoodResult[]> {
   try {
     // Use the enhanced search function with fallback
-    const results = await searchFoodsWithFallback(app, query, page, pageSize, apiKey);
+    const results = await searchFoodsWithFallback(app, query, page, pageSize, apiKey, dataTypes);
 
     return results.map((item: UsdaFoodResult) => ({
       id: `usda_${item.fdcId}`,
@@ -251,11 +254,11 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
  * @returns string Normalized key for deduplication
  */
 function normalizeNameForDedupe(name: string, brand?: string): string {
-  // Convert to lowercase and remove common variations
+  // Convert to lowercase and remove punctuation while preserving Unicode letters/numbers
   let normalized = name
     .toLowerCase()
-    .replace(/[^\w\s]/g, ' ') // Replace punctuation with spaces
-    .replace(/\s+/g, ' ') // Collapse multiple spaces
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 
   // Remove common prefixes/suffixes that might cause duplicates
@@ -272,7 +275,7 @@ function normalizeNameForDedupe(name: string, brand?: string): string {
 
   // If we have a brand, include it in the key to avoid over-deduplication
   if (brand) {
-    const normalizedBrand = brand.toLowerCase().replace(/[^\w]/g, '');
+    const normalizedBrand = brand.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
     normalized = `${normalizedBrand}_${normalized}`;
   }
 
@@ -336,13 +339,18 @@ export async function searchAllSources(
   // Open Food Facts outage) can't hold up the results from the faster sources.
   // Use allSettled so one failing source doesn't wipe out the others.
   const SOURCE_TIMEOUT_MS = 8000;
-  const withTimeout = (p: Promise<UnifiedFoodResult[]>): Promise<UnifiedFoodResult[]> =>
-    Promise.race([
-      p,
-      new Promise<UnifiedFoodResult[]>((resolve) => {
-        window.setTimeout(() => resolve([]), SOURCE_TIMEOUT_MS);
+  const withTimeout = (p: Promise<UnifiedFoodResult[]>): Promise<UnifiedFoodResult[]> => {
+    let timerId: number | undefined;
+    const timeoutPromise = new Promise<UnifiedFoodResult[]>((resolve) => {
+      timerId = window.setTimeout(() => resolve([]), SOURCE_TIMEOUT_MS);
+    });
+    return Promise.race([
+      p.finally(() => {
+        if (timerId !== undefined) window.clearTimeout(timerId);
       }),
+      timeoutPromise,
     ]);
+  };
 
   const settled = await Promise.allSettled(searchPromises.map(withTimeout));
   const results = settled
@@ -371,7 +379,7 @@ export async function searchFoundationFoodsOnly(
   apiKey: string
 ): Promise<UnifiedFoodResult[]> {
   try {
-    const results = await searchFoods(app, query, 0, pageSize, apiKey);
+    const results = await searchFoods(app, query, 0, pageSize, apiKey, ['Foundation']);
 
     // Filter to only Foundation Foods
     const foundationResults = results
@@ -387,6 +395,7 @@ export async function searchFoundationFoodsOnly(
         isBranded: item.isBranded,
         isSrLegacy: item.isSrLegacy,
         dataType: item.dataType,
+        micronutrients: item.micronutrients,
         raw: item,
       }));
 

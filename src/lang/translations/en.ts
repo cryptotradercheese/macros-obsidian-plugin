@@ -29,6 +29,8 @@ export const enTranslations: LocaleData = {
     updating: 'Updating',
     remaining: 'Remaining',
     view: 'View',
+    enabled: 'Enabled',
+    disabled: 'Disabled',
   },
   settings: {
     title: 'Macros settings',
@@ -385,7 +387,7 @@ export const enTranslations: LocaleData = {
       title: 'Add food item',
       description: 'Choose how you would like to add your food item:',
       liveSearch: 'Live search',
-      liveSearchDesc: 'Search FatSecret database for nutritional information',
+      liveSearchDesc: 'Search online food databases for nutritional information',
       manualEntry: 'Manual entry',
       manualEntryDesc: 'Manually enter nutritional information for your food item',
       apiConfigured: '✓ API configured',
@@ -475,7 +477,7 @@ export const enTranslations: LocaleData = {
         'Search and select meal templates or individual food items to add to your macros table.',
       searchPlaceholder: 'Search meals and foods...',
       mealTemplates: '🍽️ Meal templates',
-      individualFoods: '🥗Individual foods',
+      individualFoods: '🥗 Individual foods',
       selectedItems: 'Selected items',
       createGroup: '🗂️ Create group',
       groupName: 'Group name',
@@ -914,7 +916,7 @@ export const enTranslations: LocaleData = {
     over: '{over}g over',
     targetExceeded: '(Target exceeded)',
     approachingTarget: '(Approaching target)',
-    calories: '{value} calories • {percent}% of daily target • calories remaining',
+    calories: '{value} calories • {percent}% of daily target • {remaining} calories remaining',
     caloriesOver: '{value} calories • {percent}% of daily target • {over} calories over',
     caloriePercent: '{value} calories • {percent}% of daily target',
     macroComposition: '{value}g {macro} ({percent}% of total macros)',
@@ -1026,5 +1028,17 @@ export const enTranslations: LocaleData = {
     error: 'Error during rename operation: {error}',
     cancelled: 'File rename cancelled. Reverted "{fileName}" back to original name.',
     revertError: 'Error reverting file rename: {error}',
+  },
+  barcode: {
+    manual: {
+      checksumWarning: 'Barcode checksum looks unusual; searching anyway...',
+    },
+    scanner: {
+      foundResults: 'Found {count} product(s) for barcode {code}',
+      noResults: 'No products found for barcode {code}',
+    },
+    errors: {
+      apiError: 'Error looking up barcode: {error}',
+    },
   },
 };

@@ -29,6 +29,8 @@ export class ManualFoodEntryModal extends Modal {
   // Status elements
   private statusContainer: HTMLElement;
   private addedItemsList: HTMLElement;
+  private cancelBtn: HTMLButtonElement | null = null;
+  private saveBtn: HTMLButtonElement | null = null;
 
   // Micronutrient (optional) elements
   private microFieldsContainer: HTMLElement;
@@ -256,17 +258,17 @@ export class ManualFoodEntryModal extends Modal {
   private createStatusSection(): void {
     this.statusContainer = this.contentEl.createDiv({ cls: 'status-section' });
 
-    // Only show status section if we have added items
+    // Always build header + list so "Add & Continue" can unhide and populate them
+    const addedHeader = this.statusContainer.createDiv({ cls: 'added-items-header' });
+    addedHeader.createEl('h3', {
+      text: `${t('food.manual.addedItems')} (${this.addedItems.length})`,
+      cls: 'added-items-title',
+    });
+
+    this.addedItemsList = this.statusContainer.createDiv({ cls: 'added-items-list' });
+
     if (this.addedItems.length > 0) {
       this.statusContainer.removeClass('macros-u-hidden');
-
-      const addedHeader = this.statusContainer.createDiv({ cls: 'added-items-header' });
-      addedHeader.createEl('h3', {
-        text: `${t('food.manual.addedItems')} (${this.addedItems.length})`,
-        cls: 'added-items-title',
-      });
-
-      this.addedItemsList = this.statusContainer.createDiv({ cls: 'added-items-list' });
       this.updateAddedItemsDisplay();
     } else {
       this.statusContainer.addClass('macros-u-hidden');
@@ -560,6 +562,7 @@ export class ManualFoodEntryModal extends Modal {
       text: this.addedItems.length > 0 ? t('food.manual.finishAdding') : t('general.cancel'),
       cls: 'mod-button',
     });
+    this.cancelBtn = cancelBtn;
 
     // Only show "Add More" button if we already have items or user has started entering data
     const addMoreBtn = buttonContainer.createEl('button', {
@@ -571,6 +574,7 @@ export class ManualFoodEntryModal extends Modal {
       text: this.addedItems.length > 0 ? t('food.manual.addThisItem') : t('food.manual.save'),
       cls: 'mod-button mod-cta',
     });
+    this.saveBtn = saveBtn;
 
     // Event handlers
     this.component.registerDomEvent(cancelBtn, 'click', () => {
@@ -658,8 +662,9 @@ export class ManualFoodEntryModal extends Modal {
 
     // Check if food name already exists
     const foodName = this.foodNameInput.value.trim();
+    const safeFileName = this.sanitizeFileName(foodName);
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
-    const fileName = `${foodName}.md`;
+    const fileName = `${safeFileName}.md`;
     const filePath = normalizePath(`${folderPath}/${fileName}`);
 
     try {
@@ -729,12 +734,27 @@ export class ManualFoodEntryModal extends Modal {
     }
   }
 
+  private sanitizeFileName(name: string): string {
+    return (
+      name
+        .replace(/[<>:"/\\|?*]/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .substring(0, 100)
+        .replace(/\.$/, '') || 'Food Item'
+    );
+  }
+
   private async saveCurrentItem(): Promise<void> {
     const foodName = this.foodNameInput.value.trim();
+    const safeFileName = this.sanitizeFileName(foodName);
     const servingSize = parseFloat(this.servingSizeInput.value);
     const defaultServingStr = this.defaultServingSizeInput.value.trim();
     const calories = parseFloat(this.caloriesInput.value);
-    const kj = parseFloat(this.kjInput.value);
+    const parsedKj = parseFloat(this.kjInput.value);
+    const kj = Number.isFinite(parsedKj)
+      ? parsedKj
+      : parseFloat(convertEnergyUnit(calories, 'kcal', 'kJ').toFixed(1));
     const protein = parseFloat(this.proteinInput.value);
     const fat = parseFloat(this.fatInput.value);
     const carbs = parseFloat(this.carbsInput.value);
@@ -742,7 +762,7 @@ export class ManualFoodEntryModal extends Modal {
     // Parse default serving size if provided
     const defaultServing = defaultServingStr ? parseFloat(defaultServingStr) : null;
 
-    const fileName = `${foodName}.md`;
+    const fileName = `${safeFileName}.md`;
     let frontmatter = `---
 calories: ${calories}
 kj: ${kj}
@@ -833,16 +853,13 @@ created: ${new Date().toISOString()}
   }
 
   private updateButtonText(): void {
-    const saveBtn = this.contentEl.querySelector('.mod-cta');
-    const cancelBtn = this.contentEl.querySelector('.mod-button');
-
-    if (saveBtn) {
-      saveBtn.textContent =
+    if (this.saveBtn) {
+      this.saveBtn.textContent =
         this.addedItems.length > 0 ? t('food.manual.addThisItem') : t('food.manual.save');
     }
 
-    if (cancelBtn) {
-      cancelBtn.textContent =
+    if (this.cancelBtn) {
+      this.cancelBtn.textContent =
         this.addedItems.length > 0 ? t('food.manual.finishAdding') : t('general.cancel');
     }
   }

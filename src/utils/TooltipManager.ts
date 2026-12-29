@@ -1,3 +1,4 @@
+import { Platform } from 'obsidian';
 import { DOMUtils } from './DOMUtils';
 import MacrosPlugin from '@/main';
 
@@ -7,17 +8,18 @@ let mutationObserver: MutationObserver | null = null;
 let pluginInstance: MacrosPlugin | null = null;
 let isMobileDevice = false;
 
-// Simplified mobile detection
+// Use Obsidian's Platform.isMobile so touchscreen laptops aren't treated as mobile
 function detectMobileDevice(): boolean {
-  return window.innerWidth <= 768 || 'ontouchstart' in window;
+  return Platform.isMobile;
 }
 
 function ensureTooltipEl(): HTMLDivElement {
-  if (!tooltipEl) {
-    tooltipEl = createDiv();
-    tooltipEl.className = 'macro-tooltip macro-tooltip-hidden';
+  if (!tooltipEl || !tooltipEl.isConnected || tooltipEl.ownerDocument !== activeDocument) {
+    if (tooltipEl && tooltipEl.parentNode) {
+      tooltipEl.parentNode.removeChild(tooltipEl);
+    }
+    tooltipEl = activeDocument.body.createDiv({ cls: 'macro-tooltip macro-tooltip-hidden' });
     tooltipEl.setCssProps({ '--x': '-9999px', '--y': '-9999px' });
-    activeDocument.body.appendChild(tooltipEl);
   }
   return tooltipEl;
 }
@@ -28,8 +30,9 @@ export class TooltipManager {
   private static activeTarget: HTMLElement | null = null;
   private static activeContent = '';
 
-  // Single timer for delayed operations
+  // Tracked timers for delayed show/hide/fade-out
   private static timer: number | null = null;
+  private static fadeOutTimer: number | null = null;
   private static mobileHideTimer: number | null = null;
 
   // Simplified constants
@@ -108,6 +111,11 @@ export class TooltipManager {
       TooltipManager.timer = null;
     }
 
+    if (TooltipManager.fadeOutTimer !== null) {
+      window.clearTimeout(TooltipManager.fadeOutTimer);
+      TooltipManager.fadeOutTimer = null;
+    }
+
     if (TooltipManager.mobileHideTimer !== null) {
       window.clearTimeout(TooltipManager.mobileHideTimer);
       TooltipManager.mobileHideTimer = null;
@@ -125,10 +133,15 @@ export class TooltipManager {
   }
 
   static show(targetEl: HTMLElement, text: string): void {
-    // Clear any existing timers
+    // Clear any existing show/hide/fade-out timers so rapid moves don't cancel the next tooltip
     if (TooltipManager.timer !== null) {
       window.clearTimeout(TooltipManager.timer);
       TooltipManager.timer = null;
+    }
+
+    if (TooltipManager.fadeOutTimer !== null) {
+      window.clearTimeout(TooltipManager.fadeOutTimer);
+      TooltipManager.fadeOutTimer = null;
     }
 
     if (TooltipManager.mobileHideTimer !== null) {
@@ -161,41 +174,37 @@ export class TooltipManager {
     // Set content
     el.textContent = TooltipManager.activeContent;
 
-    // Position tooltip
+    // `.macro-tooltip` is `position: fixed`, so use viewport coordinates (no window.scrollX/Y)
     const rect = targetEl.getBoundingClientRect();
-    let x = rect.left + rect.width / 2 + window.scrollX;
-    let y = rect.bottom + 12 + window.scrollY;
+    let x = rect.left + rect.width / 2;
+    let y = rect.bottom + 12;
 
-    // Mobile positioning adjustments
     if (isMobileDevice) {
       el.classList.add('macro-tooltip-mobile');
 
-      // Position near the bottom of the Obsidian app, but above the toolbar
       const obsidianApp = activeDocument.querySelector('.app-container') || activeDocument.body;
       const appRect = obsidianApp.getBoundingClientRect();
+      const bottomOffset = 120;
+      y = appRect.bottom - bottomOffset;
+      x = appRect.left + appRect.width / 2;
 
-      // Set Y position to be above the bottom toolbar (more clearance)
-      const bottomOffset = 120; // Increased distance from bottom to avoid toolbar
-      y = appRect.bottom - bottomOffset + window.scrollY;
-
-      // Center horizontally in the app
-      x = appRect.left + appRect.width / 2 + window.scrollX;
-
-      // Keep within viewport horizontally
       const tooltipWidth = 240;
-      if (x + tooltipWidth / 2 > window.innerWidth - 10) {
-        x = window.innerWidth - tooltipWidth / 2 - 10;
-      }
-      if (x - tooltipWidth / 2 < 10) {
-        x = tooltipWidth / 2 + 10;
-      }
-
-      // Ensure it doesn't go below the viewport
-      if (y + 40 > window.innerHeight + window.scrollY) {
-        y = window.innerHeight + window.scrollY - 50;
-      }
+      x = Math.max(tooltipWidth / 2 + 10, Math.min(window.innerWidth - tooltipWidth / 2 - 10, x));
+      y = Math.min(window.innerHeight - 50, y);
     } else {
       el.classList.remove('macro-tooltip-mobile');
+      // Clamp desktop tooltip inside viewport bounds
+      const estimatedHalfWidth = Math.min(
+        140,
+        Math.max(60, TooltipManager.activeContent.length * 3.5)
+      );
+      x = Math.max(
+        estimatedHalfWidth + 12,
+        Math.min(window.innerWidth - estimatedHalfWidth - 12, x)
+      );
+      if (y + 48 > window.innerHeight) {
+        y = Math.max(12, rect.top - 40);
+      }
     }
 
     // Set position
@@ -242,7 +251,11 @@ export class TooltipManager {
 
     el.classList.remove('tooltip-visible');
 
-    window.setTimeout(() => {
+    if (TooltipManager.fadeOutTimer !== null) {
+      window.clearTimeout(TooltipManager.fadeOutTimer);
+    }
+    TooltipManager.fadeOutTimer = window.setTimeout(() => {
+      TooltipManager.fadeOutTimer = null;
       if (!el.classList.contains('tooltip-visible')) {
         el.classList.add('macro-tooltip-hidden');
         el.classList.remove('macro-tooltip-positioned');
@@ -262,6 +275,11 @@ export class TooltipManager {
     if (TooltipManager.timer !== null) {
       window.clearTimeout(TooltipManager.timer);
       TooltipManager.timer = null;
+    }
+
+    if (TooltipManager.fadeOutTimer !== null) {
+      window.clearTimeout(TooltipManager.fadeOutTimer);
+      TooltipManager.fadeOutTimer = null;
     }
 
     if (TooltipManager.mobileHideTimer !== null) {
@@ -287,24 +305,22 @@ export class TooltipManager {
   }
 }
 
-// Simplified attachment functions
+// Attach tooltip directly to the element so detached DOM elements can be GC'd cleanly
 export function attachTooltip(targetEl: HTMLElement, tooltipContent: string): void {
   if (!pluginInstance) return;
 
   if (isMobileDevice) {
-    // Simple tap to show on mobile
-    pluginInstance.registerDomEvent(targetEl, 'click', (e: Event) => {
+    targetEl.addEventListener('click', (e: Event) => {
       e.preventDefault();
       e.stopPropagation();
       TooltipManager.show(targetEl, tooltipContent);
     });
   } else {
-    // Hover on desktop
-    pluginInstance.registerDomEvent(targetEl, 'pointerenter', () => {
+    targetEl.addEventListener('pointerenter', () => {
       TooltipManager.show(targetEl, tooltipContent);
     });
 
-    pluginInstance.registerDomEvent(targetEl, 'pointerleave', () => {
+    targetEl.addEventListener('pointerleave', () => {
       TooltipManager.hide();
     });
   }

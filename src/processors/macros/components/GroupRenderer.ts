@@ -72,7 +72,7 @@ export class GroupRenderer {
     showTotals: boolean,
     macrosId: string
   ): void {
-    const sectionName = group.name.replace(/\\s+/g, '-').toLowerCase();
+    const sectionName = group.name.replace(/\s+/g, '-').toLowerCase();
 
     const headerRow = table.insertRow();
     headerRow.classList.add(CLASS_NAMES.TABLE.MEAL_HEADER);
@@ -117,18 +117,16 @@ export class GroupRenderer {
       const updatedLines = [...context.allLines];
       let groupLineIndex = -1;
 
-      // Find the group line
+      // Find the group line (strip both // comments and @HH:MM timestamps consistently)
       for (let i = 0; i < updatedLines.length; i++) {
         const line = updatedLines[i];
         if (line.toLowerCase().startsWith('group:')) {
           let groupName = line.substring(6).trim();
-          // Handle potential comments and timestamps in group names
-          if (groupName.includes(' //')) {
-            groupName = groupName.split(' //')[0].trim();
+          const commentIdx = groupName.indexOf('//');
+          if (commentIdx !== -1) {
+            groupName = groupName.substring(0, commentIdx).trim();
           }
-          if (groupName.includes(' @')) {
-            groupName = groupName.split(' @')[0].trim();
-          }
+          groupName = groupName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
 
           if (groupName.toLowerCase() === group.name.toLowerCase()) {
             groupLineIndex = i;
@@ -399,7 +397,11 @@ export class GroupRenderer {
 
   private setRowsVisibility(table: HTMLTableElement, sectionName: string, visible: boolean): void {
     window.setTimeout(() => {
-      const rows = table.querySelectorAll(`tr[data-parent="${sectionName}"]`);
+      const escaped =
+        typeof CSS !== 'undefined' && CSS.escape
+          ? CSS.escape(sectionName)
+          : sectionName.replace(/"/g, '\\"');
+      const rows = table.querySelectorAll(`tr[data-parent="${escaped}"]`);
 
       rows.forEach((row) => {
         const el = row as HTMLElement;
@@ -604,8 +606,12 @@ export class GroupRenderer {
       const headerRow = header.parentElement as HTMLTableRowElement;
       if (!headerRow || !headerRow.dataset.section) return;
       const sectionName = headerRow.dataset.section;
+      const escaped =
+        typeof CSS !== 'undefined' && CSS.escape
+          ? CSS.escape(sectionName)
+          : sectionName.replace(/"/g, '\\"');
 
-      const rows = table.querySelectorAll(`tr[data-parent="${sectionName}"]`);
+      const rows = table.querySelectorAll(`tr[data-parent="${escaped}"]`);
       rows.forEach((row) => {
         const el = row as HTMLElement;
         el.classList.add('table-row-hidden');
@@ -633,8 +639,12 @@ export class GroupRenderer {
       const headerRow = header.parentElement as HTMLTableRowElement;
       if (!headerRow || !headerRow.dataset.section) return;
       const sectionName = headerRow.dataset.section;
+      const escaped =
+        typeof CSS !== 'undefined' && CSS.escape
+          ? CSS.escape(sectionName)
+          : sectionName.replace(/"/g, '\\"');
 
-      const rows = table.querySelectorAll(`tr[data-parent="${sectionName}"]`);
+      const rows = table.querySelectorAll(`tr[data-parent="${escaped}"]`);
       rows.forEach((row) => {
         const el = row as HTMLElement;
         el.classList.add('table-row-visible');

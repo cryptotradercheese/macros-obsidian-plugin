@@ -1,4 +1,5 @@
 import { Component, Modal, App, Notice } from 'obsidian';
+import { DecodeHintType } from '@zxing/library';
 import MacrosPlugin from '../main';
 import {
   ZXingLoader,
@@ -60,6 +61,7 @@ export class BarcodeScanner extends Component {
   public codeReader: ZXingCodeReader | null = null;
   private stream: MediaStream | null = null;
   private scanning = false;
+  private isDecoding = false;
   private scanInterval: number | null = null;
 
   constructor(
@@ -105,23 +107,36 @@ export class BarcodeScanner extends Component {
       throw new Error('Camera not initialized');
     }
 
-    this.video = videoElement;
-    this.video.srcObject = this.stream;
+    try {
+      this.video = videoElement;
+      this.video.srcObject = this.stream;
 
-    await new Promise<void>((resolve, reject) => {
-      if (!this.video) {
-        reject(new Error('Video element not available'));
-        return;
-      }
+      await new Promise<void>((resolve, reject) => {
+        if (!this.video) {
+          reject(new Error('Video element not available'));
+          return;
+        }
 
-      this.video.addEventListener('loadedmetadata', () => resolve());
-      this.video.addEventListener('error', reject);
-      this.video.play().catch(reject);
-    });
+        if (this.video.readyState >= 1) {
+          this.video
+            .play()
+            .then(() => resolve())
+            .catch(reject);
+          return;
+        }
 
-    await this.initializeDecoder();
-    this.scanning = true;
-    this.startScanLoop();
+        this.video.addEventListener('loadedmetadata', () => resolve(), { once: true });
+        this.video.addEventListener('error', reject, { once: true });
+        this.video.play().catch(reject);
+      });
+
+      await this.initializeDecoder();
+      this.scanning = true;
+      this.startScanLoop();
+    } catch (error) {
+      this.stopScanning();
+      throw error;
+    }
   }
 
   private async initializeDecoder(): Promise<void> {
@@ -129,16 +144,15 @@ export class BarcodeScanner extends Component {
       this.plugin.logger.debug('Initializing ZXing decoder...');
       this.codeReader = await ZXingLoader.createCodeReader();
 
-      // Configure the reader for better barcode detection
+      // Configure the reader using numeric DecodeHintType keys required by @zxing/library
       if (this.codeReader.setHints) {
         const ZXing = (await ZXingLoader.loadZXing()) as EnhancedZXingLibrary;
-        const hints = new Map<string, unknown>();
+        const hints = new Map<unknown, unknown>();
 
-        // Try to enable all barcode formats
         const BarcodeFormat = ZXing.BarcodeFormat || (ZXing.default && ZXing.default.BarcodeFormat);
 
         if (BarcodeFormat) {
-          hints.set('POSSIBLE_FORMATS', [
+          hints.set(DecodeHintType.POSSIBLE_FORMATS, [
             BarcodeFormat.EAN_13,
             BarcodeFormat.EAN_8,
             BarcodeFormat.UPC_A,
@@ -151,10 +165,9 @@ export class BarcodeScanner extends Component {
           ]);
         }
 
-        hints.set('TRY_HARDER', true);
-        hints.set('ALSO_INVERTED', true);
+        hints.set(DecodeHintType.TRY_HARDER, true);
 
-        this.codeReader.setHints(hints);
+        this.codeReader.setHints(hints as Map<string, unknown>);
       }
 
       this.plugin.logger.debug('ZXing decoder initialized successfully');
@@ -179,9 +192,10 @@ export class BarcodeScanner extends Component {
 
     this.scanInterval = window.setInterval(() => {
       void (async () => {
-        if (!this.scanning || !this.video || !this.canvas || !this.context) {
+        if (!this.scanning || this.isDecoding || !this.video || !this.canvas || !this.context) {
           return;
         }
+        this.isDecoding = true;
 
         scanAttempts++;
         if (scanAttempts % 10 === 0) {
@@ -195,52 +209,29 @@ export class BarcodeScanner extends Component {
         try {
           // Check if video is ready
           if (this.video.videoWidth === 0 || this.video.videoHeight === 0) {
-            if (scanAttempts % 20 === 0) {
-              this.plugin.logger.debug('Video not ready yet, waiting...');
-            }
             return;
           }
 
-          // Ensure canvas has proper dimensions
           const width = this.video.videoWidth;
           const height = this.video.videoHeight;
-
-          if (width === 0 || height === 0) {
-            if (scanAttempts % 20 === 0) {
-              this.plugin.logger.debug('Invalid video dimensions, skipping...');
-            }
-            return;
-          }
 
           this.canvas.width = width;
           this.canvas.height = height;
           this.context.drawImage(this.video, 0, 0, width, height);
 
-          // Try different ZXing API methods
           let result: ZXingResult | null = null;
 
           try {
-            // Method 1: Try decodeFromCanvas (most common for browsers)
             if (this.codeReader && this.codeReader.decodeFromCanvas) {
               result = await this.codeReader.decodeFromCanvas(this.canvas);
-            }
-            // Method 2: Try decode with canvas (alternative syntax)
-            else if (this.codeReader && this.codeReader.decode) {
+            } else if (this.codeReader && this.codeReader.decode) {
               result = await this.codeReader.decode(this.canvas);
-            }
-            // Method 3: Try decodeFromImageData (newer versions)
-            else if (this.codeReader && this.codeReader.decodeFromImageData) {
+            } else if (this.codeReader && this.codeReader.decodeFromImageData) {
               const imageData = this.context.getImageData(0, 0, width, height);
               result = await this.codeReader.decodeFromImageData(imageData);
-            }
-            // Method 4: Try decodeBitmap (if that's what we have)
-            else if (this.codeReader && this.codeReader.decodeBitmap) {
+            } else if (this.codeReader && this.codeReader.decodeBitmap) {
               const imageData = this.context.getImageData(0, 0, width, height);
               result = await this.codeReader.decodeBitmap(imageData);
-            }
-            // Method 5: Try decodeFromVideoDevice (for live video)
-            else if (this.codeReader && this.codeReader.decodeFromVideoDevice) {
-              result = await this.codeReader.decodeFromVideoDevice(undefined, this.video);
             } else {
               if (scanAttempts === 1) {
                 this.plugin.logger.error('No suitable decode method found on codeReader');
@@ -258,6 +249,8 @@ export class BarcodeScanner extends Component {
               }
             }
             return;
+          } finally {
+            this.isDecoding = false;
           }
 
           if (result) {
@@ -657,67 +650,42 @@ export class BarcodeScannerModal extends Modal {
       cls: 'barcode-scanner-controls',
     });
 
+    // Render upload, manual, and cancel controls immediately (never block on camera diagnostics)
+    this.createOtherControls();
     void this.createControlsWithDiagnostics();
     void this.initializeScanner();
   }
 
   private async createControlsWithDiagnostics(): Promise<void> {
-    // Run camera diagnostics first
+    // Only enumerate devices (do NOT invoke getUserMedia / turn on webcam LED on modal open)
     const diagnostics = await CameraDiagnostics.checkCameraAvailability();
 
+    // Guard in case the modal was closed while diagnostics were running
+    if (!this.controlsContainer?.isConnected) {
+      return;
+    }
+
     if (!diagnostics.hasCamera) {
-      // Show error message if no camera detected
       const errorDiv = this.controlsContainer.createDiv({
         cls: 'camera-error-message',
       });
       errorDiv.createEl('p', {
-        text: '⚠️ no camera detected',
+        text: '⚠️ No camera detected',
         cls: 'error-title',
       });
       errorDiv.createEl('p', {
         text: diagnostics.error || 'No cameras found on this device',
         cls: 'error-description',
       });
-    } else {
-      this.plugin.logger.debug('Camera diagnostics', {
-        count: diagnostics.cameras.length,
-        cameras: diagnostics.cameras,
-      });
-
-      // Test basic camera access
-      const accessTest = await CameraDiagnostics.testBasicCameraAccess();
-
-      if (!accessTest.success) {
-        const warningDiv = this.controlsContainer.createDiv({
-          cls: 'camera-warning-message',
-        });
-        warningDiv.createEl('p', {
-          text: '⚠️ camera access issue detected',
-          cls: 'warning-title',
-        });
-        warningDiv.createEl('p', {
-          text: accessTest.error || 'Camera permission or access issue',
-          cls: 'warning-description',
-        });
-
-        // Add troubleshooting info
-        const troubleshootDiv = warningDiv.createDiv({ cls: 'troubleshooting' });
-        troubleshootDiv.createEl('p', { text: 'Troubleshooting steps:' });
-        const list = troubleshootDiv.createEl('ul');
-        list.createEl('li', { text: 'Check Windows privacy settings (camera permissions)' });
-        list.createEl('li', { text: 'Restart Obsidian' });
-        list.createEl('li', { text: 'Try using "upload image" instead' });
-        list.createEl('li', { text: 'Check if other apps can access your camera' });
-      }
     }
 
-    // Create the camera button
-    this.cameraButton = this.controlsContainer.createEl('button', {
-      text: diagnostics.hasCamera ? '📷 Start camera scan' : '📷 Camera Not Available',
+    // Create the camera button at the start of controls
+    this.cameraButton = createEl('button', {
+      text: diagnostics.hasCamera ? '📷 Start camera scan' : '📷 Camera not available',
       cls: 'mod-cta barcode-scan-camera-btn',
     });
+    this.controlsContainer.prepend(this.cameraButton);
 
-    // Disable camera button if no camera detected
     if (!diagnostics.hasCamera) {
       this.cameraButton.disabled = true;
       this.cameraButton.title = 'No camera detected on this device';
@@ -730,22 +698,20 @@ export class BarcodeScannerModal extends Modal {
         await this.startCameraScanning();
       }
     });
-
-    // Create other controls
-    this.createOtherControls();
   }
 
   private createOtherControls(): void {
     this.uploadButton = this.controlsContainer.createEl('button', {
-      text: '🖼️ upload image',
+      text: '🖼️ Upload image',
       cls: 'barcode-scan-upload-btn',
     });
 
-    this.uploadInput = createEl('input');
-    this.uploadInput.type = 'file';
-    this.uploadInput.accept = 'image/*';
-    this.uploadInput.capture = 'environment';
-    this.uploadInput.addClass('macros-u-hidden');
+    // Attach hidden file input directly to controlsContainer so iOS/WebKit & tests can trigger it
+    this.uploadInput = this.controlsContainer.createEl('input', {
+      type: 'file',
+      cls: 'macros-u-hidden',
+      attr: { accept: 'image/*' },
+    });
 
     this.component.registerDomEvent(this.uploadButton, 'click', () => {
       this.uploadInput.click();
@@ -759,7 +725,7 @@ export class BarcodeScannerModal extends Modal {
     });
 
     const manualBtn = this.controlsContainer.createEl('button', {
-      text: '✏️ enter manually',
+      text: '✏️ Enter manually',
       cls: 'barcode-scan-manual-btn',
     });
 

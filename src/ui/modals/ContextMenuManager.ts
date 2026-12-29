@@ -1,4 +1,4 @@
-import { Menu, MenuItem } from 'obsidian';
+import { Menu, MenuItem, Notice } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { CommentModal } from './CommentModal';
 import { TimestampModal } from './TimestampModal';
@@ -678,7 +678,7 @@ export class ContextMenuManager {
       await onCommentUpdate();
     } catch (error) {
       this.plugin.logger.error('Error removing comment:', error);
-      throw error;
+      new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
     }
   }
 
@@ -691,7 +691,7 @@ export class ContextMenuManager {
       await onCommentUpdate();
     } catch (error) {
       this.plugin.logger.error('Error removing timestamp:', error);
-      throw error;
+      new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
     }
   }
 
@@ -704,7 +704,7 @@ export class ContextMenuManager {
       await onCommentUpdate();
     } catch (error) {
       this.plugin.logger.error('Error removing tolerance:', error);
-      throw error;
+      new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
     }
   }
 
@@ -740,7 +740,29 @@ export class ContextMenuManager {
           }
         }
       } else {
-        for (let i = 0; i < updatedLines.length; i++) {
+        // First try exact macroLine match so duplicate foods (e.g., Eggs:100g and Eggs:150g) edit the right row
+        const targetRaw = (target.macroLine || '').trim();
+        let exactIdx = -1;
+        if (targetRaw) {
+          exactIdx = updatedLines.findIndex((line) => {
+            const trimmed = line.trim();
+            const stripped = trimmed.startsWith('-') ? trimmed.substring(1).trim() : trimmed;
+            return stripped === targetRaw || trimmed === targetRaw;
+          });
+        }
+
+        if (exactIdx !== -1) {
+          const orig = updatedLines[exactIdx].trim();
+          if (orig.startsWith('-')) {
+            updatedLines[exactIdx] =
+              `- ${this.addCommentToLine(orig.substring(1).trim(), newComment)}`;
+          } else {
+            updatedLines[exactIdx] = this.addCommentToLine(orig, newComment);
+          }
+          lineFound = true;
+        }
+
+        for (let i = 0; !lineFound && i < updatedLines.length; i++) {
           const line = updatedLines[i];
 
           if (line.startsWith('-')) {
@@ -831,7 +853,29 @@ export class ContextMenuManager {
           }
         }
       } else {
-        for (let i = 0; i < updatedLines.length; i++) {
+        // First try exact macroLine match so duplicate foods edit the exact clicked row
+        const targetRaw = (target.macroLine || '').trim();
+        let exactIdx = -1;
+        if (targetRaw) {
+          exactIdx = updatedLines.findIndex((line) => {
+            const trimmed = line.trim();
+            const stripped = trimmed.startsWith('-') ? trimmed.substring(1).trim() : trimmed;
+            return stripped === targetRaw || trimmed === targetRaw;
+          });
+        }
+
+        if (exactIdx !== -1) {
+          const orig = updatedLines[exactIdx].trim();
+          if (orig.startsWith('-')) {
+            updatedLines[exactIdx] =
+              `- ${this.addTimestampToLine(orig.substring(1).trim(), newTimestamp)}`;
+          } else {
+            updatedLines[exactIdx] = this.addTimestampToLine(orig, newTimestamp);
+          }
+          lineFound = true;
+        }
+
+        for (let i = 0; !lineFound && i < updatedLines.length; i++) {
           const line = updatedLines[i];
 
           if (line.startsWith('-')) {

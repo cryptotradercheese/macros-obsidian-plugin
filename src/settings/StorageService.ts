@@ -378,7 +378,27 @@ export class NutritionalSettingTab extends PluginSettingTab {
     this.renderActiveTab(tabContent);
   }
 
+  /**
+   * Clean up tab-scoped resources (Chart.js preview, sortable listeners)
+   */
+  private cleanupActiveTabResources(): void {
+    if (this.previewChart) {
+      ChartLoader.getInstance().destroyChart(this.chartId);
+      this.previewChart = null;
+    }
+    if (this.sortableTabOrder) {
+      this.sortableTabOrder.unload();
+      this.sortableTabOrder = null;
+    }
+  }
+
+  hide(): void {
+    this.cleanupActiveTabResources();
+    super.hide();
+  }
+
   private switchTab(tabId: string): void {
+    this.cleanupActiveTabResources();
     this.activeTabId = tabId;
 
     // Update active tab styling
@@ -399,6 +419,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
   }
 
   private renderActiveTab(containerEl: HTMLElement): void {
+    this.cleanupActiveTabResources();
     containerEl.empty();
 
     const activeTab = this.tabs.find((tab) => tab.id === this.activeTabId);
@@ -427,17 +448,20 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
     new FolderSuggest(this.app, folderInputEl, 'Nutrition');
 
-    // Add change handler
-    folderInputEl.addEventListener('change', () => {
-      this.plugin.settings.storageFolder = normalizePath(folderInputEl.value);
-      void this.plugin.saveSettings();
-    });
+    const saveFolderSetting = () => {
+      const raw = folderInputEl.value.trim();
+      const nextFolder = raw ? normalizePath(raw) : 'Nutrition';
+      if (this.plugin.settings.storageFolder !== nextFolder) {
+        this.plugin.settings.storageFolder = nextFolder;
+        void this.plugin.saveSettings();
+        this.plugin.dataManager.invalidateFileCache();
+        this.plugin.refreshMacrosTables?.();
+      }
+    };
 
-    // Add blur handler to ensure the value is saved when focus is lost
-    folderInputEl.addEventListener('blur', () => {
-      this.plugin.settings.storageFolder = normalizePath(folderInputEl.value);
-      void this.plugin.saveSettings();
-    });
+    folderInputEl.addEventListener('input', saveFolderSetting);
+    folderInputEl.addEventListener('change', saveFolderSetting);
+    folderInputEl.addEventListener('blur', saveFolderSetting);
 
     // =======================================
     // NUTRITION TARGETS (Enhanced with kJ support)
@@ -466,6 +490,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           .onChange(async (value: string) => {
             if (value !== 'custom') {
               await this.applyMacroTemplate(value);
+              this.plugin.refreshMacrosTables?.();
               // Refresh the display to show updated values
               window.setTimeout(() => this.display(), 100);
             }
@@ -541,9 +566,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
               const kjValue = convertEnergyUnit(kcalValue, 'kcal', 'kJ');
               kjInput.value = Math.round(kjValue).toString();
 
-              // Save the kcal value to settings
+              // Save the kcal value to settings & refresh live views
               this.plugin.settings.dailyCaloriesTarget = Math.round(kcalValue);
               void this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
             } else if (kcalInput.value === '') {
               kjInput.value = '';
             }
@@ -559,6 +585,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
               // Save the kcal value to settings (we always store in kcal internally)
               this.plugin.settings.dailyCaloriesTarget = Math.round(kcalValue);
               void this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
             } else if (kjInput.value === '') {
               kcalInput.value = '';
             }
@@ -579,6 +606,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
             if (!isNaN(numValue) && numValue > 0) {
               this.plugin.settings.dailyProteinTarget = numValue;
               await this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
             }
           });
       });
@@ -592,6 +620,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           if (!isNaN(numValue) && numValue > 0) {
             this.plugin.settings.dailyFatTarget = numValue;
             await this.plugin.saveSettings();
+            this.plugin.refreshMacrosTables?.();
           }
         });
       });
@@ -605,6 +634,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           if (!isNaN(numValue) && numValue > 0) {
             this.plugin.settings.dailyCarbsTarget = numValue;
             await this.plugin.saveSettings();
+            this.plugin.refreshMacrosTables?.();
           }
         });
       });
@@ -803,8 +833,9 @@ export class NutritionalSettingTab extends PluginSettingTab {
       this.sortableTabOrder.unload();
     }
 
-    // Create and initialize the sortable component
+    // Create and initialize the sortable component (call load() so unload() cleans up DOM events)
     this.sortableTabOrder = new SortableTabOrder(this.plugin, tabOrderSetting.settingEl);
+    this.sortableTabOrder.load();
     this.sortableTabOrder.create();
 
     // =======================================
@@ -821,6 +852,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           this.plugin.settings.proteinColor = value;
           await this.plugin.saveSettings();
           this.updateChartPreview();
+          this.plugin.refreshMacrosTables?.();
         });
         return colorPicker;
       });
@@ -834,6 +866,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           this.plugin.settings.fatColor = value;
           await this.plugin.saveSettings();
           this.updateChartPreview();
+          this.plugin.refreshMacrosTables?.();
         });
         return colorPicker;
       });
@@ -847,6 +880,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           this.plugin.settings.carbsColor = value;
           await this.plugin.saveSettings();
           this.updateChartPreview();
+          this.plugin.refreshMacrosTables?.();
         });
         return colorPicker;
       });
@@ -859,10 +893,6 @@ export class NutritionalSettingTab extends PluginSettingTab {
     previewCanvas.width = 300;
     previewCanvas.height = 300;
     previewCanvas.id = this.chartId;
-
-    window.setTimeout(() => {
-      void this.initChartPreview(previewCanvas);
-    }, 50);
 
     void this.initChartPreview(previewCanvas);
   }
@@ -890,44 +920,54 @@ export class NutritionalSettingTab extends PluginSettingTab {
       attr: { href: 'https://platform.fatsecret.com/platform-api', target: '_blank' },
     });
 
-    // Check if FatSecret credentials are configured
-    const hasFatSecretCredentials =
-      this.plugin.settings.fatSecretApiKey && this.plugin.settings.fatSecretApiSecret;
+    // Dynamic check for FatSecret credentials (trims whitespace)
+    const hasFatSecretCredentials = (): boolean =>
+      Boolean(
+        this.plugin.settings.fatSecretApiKey?.trim() &&
+          this.plugin.settings.fatSecretApiSecret?.trim()
+      );
+
+    let fatSecretToggleRef: import('obsidian').ToggleComponent | null = null;
+    const fatSecretStatusEl = containerEl.createDiv();
 
     // FatSecret Enable Toggle
     new Setting(containerEl)
       .setName(t('settings.api.fatSecretEnable'))
       .setDesc(t('settings.api.fatSecretEnableDesc'))
-      .addToggle((toggle) =>
+      .addToggle((toggle) => {
+        fatSecretToggleRef = toggle;
         toggle
-          .setValue(Boolean(this.plugin.settings.fatSecretEnabled && hasFatSecretCredentials))
+          .setValue(Boolean(this.plugin.settings.fatSecretEnabled && hasFatSecretCredentials()))
           .onChange(async (value) => {
-            if (value && !hasFatSecretCredentials) {
+            if (value && !hasFatSecretCredentials()) {
               new Notice(t('settings.api.fatSecretCredentialsRequired'));
               toggle.setValue(false);
               return;
             }
             this.plugin.settings.fatSecretEnabled = value;
             await this.plugin.saveSettings();
-            window.setTimeout(() => this.display(), 100);
-          })
-      );
+          });
+      });
 
-    if (!hasFatSecretCredentials) {
-      const warningDiv = containerEl.createDiv({
-        cls: 'setting-item-description api-credentials-warning',
-      });
-      warningDiv.createEl('p', {
-        text: t('settings.api.fatSecretNotConfigured'),
-      });
-    } else {
-      const successDiv = containerEl.createDiv({
-        cls: 'setting-item-description api-credentials-success',
-      });
-      successDiv.createEl('p', {
-        text: t('settings.api.fatSecretConfigured'),
-      });
-    }
+    const updateFatSecretStatusBanner = () => {
+      fatSecretStatusEl.empty();
+      if (!hasFatSecretCredentials()) {
+        fatSecretStatusEl.className = 'setting-item-description api-credentials-warning';
+        fatSecretStatusEl.createEl('p', { text: t('settings.api.fatSecretNotConfigured') });
+        if (fatSecretToggleRef && fatSecretToggleRef.getValue()) {
+          fatSecretToggleRef.setValue(false);
+        }
+      } else {
+        fatSecretStatusEl.className = 'setting-item-description api-credentials-success';
+        fatSecretStatusEl.createEl('p', { text: t('settings.api.fatSecretConfigured') });
+        if (fatSecretToggleRef && this.plugin.settings.fatSecretEnabled) {
+          fatSecretToggleRef.setValue(true);
+        }
+      }
+    };
+    // Place status banner below toggle
+    containerEl.appendChild(fatSecretStatusEl);
+    updateFatSecretStatusBanner();
 
     new Setting(containerEl)
       .setName(t('settings.api.key'))
@@ -937,10 +977,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
           .setPlaceholder(t('settings.api.keyPlaceholder'))
           .setValue(this.plugin.settings.fatSecretApiKey)
           .onChange(async (value) => {
-            this.plugin.settings.fatSecretApiKey = value;
+            this.plugin.settings.fatSecretApiKey = value.trim();
             await this.plugin.saveSettings();
-            // Refresh the settings display to update the status
-            window.setTimeout(() => this.display(), 100);
+            // Update status banner in place without destroying focused inputs
+            updateFatSecretStatusBanner();
           });
       });
 
@@ -952,10 +992,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
           .setPlaceholder(t('settings.api.secretPlaceholder'))
           .setValue(this.plugin.settings.fatSecretApiSecret)
           .onChange(async (value) => {
-            this.plugin.settings.fatSecretApiSecret = value;
+            this.plugin.settings.fatSecretApiSecret = value.trim();
             await this.plugin.saveSettings();
-            // Refresh the settings display to update the status
-            window.setTimeout(() => this.display(), 100);
+            // Update status banner in place without destroying focused inputs
+            updateFatSecretStatusBanner();
           });
       });
 
@@ -966,8 +1006,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
       .addButton((button) => {
         button.setButtonText(t('settings.api.testConnection')).onClick(async () => {
           try {
-            // Check if credentials are configured
-            if (!hasFatSecretCredentials) {
+            if (!hasFatSecretCredentials()) {
               new Notice(t('settings.api.fatSecretCredentialsRequired'));
               return;
             }
@@ -978,8 +1017,8 @@ export class NutritionalSettingTab extends PluginSettingTab {
               'apple',
               0,
               1,
-              this.plugin.settings.fatSecretApiKey,
-              this.plugin.settings.fatSecretApiSecret
+              this.plugin.settings.fatSecretApiKey.trim(),
+              this.plugin.settings.fatSecretApiSecret.trim()
             );
             if (results.length > 0) {
               new Notice(t('notifications.testConnectionSuccess'));
@@ -1012,44 +1051,48 @@ export class NutritionalSettingTab extends PluginSettingTab {
       attr: { href: 'https://fdc.nal.usda.gov/api-guide.html', target: '_blank' },
     });
 
-    // Check if USDA credentials are configured
-    const hasUsdaCredentials =
-      this.plugin.settings.usdaApiKey && this.plugin.settings.usdaApiKey.length > 0;
+    const hasUsdaCredentials = (): boolean => Boolean(this.plugin.settings.usdaApiKey?.trim());
+
+    let usdaToggleRef: import('obsidian').ToggleComponent | null = null;
+    const usdaStatusEl = containerEl.createDiv();
 
     // USDA Enable Toggle
     new Setting(containerEl)
       .setName(t('settings.api.usdaEnable'))
       .setDesc(t('settings.api.usdaEnableDesc'))
-      .addToggle((toggle) =>
+      .addToggle((toggle) => {
+        usdaToggleRef = toggle;
         toggle
-          .setValue(Boolean(this.plugin.settings.usdaEnabled && hasUsdaCredentials))
+          .setValue(Boolean(this.plugin.settings.usdaEnabled && hasUsdaCredentials()))
           .onChange(async (value) => {
-            if (value && !hasUsdaCredentials) {
+            if (value && !hasUsdaCredentials()) {
               new Notice(t('settings.api.usdaCredentialsRequired'));
               toggle.setValue(false);
               return;
             }
             this.plugin.settings.usdaEnabled = value;
             await this.plugin.saveSettings();
-            window.setTimeout(() => this.display(), 100);
-          })
-      );
+          });
+      });
 
-    if (!hasUsdaCredentials) {
-      const warningDiv = containerEl.createDiv({
-        cls: 'setting-item-description api-credentials-warning',
-      });
-      warningDiv.createEl('p', {
-        text: t('settings.api.usdaNotConfigured'),
-      });
-    } else {
-      const successDiv = containerEl.createDiv({
-        cls: 'setting-item-description api-credentials-success',
-      });
-      successDiv.createEl('p', {
-        text: t('settings.api.usdaConfigured'),
-      });
-    }
+    const updateUsdaStatusBanner = () => {
+      usdaStatusEl.empty();
+      if (!hasUsdaCredentials()) {
+        usdaStatusEl.className = 'setting-item-description api-credentials-warning';
+        usdaStatusEl.createEl('p', { text: t('settings.api.usdaNotConfigured') });
+        if (usdaToggleRef && usdaToggleRef.getValue()) {
+          usdaToggleRef.setValue(false);
+        }
+      } else {
+        usdaStatusEl.className = 'setting-item-description api-credentials-success';
+        usdaStatusEl.createEl('p', { text: t('settings.api.usdaConfigured') });
+        if (usdaToggleRef && this.plugin.settings.usdaEnabled) {
+          usdaToggleRef.setValue(true);
+        }
+      }
+    };
+    containerEl.appendChild(usdaStatusEl);
+    updateUsdaStatusBanner();
 
     new Setting(containerEl)
       .setName(t('settings.api.usdaKey'))
@@ -1059,10 +1102,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
           .setPlaceholder(t('settings.api.usdaKeyPlaceholder'))
           .setValue(this.plugin.settings.usdaApiKey)
           .onChange(async (value) => {
-            this.plugin.settings.usdaApiKey = value;
+            this.plugin.settings.usdaApiKey = value.trim();
             await this.plugin.saveSettings();
-            // Refresh the settings display to update the status
-            window.setTimeout(() => this.display(), 100);
+            // Update status banner in place without stealing input focus
+            updateUsdaStatusBanner();
           });
       });
 
@@ -1073,21 +1116,19 @@ export class NutritionalSettingTab extends PluginSettingTab {
       .addButton((button) => {
         button.setButtonText(t('settings.api.testConnection')).onClick(async () => {
           try {
-            // Check if credentials are configured
-            if (!hasUsdaCredentials) {
+            if (!hasUsdaCredentials()) {
               new Notice(t('settings.api.usdaCredentialsRequired'));
               return;
             }
 
             new Notice(t('food.search.searching'));
-            // Import USDA search function
             const { searchFoods } = await import('../core/usda');
             const results = await searchFoods(
               this.plugin.app,
               'apple',
               0,
               1,
-              this.plugin.settings.usdaApiKey
+              this.plugin.settings.usdaApiKey.trim()
             );
             if (results.length > 0) {
               new Notice(t('notifications.testConnectionSuccess'));
@@ -1227,7 +1268,8 @@ export class NutritionalSettingTab extends PluginSettingTab {
               'apple',
               0,
               5, // Test with smaller number
-              offLanguage
+              offLanguage,
+              { throwOnError: true }
             );
 
             this.plugin.logger.debug('OFF test results:', results);
@@ -1400,6 +1442,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
         removeBtn.addEventListener('click', () => {
           delete this.plugin.settings.foodTolerances[foodName];
           void this.plugin.saveSettings();
+          this.plugin.refreshMacrosTables?.();
           this.display(); // Refresh the settings page
           new Notice(t('settings.tolerances.toleranceRemoved', { foodName }));
         });
@@ -1418,6 +1461,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
             .onClick(async () => {
               this.plugin.settings.foodTolerances = {};
               await this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
               this.display(); // Refresh the settings page
               new Notice(t('settings.tolerances.allTolerancesCleared'));
             });
@@ -1488,6 +1532,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
                 profile.lifeStage = 'none';
               }
               await this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
               this.display();
             }
           });
@@ -1526,6 +1571,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
               if (value === 'none' || value === 'pregnancy' || value === 'lactation') {
                 profile.lifeStage = value;
                 await this.plugin.saveSettings();
+                this.plugin.refreshMacrosTables?.();
                 this.display();
               }
             });
@@ -1652,10 +1698,12 @@ export class NutritionalSettingTab extends PluginSettingTab {
               if (trimmed === '') {
                 // Empty => revert to recommended default
                 delete this.plugin.settings.micronutrientTargets[def.key];
+                text.inputEl.classList.toggle('micronutrient-input-default', recommended != null);
               } else {
                 const numValue = parseFloat(trimmed);
                 if (!isNaN(numValue) && numValue >= 0) {
                   this.plugin.settings.micronutrientTargets[def.key] = numValue;
+                  text.inputEl.classList.remove('micronutrient-input-default');
                 }
               }
               await this.plugin.saveSettings();
@@ -1720,6 +1768,16 @@ export class NutritionalSettingTab extends PluginSettingTab {
     const profile = this.plugin.settings.micronutrientProfile;
     const overrides = this.plugin.settings.micronutrientTargets || {};
 
+    // Keep the life-stage basis note in sync with age changes
+    const group = resolveLifeStageGroup(profile);
+    const basisNoteEl = containerEl.querySelector('.micronutrient-profile-info p');
+    if (basisNoteEl) {
+      basisNoteEl.textContent = t('settings.micronutrients.basisNote', {
+        group: this.formatLifeStageGroup(group),
+      });
+    }
+    this.plugin.refreshMacrosTables?.();
+
     const rows = containerEl.querySelectorAll('[data-micro-key]');
     rows.forEach((rowEl) => {
       const key = (rowEl as HTMLElement).dataset.microKey;
@@ -1768,6 +1826,12 @@ export class NutritionalSettingTab extends PluginSettingTab {
     // =======================================
     new Setting(containerEl).setName(`🔧 ${t('settings.developer.title')}`).setHeading();
 
+    const devActiveNote = containerEl.createEl('p', {
+      text: t('settings.developer.active'),
+      cls: 'setting-item-description',
+    });
+    devActiveNote.toggleClass('macros-u-hidden', !this.plugin.settings.developerModeEnabled);
+
     new Setting(containerEl)
       .setName(t('settings.developer.enable'))
       .setDesc(t('settings.developer.enableDesc'))
@@ -1776,22 +1840,16 @@ export class NutritionalSettingTab extends PluginSettingTab {
           this.plugin.settings.developerModeEnabled = value;
           await this.plugin.saveSettings();
 
-          // Update logger debug mode instantly
+          // Update logger debug mode instantly & toggle active banner
           this.plugin.logger.setDebugMode(value);
+          devActiveNote.toggleClass('macros-u-hidden', !value);
 
-          // Show a notice informing the user that they need to restart Obsidian
-          const status = value ? t('general.success') : t('general.warning');
+          const status = value ? t('general.enabled') : t('general.disabled');
           new Notice(t('notifications.developerModeChanged', { status }));
         })
       );
-
-    // Only show additional developer settings if developer mode is enabled
-    if (this.plugin.settings.developerModeEnabled) {
-      containerEl.createEl('p', {
-        text: t('settings.developer.active'),
-        cls: 'setting-item-description',
-      });
-    }
+    // Keep devActiveNote immediately beneath the toggle
+    containerEl.appendChild(devActiveNote);
 
     new Setting(containerEl).setName(`🔄 ${t('settings.rename.header')}`).setHeading();
 
@@ -1961,6 +2019,9 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
       // Ensure Chart.js is loaded using ChartLoader
       await chartLoader.loadChart();
+
+      // Guard against tab switch / modal close during async load
+      if (!canvas.isConnected) return;
 
       // Initialize the chart
       this.updateChartPreview(canvas);

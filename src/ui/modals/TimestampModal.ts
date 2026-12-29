@@ -98,15 +98,15 @@ export class TimestampModal extends Modal {
 
     const quickTimeButtons = quickTimeContainer.createDiv({ cls: 'quick-time-buttons' });
 
-    // Breakfast, Lunch, Dinner presets
-    const presets = [
-      { label: t('timestamps.breakfast'), time: '08:00' },
-      { label: t('timestamps.lunch'), time: '12:00' },
-      { label: t('timestamps.dinner'), time: '18:00' },
-      { label: t('timestamps.now'), time: this.getCurrentTime() },
+    // Breakfast, Lunch, Dinner, Now presets ("Now" evaluated at click time)
+    const presets: Array<{ label: string; getTime: () => string }> = [
+      { label: t('timestamps.breakfast'), getTime: () => '08:00' },
+      { label: t('timestamps.lunch'), getTime: () => '12:00' },
+      { label: t('timestamps.dinner'), getTime: () => '18:00' },
+      { label: t('timestamps.now'), getTime: () => this.getCurrentTime() },
     ];
 
-    presets.forEach(({ label, time }) => {
+    presets.forEach(({ label, getTime }) => {
       const btn = quickTimeButtons.createEl('button', {
         text: label,
         cls: 'quick-time-btn',
@@ -114,7 +114,7 @@ export class TimestampModal extends Modal {
       });
 
       this.component.registerDomEvent(btn, 'click', () => {
-        timeInput.value = time;
+        timeInput.value = getTime();
         timeInput.focus();
       });
     });

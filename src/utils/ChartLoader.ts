@@ -53,11 +53,19 @@ export class ChartLoader {
       chart.destroy();
       this.chartInstances.delete(id);
     }
+    const win = window as Window & { macroCharts?: Record<string, Chart> };
+    if (win.macroCharts && win.macroCharts[id]) {
+      delete win.macroCharts[id];
+    }
   }
 
   public destroyAllCharts(): void {
     this.chartInstances.forEach((chart) => chart.destroy());
     this.chartInstances.clear();
+    const win = window as Window & { macroCharts?: Record<string, Chart> };
+    if (win.macroCharts) {
+      win.macroCharts = {};
+    }
   }
 }
 

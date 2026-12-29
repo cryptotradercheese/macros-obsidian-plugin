@@ -52,21 +52,30 @@ export class FoodResultsModal extends Modal {
   }
 
   handleKeyNav = (event: KeyboardEvent) => {
-    if (this.results.length === 0) return;
+    const displayed = this.getDisplayedResults();
+    if (displayed.length === 0) return;
 
     if (event.key === 'ArrowDown') {
-      this.selectedIndex = (this.selectedIndex + 1) % this.results.length;
+      this.selectedIndex = (this.selectedIndex + 1) % displayed.length;
       this.renderContent();
       event.preventDefault();
     } else if (event.key === 'ArrowUp') {
-      this.selectedIndex = (this.selectedIndex - 1 + this.results.length) % this.results.length;
+      this.selectedIndex = (this.selectedIndex - 1 + displayed.length) % displayed.length;
       this.renderContent();
       event.preventDefault();
-    } else if (event.key === 'Enter' && this.selectedIndex >= 0) {
-      this.onSelect(this.results[this.selectedIndex]);
+    } else if (
+      event.key === 'Enter' &&
+      this.selectedIndex >= 0 &&
+      this.selectedIndex < displayed.length
+    ) {
+      this.onSelect(displayed[this.selectedIndex]);
       this.close();
     }
   };
+
+  private getDisplayedResults(): FoodItem[] {
+    return this.results;
+  }
 
   // Helper function to safely escape regex special characters
   escapeRegExp(string: string): string {
@@ -85,43 +94,41 @@ export class FoodResultsModal extends Modal {
       }),
     });
 
-    if (this.results.length === 0) {
+    const displayed = this.getDisplayedResults();
+    if (displayed.length === 0) {
       contentEl.createEl('p', { text: t('food.search.noResults') });
     } else {
-      const normalizedQuery = this.searchTerm.toLowerCase();
       const escapedSearchTerm = this.escapeRegExp(this.searchTerm);
 
-      this.results
-        .filter((food) => food.food_name.toLowerCase().includes(normalizedQuery))
-        .forEach((food, index) => {
-          const foodDiv = contentEl.createDiv({ cls: 'food-result-item' });
+      displayed.forEach((food, index) => {
+        const foodDiv = contentEl.createDiv({ cls: 'food-result-item' });
 
-          // Split the food name by the search term for highlighting
-          const regex = new RegExp(`(${escapedSearchTerm})`, 'gi');
-          const parts = food.food_name.split(regex);
+        // Split the food name by the search term for highlighting
+        const regex = new RegExp(`(${escapedSearchTerm})`, 'gi');
+        const parts = food.food_name.split(regex);
 
-          parts.forEach((part) => {
-            if (part.toLowerCase() === this.searchTerm.toLowerCase()) {
-              foodDiv.createEl('strong', { text: part });
-            } else if (part) {
-              foodDiv.createSpan({ text: part });
-            }
-          });
-
-          // Add the serving size
-          const servingSize = extractServingSize(food.food_description);
-          const servingSpan = foodDiv.createSpan();
-          servingSpan.textContent = ` - ${servingSize}`;
-
-          if (index === this.selectedIndex) {
-            foodDiv.addClass('highlighted-result');
+        parts.forEach((part) => {
+          if (part.toLowerCase() === this.searchTerm.toLowerCase()) {
+            foodDiv.createEl('strong', { text: part });
+          } else if (part) {
+            foodDiv.createSpan({ text: part });
           }
-
-          this.component.registerDomEvent(foodDiv, 'click', () => {
-            this.onSelect(food);
-            this.close();
-          });
         });
+
+        // Add the serving size
+        const servingSize = extractServingSize(food.food_description);
+        const servingSpan = foodDiv.createSpan();
+        servingSpan.textContent = ` - ${servingSize}`;
+
+        if (index === this.selectedIndex) {
+          foodDiv.addClass('highlighted-result');
+        }
+
+        this.component.registerDomEvent(foodDiv, 'click', () => {
+          this.onSelect(food);
+          this.close();
+        });
+      });
     }
 
     const navDiv = contentEl.createDiv({ cls: 'food-nav' });
