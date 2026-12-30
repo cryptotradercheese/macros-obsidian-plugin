@@ -753,16 +753,30 @@ export class ManualFoodEntryModal extends Modal {
   private async saveCurrentItem(): Promise<void> {
     const foodName = this.foodNameInput.value.trim();
     const safeFileName = this.sanitizeFileName(foodName);
-    const servingSize = parseFloat(this.servingSizeInput.value);
+    const enteredServingSize = parseFloat(this.servingSizeInput.value);
     const defaultServingStr = this.defaultServingSizeInput.value.trim();
-    const calories = parseFloat(this.caloriesInput.value);
+    const rawCalories = parseFloat(this.caloriesInput.value);
     const parsedKj = parseFloat(this.kjInput.value);
-    const kj = Number.isFinite(parsedKj)
+    const rawKj = Number.isFinite(parsedKj)
       ? parsedKj
-      : parseFloat(convertEnergyUnit(calories, 'kcal', 'kJ').toFixed(1));
-    const protein = parseFloat(this.proteinInput.value);
-    const fat = parseFloat(this.fatInput.value);
-    const carbs = parseFloat(this.carbsInput.value);
+      : parseFloat(convertEnergyUnit(rawCalories, 'kcal', 'kJ').toFixed(1));
+    const rawProtein = parseFloat(this.proteinInput.value);
+    const rawFat = parseFloat(this.fatInput.value);
+    const rawCarbs = parseFloat(this.carbsInput.value);
+
+    // Always normalize stored nutrients to per 100g
+    const scaleTo100g = enteredServingSize !== 100 ? 100 / enteredServingSize : 1;
+    const roundVal = (v: number, decimals: number): number => {
+      if (scaleTo100g === 1) return v;
+      const factor = Math.pow(10, decimals);
+      return Math.round(v * scaleTo100g * factor) / factor;
+    };
+    const servingSize = 100;
+    const calories = roundVal(rawCalories, 1);
+    const kj = roundVal(rawKj, 1);
+    const protein = roundVal(rawProtein, 2);
+    const fat = roundVal(rawFat, 2);
+    const carbs = roundVal(rawCarbs, 2);
 
     // Parse default serving size if provided
     const defaultServing = defaultServingStr ? parseFloat(defaultServingStr) : null;
@@ -776,8 +790,11 @@ fat: ${fat}
 carbs: ${carbs}
 serving_size: ${servingSize}g`;
 
-    // Collect optional micronutrient values
-    const micronutrients = this.collectMicronutrients();
+    // Collect optional micronutrient values and normalize to per 100g
+    const micronutrients = this.collectMicronutrients().map((micro) => ({
+      key: micro.key,
+      value: roundVal(micro.value, 2),
+    }));
     for (const micro of micronutrients) {
       frontmatter += `\n${micro.key}: ${micro.value}`;
     }

@@ -393,16 +393,43 @@ export class DataManager {
               ...(selectedFood.brandName && { brands: selectedFood.brandName }),
             };
           } else {
-            // Handle FatSecret format (existing code)
-            const fsRaw = selectedFood.raw as { food_description?: string } | undefined;
-            if (fsRaw && fsRaw.food_description) {
-              servingSize = this.extractServingSize(fsRaw.food_description);
-              nutritionalData = this.extractNutritionalData(fsRaw.food_description);
+            // Handle FatSecret format (normalize to per 100g)
+            const hasStructuredFs =
+              selectedFood.calories !== undefined ||
+              selectedFood.protein !== undefined ||
+              selectedFood.fat !== undefined ||
+              selectedFood.carbs !== undefined;
+            if (hasStructuredFs) {
+              servingSize = `${selectedFood.gramsServing || 100}g`;
+              nutritionalData = {
+                calories:
+                  selectedFood.calories != null && Number.isFinite(selectedFood.calories)
+                    ? selectedFood.calories.toString()
+                    : '',
+                protein:
+                  selectedFood.protein != null && Number.isFinite(selectedFood.protein)
+                    ? selectedFood.protein.toString()
+                    : '',
+                fat:
+                  selectedFood.fat != null && Number.isFinite(selectedFood.fat)
+                    ? selectedFood.fat.toString()
+                    : '',
+                carbs:
+                  selectedFood.carbs != null && Number.isFinite(selectedFood.carbs)
+                    ? selectedFood.carbs.toString()
+                    : '',
+              };
             } else {
-              servingSize = `${selectedFood.gramsServing}g`;
-              nutritionalData = this.extractNutritionalDataFromDescription(
-                selectedFood.description
-              );
+              const fsRaw = selectedFood.raw as { food_description?: string } | undefined;
+              if (fsRaw && fsRaw.food_description) {
+                servingSize = this.extractServingSize(fsRaw.food_description);
+                nutritionalData = this.extractNutritionalData(fsRaw.food_description);
+              } else {
+                servingSize = `${selectedFood.gramsServing}g`;
+                nutritionalData = this.extractNutritionalDataFromDescription(
+                  selectedFood.description
+                );
+              }
             }
 
             additionalMetadata = {
@@ -461,24 +488,35 @@ export class DataManager {
           }
         }
 
-        // Source micronutrients are expressed per 100g; rescale only when servingSize is in grams.
+        // Standardize all saved macros and micronutrients to per 100g.
+        // Source micronutrients from USDA, OFF, and FatSecret (food.get.v4) are already per 100g.
         const servingStr = String(servingSize).trim();
         const isGramServing =
           /^\d+(?:\.\d+)?$/.test(servingStr) || /\d+(?:\.\d+)?\s*g\b/i.test(servingStr);
-        const storedServingGrams = isGramServing ? parseFloat(servingStr) : NaN;
+        const sourceServingGrams = isGramServing ? parseFloat(servingStr) : NaN;
         if (
-          Object.keys(micronutrients).length > 0 &&
-          Number.isFinite(storedServingGrams) &&
-          storedServingGrams > 0 &&
-          storedServingGrams !== 100
+          Number.isFinite(sourceServingGrams) &&
+          sourceServingGrams > 0 &&
+          sourceServingGrams !== 100
         ) {
-          const microScale = storedServingGrams / 100;
-          const rescaled: Record<string, number> = {};
-          for (const [k, v] of Object.entries(micronutrients)) {
-            rescaled[k] = v * microScale;
-          }
-          micronutrients = rescaled;
+          const scaleTo100g = 100 / sourceServingGrams;
+          const scaleStr = (raw: string, decimals: number): string => {
+            if (!raw) return '';
+            const n = parseFloat(raw);
+            if (!Number.isFinite(n)) return '';
+            const factor = Math.pow(10, decimals);
+            return (Math.round(n * scaleTo100g * factor) / factor).toString();
+          };
+          nutritionalData = {
+            ...nutritionalData,
+            calories: scaleStr(nutritionalData.calories, 1),
+            protein: scaleStr(nutritionalData.protein, 2),
+            fat: scaleStr(nutritionalData.fat, 2),
+            carbs: scaleStr(nutritionalData.carbs, 2),
+          };
         }
+        servingSize = '100g';
+        const storedServingGrams = 100;
 
         // Merge optional Open Food Facts fiber/sugar/salt into micronutrients so
         // every tracked nutrient flows through the single canonical MICRONUTRIENT_KEYS loop.

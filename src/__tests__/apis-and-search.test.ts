@@ -504,6 +504,35 @@ describe('FatSecret OAuth & Search (src/core/api.ts & src/core/search.ts)', () =
     expect(fsResults[0].gramsServing).toBe(100);
   });
 
+  test('normalizes non-100g FatSecret gram servings (e.g. Per 50g) to per 100g', async () => {
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        foods: {
+          food: [
+            {
+              food_id: '888',
+              food_name: 'Almonds',
+              food_description:
+                'Per 50g - Calories: 289kcal | Fat: 24.9g | Carbs: 10.8g | Protein: 10.6g',
+            },
+          ],
+        },
+      },
+    });
+
+    const results = await searchFatSecret(mockApp, 'almonds', 0, 10, 'key', 'secret');
+    expect(results).toHaveLength(1);
+    expect(results[0].gramsServing).toBe(100);
+    expect(results[0].calories).toBe(578);
+    expect(results[0].fat).toBe(49.8);
+    expect(results[0].carbs).toBe(21.6);
+    expect(results[0].protein).toBe(21.2);
+    expect(results[0].description).toBe(
+      'Per 100g - Calories: 578kcal | Fat: 49.8g | Carbs: 21.6g | Protein: 21.2g'
+    );
+  });
+
   test('searchFoundationFoodsOnly preserves micronutrients and requests Foundation dataType', async () => {
     mockRequestUrl.mockResolvedValueOnce({
       status: 200,

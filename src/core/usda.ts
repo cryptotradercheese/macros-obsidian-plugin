@@ -447,14 +447,17 @@ function extractUsdaMacros(food: UsdaFood): ExtractedUsdaMacros {
 
   // Only scale to 100g when values came from per-serving labelNutrients.
   // foodNutrients from USDA FDC are already normalized per 100g.
-  if (
-    usedLabelNutrients &&
-    food.dataType === 'Branded' &&
-    food.servingSize &&
-    food.servingSizeUnit
-  ) {
-    const servingGrams = convertToGrams(food.servingSize, food.servingSizeUnit);
-    if (servingGrams && servingGrams > 0 && servingGrams !== 100) {
+  // If labelNutrients cannot be converted to a gram serving, do not mislabel
+  // per-serving values as per 100g.
+  if (usedLabelNutrients) {
+    const servingGrams =
+      food.servingSize && food.servingSizeUnit
+        ? convertToGrams(food.servingSize, food.servingSizeUnit)
+        : null;
+    if (!servingGrams || servingGrams <= 0) {
+      return {};
+    }
+    if (servingGrams !== 100) {
       const scaleFactor = 100 / servingGrams;
       if (calories !== undefined) calories = Math.round(calories * scaleFactor * 10) / 10;
       if (protein !== undefined) protein = Math.round(protein * scaleFactor * 100) / 100;

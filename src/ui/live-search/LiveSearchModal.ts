@@ -1452,7 +1452,17 @@ export class LiveFoodSearchModal extends Modal {
       }
     }
 
-    const servingSize = food.gramsServing || 100;
+    // Standardize all saved macros to per 100g (micronutrients from USDA, OFF,
+    // and FatSecret food.get.v4 are already normalized per 100g).
+    const sourceServingGrams = food.gramsServing || 100;
+    if (sourceServingGrams > 0 && sourceServingGrams !== 100) {
+      const scaleTo100g = 100 / sourceServingGrams;
+      if (calories !== undefined) calories = Math.round(calories * scaleTo100g * 10) / 10;
+      if (protein !== undefined) protein = Math.round(protein * scaleTo100g * 100) / 100;
+      if (fat !== undefined) fat = Math.round(fat * scaleTo100g * 100) / 100;
+      if (carbs !== undefined) carbs = Math.round(carbs * scaleTo100g * 100) / 100;
+    }
+    const servingSize = 100;
 
     // Resolve micronutrients for this food. USDA and Open Food Facts attach
     // canonical per-100g data to the search result; FatSecret only exposes it
@@ -1496,15 +1506,6 @@ export class LiveFoodSearchModal extends Modal {
     mergeOptionalMicro('fiber', fiber);
     mergeOptionalMicro('sugar', sugars);
     mergeOptionalMicro('salt', salt);
-
-    // Source values are per 100g; rescale to the stored serving size so they
-    // match the macros and the scaling done by extractMicronutrients().
-    if (Object.keys(micronutrients).length > 0 && servingSize !== 100) {
-      const microScale = servingSize / 100;
-      const rescaled: Record<string, number> = {};
-      for (const [k, v] of Object.entries(micronutrients)) rescaled[k] = v * microScale;
-      micronutrients = rescaled;
-    }
 
     // Create the markdown content
     const fdcId =

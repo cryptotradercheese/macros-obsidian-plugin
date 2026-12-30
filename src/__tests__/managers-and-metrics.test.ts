@@ -197,6 +197,21 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(zeroCarbNote).toMatch(/^protein: 28\.04$/m);
     expect(zeroCarbNote).toMatch(/^fat: 3\.57$/m);
     expect(zeroCarbNote).toMatch(/^carbs: 0$/m);
+    expect(zeroCarbNote).toMatch(/^serving_size: 100g$/m);
+
+    // Non-100g legacy FatSecret FoodItem is normalized to per 100g
+    await handler({
+      food_id: '555',
+      food_name: 'Peanut Butter Spoon',
+      food_description: 'Per 50g - Calories: 294kcal | Fat: 25g | Carbs: 10g | Protein: 12.5g',
+    });
+
+    const normalizedNote = getSavedContent();
+    expect(normalizedNote).toMatch(/^serving_size: 100g$/m);
+    expect(normalizedNote).toMatch(/^calories: 588$/m);
+    expect(normalizedNote).toMatch(/^fat: 50$/m);
+    expect(normalizedNote).toMatch(/^carbs: 20$/m);
+    expect(normalizedNote).toMatch(/^protein: 25$/m);
   });
 });
 

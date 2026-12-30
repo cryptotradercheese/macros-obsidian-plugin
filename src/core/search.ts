@@ -113,32 +113,49 @@ export async function searchFatSecret(
     const results = await fetchFoodData(app, query, page, pageSize, apiKey, apiSecret);
 
     return results.map((item: FoodItem) => {
-      // Extract serving size from description (word boundary prevents matching "1 glass"/"1 gal")
+      // Extract original serving size in grams and normalize all nutrients to per 100g
       const servingMatch = item.food_description.match(/Per\s*(\d+(?:\.\d+)?)\s*g\b/i);
-      const gramsServing = servingMatch ? parseFloat(servingMatch[1]) : 100;
+      const originalGrams = servingMatch ? parseFloat(servingMatch[1]) : 100;
+      const scaleTo100g = originalGrams > 0 && originalGrams !== 100 ? 100 / originalGrams : 1;
 
       // Generate a consistent unique ID for FatSecret items using food_id when available
       const id = item.food_id
         ? `fs_${item.food_id}`
         : `fs_${item.food_name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '_')}`;
 
-      const parseMacroMatch = (pattern: RegExp): number | undefined => {
+      const parseMacroMatch = (pattern: RegExp, decimals: number): number | undefined => {
         const match = item.food_description.match(pattern);
         if (!match) return undefined;
         const parsed = parseFloat(match[1]);
-        return Number.isFinite(parsed) ? parsed : undefined;
+        if (!Number.isFinite(parsed)) return undefined;
+        if (scaleTo100g === 1) return parsed;
+        const factor = Math.pow(10, decimals);
+        return Math.round(parsed * scaleTo100g * factor) / factor;
       };
+
+      const calories = parseMacroMatch(/Calories:\s*(\d+(?:\.\d+)?)kcal/i, 1);
+      const fat = parseMacroMatch(/Fat:\s*(\d+(?:\.\d+)?)g/i, 2);
+      const carbs = parseMacroMatch(/Carbs:\s*(\d+(?:\.\d+)?)g/i, 2);
+      const protein = parseMacroMatch(/Protein:\s*(\d+(?:\.\d+)?)g/i, 2);
+
+      const descParts: string[] = [];
+      if (calories !== undefined) descParts.push(`Calories: ${calories}kcal`);
+      if (fat !== undefined) descParts.push(`Fat: ${fat}g`);
+      if (carbs !== undefined) descParts.push(`Carbs: ${carbs}g`);
+      if (protein !== undefined) descParts.push(`Protein: ${protein}g`);
+      const normalizedDescription =
+        descParts.length > 0 ? `Per 100g - ${descParts.join(' | ')}` : 'Per 100g';
 
       return {
         id,
         name: item.food_name,
-        description: item.food_description,
-        gramsServing,
+        description: normalizedDescription,
+        gramsServing: 100,
         source: 'fatsecret' as const,
-        calories: parseMacroMatch(/Calories:\s*(\d+(?:\.\d+)?)kcal/i),
-        fat: parseMacroMatch(/Fat:\s*(\d+(?:\.\d+)?)g/i),
-        carbs: parseMacroMatch(/Carbs:\s*(\d+(?:\.\d+)?)g/i),
-        protein: parseMacroMatch(/Protein:\s*(\d+(?:\.\d+)?)g/i),
+        calories,
+        fat,
+        carbs,
+        protein,
         raw: item,
       };
     });
