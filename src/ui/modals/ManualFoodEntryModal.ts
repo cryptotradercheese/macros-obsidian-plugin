@@ -8,7 +8,7 @@ import {
   getPinnedMicronutrientKeys,
 } from '../../utils/nutrition/micronutrients';
 import {
-  FoodTemplateContext,
+  buildFoodTemplateContext,
   createFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../../core/templater';
@@ -825,7 +825,7 @@ created: ${new Date().toISOString()}
       for (const micro of micronutrients) {
         microMap[micro.key] = micro.value;
       }
-      const foodContext: FoodTemplateContext = {
+      const foodContext = buildFoodTemplateContext({
         title: foodName,
         name: foodName,
         description: `Per ${servingSize}g - Calories: ${calories}kcal | Fat: ${fat}g | Carbs: ${carbs}g | Protein: ${protein}g`,
@@ -835,19 +835,12 @@ created: ${new Date().toISOString()}
         protein,
         fat,
         carbs,
-        serving_size: `${servingSize}g`,
         servingSize: `${servingSize}g`,
         servingSizeGrams: servingSize,
-        ...(defaultServing && defaultServing !== servingSize
-          ? {
-              default_serving_size: `${defaultServing}g`,
-              defaultServingSize: `${defaultServing}g`,
-              defaultServingSizeGrams: defaultServing,
-            }
-          : {}),
+        defaultServingSizeGrams:
+          defaultServing && defaultServing !== servingSize ? defaultServing : undefined,
         micronutrients: microMap,
-        created: new Date().toISOString(),
-      };
+      });
       await createFoodNoteWithTemplater(
         this.plugin.app,
         this.plugin.settings.templaterTemplatePath,

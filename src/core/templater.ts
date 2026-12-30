@@ -1,11 +1,18 @@
 import { App, TFile, normalizePath } from 'obsidian';
+import { MICRONUTRIENT_KEYS } from '../utils/nutrition/micronutrients';
 
 /**
  * Structured nutrition & metadata object exposed to Templater templates as both
  * `food` (direct variable in `<%* ... %>` / `<% ... %>`) and `tp.food`.
  *
+ * Every multi-word property is available in both `snake_case` and `camelCase`.
+ * Every canonical micronutrient (vitamins, minerals, fiber, sugar, salt, etc.)
+ * is available both directly on `food` (e.g. `food.niacin`, `food.vitamin_c` /
+ * `food.vitaminC`, `food.saturated_fat` / `food.saturatedFat`) and inside
+ * `food.micronutrients`.
+ *
  * Strictly zero-fabrication:
- *  - Missing macros are `undefined` (never `0` and never `"N/A"`).
+ *  - Missing nutrients are `undefined` (never `0` and never `"N/A"`).
  *  - Explicit API `0` values remain `0`.
  */
 export interface FoodTemplateContext {
@@ -17,23 +24,79 @@ export interface FoodTemplateContext {
   description: string;
   /** Source identifier: 'usda' | 'openfoodfacts' | 'fatsecret' | 'manual_entry'. */
   source: string;
+
   /** Macronutrients per serving_size; undefined when not reported by the source. */
   calories?: number;
   kj?: number;
   protein?: number;
   fat?: number;
   carbs?: number;
-  /** Serving size string (e.g. "100g") and numeric grams. */
+
+  /** Serving size string (e.g. "100g") and numeric grams (both snake_case & camelCase). */
   serving_size: string;
   servingSize: string;
+  serving_size_grams: number;
   servingSizeGrams: number;
-  /** Optional custom default serving size chosen when saving. */
+
+  /** Optional custom default serving size chosen when saving (both snake_case & camelCase). */
   default_serving_size?: string;
   defaultServingSize?: string;
+  default_serving_size_grams?: number;
   defaultServingSizeGrams?: number;
+
   /** Canonical micronutrients per serving_size (key -> canonical numeric amount). */
   micronutrients: Record<string, number>;
-  /** Optional source-specific metadata (undefined when absent). */
+
+  // Vitamins (top-level convenience aliases; undefined when not reported)
+  vitamin_a?: number;
+  vitaminA?: number;
+  vitamin_c?: number;
+  vitaminC?: number;
+  vitamin_d?: number;
+  vitaminD?: number;
+  vitamin_e?: number;
+  vitaminE?: number;
+  vitamin_k?: number;
+  vitaminK?: number;
+  thiamin?: number;
+  riboflavin?: number;
+  niacin?: number;
+  vitamin_b6?: number;
+  vitaminB6?: number;
+  folate?: number;
+  vitamin_b12?: number;
+  vitaminB12?: number;
+  pantothenic_acid?: number;
+  pantothenicAcid?: number;
+  biotin?: number;
+  choline?: number;
+
+  // Minerals (top-level convenience aliases; undefined when not reported)
+  calcium?: number;
+  iron?: number;
+  magnesium?: number;
+  phosphorus?: number;
+  potassium?: number;
+  sodium?: number;
+  zinc?: number;
+  copper?: number;
+  manganese?: number;
+  selenium?: number;
+  iodine?: number;
+  chromium?: number;
+  molybdenum?: number;
+
+  // Other tracked nutrients (top-level convenience aliases; undefined when not reported)
+  fiber?: number;
+  sugar?: number;
+  added_sugar?: number;
+  addedSugar?: number;
+  saturated_fat?: number;
+  saturatedFat?: number;
+  cholesterol?: number;
+  salt?: number;
+
+  /** Optional source-specific metadata (both snake_case & camelCase; undefined when absent). */
   brand?: string;
   brands?: string;
   fdc_id?: string;
@@ -41,6 +104,7 @@ export interface FoodTemplateContext {
   data_type?: string;
   dataType?: string;
   foundation_food?: boolean;
+  foundationFood?: boolean;
   off_code?: string;
   offCode?: string;
   categories?: string;
@@ -55,10 +119,144 @@ export interface FoodTemplateContext {
   completeness?: number;
   image_url?: string;
   imageUrl?: string;
+
   /** ISO-8601 creation timestamp. */
   created: string;
   /** Raw source payload when available. */
   raw?: unknown;
+}
+
+export interface FoodTemplateContextInput {
+  title: string;
+  name: string;
+  description: string;
+  source: string;
+  calories?: number;
+  kj?: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
+  servingSize: string;
+  servingSizeGrams: number;
+  defaultServingSizeGrams?: number;
+  micronutrients?: Record<string, number>;
+  brand?: string;
+  fdcId?: string;
+  dataType?: string;
+  foundationFood?: boolean;
+  offCode?: string;
+  categories?: string;
+  ingredients?: string;
+  nutritionGrade?: string;
+  novaGroup?: number;
+  ecoscore?: string;
+  dataQuality?: string;
+  completeness?: number;
+  imageUrl?: string;
+  created?: string;
+  raw?: unknown;
+}
+
+function snakeToCamel(key: string): string {
+  return key.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+/**
+ * Construct a consistent `FoodTemplateContext` with full `snake_case` + `camelCase`
+ * symmetry and top-level vitamin/mineral/nutrient properties alongside `micronutrients`.
+ */
+export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodTemplateContext {
+  const cleanMicros: Record<string, number> = {};
+  if (input.micronutrients) {
+    for (const [k, v] of Object.entries(input.micronutrients)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        cleanMicros[k] = v;
+      }
+    }
+  }
+
+  const ctx: FoodTemplateContext = {
+    title: input.title,
+    name: input.name,
+    description: input.description,
+    source: input.source,
+    calories: input.calories,
+    kj: input.kj,
+    protein: input.protein,
+    fat: input.fat,
+    carbs: input.carbs,
+    serving_size: input.servingSize,
+    servingSize: input.servingSize,
+    serving_size_grams: input.servingSizeGrams,
+    servingSizeGrams: input.servingSizeGrams,
+    micronutrients: cleanMicros,
+    created: input.created ?? new Date().toISOString(),
+    raw: input.raw,
+  };
+
+  if (input.defaultServingSizeGrams != null && Number.isFinite(input.defaultServingSizeGrams)) {
+    const defStr = `${input.defaultServingSizeGrams}g`;
+    ctx.default_serving_size = defStr;
+    ctx.defaultServingSize = defStr;
+    ctx.default_serving_size_grams = input.defaultServingSizeGrams;
+    ctx.defaultServingSizeGrams = input.defaultServingSizeGrams;
+  }
+
+  if (input.brand) {
+    ctx.brand = input.brand;
+    ctx.brands = input.brand;
+  }
+  if (input.fdcId) {
+    ctx.fdc_id = input.fdcId;
+    ctx.fdcId = input.fdcId;
+  }
+  if (input.dataType) {
+    ctx.data_type = input.dataType;
+    ctx.dataType = input.dataType;
+  }
+  if (input.foundationFood !== undefined) {
+    ctx.foundation_food = input.foundationFood;
+    ctx.foundationFood = input.foundationFood;
+  }
+  if (input.offCode) {
+    ctx.off_code = input.offCode;
+    ctx.offCode = input.offCode;
+  }
+  if (input.categories) ctx.categories = input.categories;
+  if (input.ingredients) ctx.ingredients = input.ingredients;
+  if (input.nutritionGrade) {
+    ctx.nutrition_grade = input.nutritionGrade;
+    ctx.nutritionGrade = input.nutritionGrade;
+  }
+  if (input.novaGroup != null) {
+    ctx.nova_group = input.novaGroup;
+    ctx.novaGroup = input.novaGroup;
+  }
+  if (input.ecoscore) ctx.ecoscore = input.ecoscore;
+  if (input.dataQuality) {
+    ctx.data_quality = input.dataQuality;
+    ctx.dataQuality = input.dataQuality;
+  }
+  if (input.completeness != null) ctx.completeness = input.completeness;
+  if (input.imageUrl) {
+    ctx.image_url = input.imageUrl;
+    ctx.imageUrl = input.imageUrl;
+  }
+
+  // Expose every reported canonical micronutrient directly at top level in both
+  // snake_case (e.g. vitamin_c, saturated_fat, niacin) and camelCase (vitaminC, saturatedFat).
+  const record = ctx as unknown as Record<string, unknown>;
+  for (const key of MICRONUTRIENT_KEYS) {
+    const val = cleanMicros[key];
+    if (val === undefined) continue;
+    record[key] = val;
+    const camel = snakeToCamel(key);
+    if (camel !== key) {
+      record[camel] = val;
+    }
+  }
+
+  return ctx;
 }
 
 interface TemplaterRunningConfig {

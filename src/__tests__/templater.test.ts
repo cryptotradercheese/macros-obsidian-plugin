@@ -1,6 +1,7 @@
 import { App, TFile, TFolder } from 'obsidian';
 import {
   FoodTemplateContext,
+  buildFoodTemplateContext,
   createFoodNoteWithTemplater,
   isTemplaterAvailable,
   resolveTemplateFile,
@@ -113,7 +114,7 @@ function makeMockApp(options: {
   return { mockApp, files, events, startTask, endTask, templaterEngine };
 }
 
-const sampleFood: FoodTemplateContext = {
+const sampleFood: FoodTemplateContext = buildFoodTemplateContext({
   title: 'Apples, fuji, with skin, raw',
   name: 'Apples, fuji, with skin, raw',
   description:
@@ -123,16 +124,23 @@ const sampleFood: FoodTemplateContext = {
   protein: 0.148,
   fat: 0.162,
   carbs: 15.7,
-  serving_size: '100g',
   servingSize: '100g',
   servingSizeGrams: 100,
-  micronutrients: { vitamin_c: 4.6, potassium: 107 },
-  fdc_id: '1750340',
+  defaultServingSizeGrams: 150,
+  micronutrients: {
+    vitamin_c: 4.6,
+    niacin: 0.091,
+    vitamin_b6: 0.041,
+    pantothenic_acid: 0.061,
+    potassium: 107,
+    saturated_fat: 0.03,
+    added_sugar: 0,
+  },
   fdcId: '1750340',
-  data_type: 'Foundation',
   dataType: 'Foundation',
+  foundationFood: true,
   created: '2026-12-30T00:00:00.000Z',
-};
+});
 
 describe('Templater integration (src/core/templater.ts)', () => {
   test('detects Templater availability, resolves template files with/without .md, and evaluates shouldUseTemplater', () => {
@@ -157,6 +165,32 @@ describe('Templater integration (src/core/templater.ts)', () => {
     expect(shouldUseTemplater({ templaterEnabled: true, templaterTemplatePath: '   ' })).toBe(
       false
     );
+  });
+
+  test('buildFoodTemplateContext provides full snake_case + camelCase symmetry and top-level vitamins/minerals', () => {
+    expect(sampleFood.foundation_food).toBe(true);
+    expect(sampleFood.foundationFood).toBe(true);
+    expect(sampleFood.serving_size).toBe('100g');
+    expect(sampleFood.servingSize).toBe('100g');
+    expect(sampleFood.serving_size_grams).toBe(100);
+    expect(sampleFood.servingSizeGrams).toBe(100);
+    expect(sampleFood.default_serving_size).toBe('150g');
+    expect(sampleFood.defaultServingSize).toBe('150g');
+    expect(sampleFood.default_serving_size_grams).toBe(150);
+    expect(sampleFood.defaultServingSizeGrams).toBe(150);
+    expect(sampleFood.niacin).toBe(0.091);
+    expect(sampleFood.vitamin_c).toBe(4.6);
+    expect(sampleFood.vitaminC).toBe(4.6);
+    expect(sampleFood.vitamin_b6).toBe(0.041);
+    expect(sampleFood.vitaminB6).toBe(0.041);
+    expect(sampleFood.pantothenic_acid).toBe(0.061);
+    expect(sampleFood.pantothenicAcid).toBe(0.061);
+    expect(sampleFood.saturated_fat).toBe(0.03);
+    expect(sampleFood.saturatedFat).toBe(0.03);
+    expect(sampleFood.added_sugar).toBe(0);
+    expect(sampleFood.addedSugar).toBe(0);
+    expect(sampleFood.vitamin_d).toBeUndefined();
+    expect(sampleFood.vitaminD).toBeUndefined();
   });
 
   test('binds `food` and `tp.food`, supports `let properties = { title: food.title }`, and guards task lifecycle', async () => {

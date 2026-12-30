@@ -6,7 +6,7 @@ import { fetchFatSecretMicronutrients, FoodItem } from '../core/api';
 import { UnifiedFoodResult } from '../core/search';
 import { OffFoodResult } from '../core/openFoodFacts';
 import {
-  FoodTemplateContext,
+  buildFoodTemplateContext,
   createFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../core/templater';
@@ -485,7 +485,7 @@ export class DataManager {
         const mergeOptionalMicro = (key: string, raw?: string) => {
           if (micronutrients[key] != null || !raw) return;
           const parsed = parseFloat(raw);
-          if (Number.isFinite(parsed) && parsed > 0) {
+          if (Number.isFinite(parsed) && parsed >= 0) {
             micronutrients[key] = parsed;
           }
         };
@@ -690,7 +690,7 @@ ${additionalMetadata.ingredients}`;
                 ? unified.id.replace('off_', '')
                 : undefined;
             const servingGrams = Number.isFinite(storedServingGrams) ? storedServingGrams : 100;
-            const foodContext: FoodTemplateContext = {
+            const foodContext = buildFoodTemplateContext({
               title: foodName.trim(),
               name: foodName,
               description: unified?.description ?? legacyItem?.food_description ?? '',
@@ -699,53 +699,24 @@ ${additionalMetadata.ingredients}`;
               protein: parseOptNum(nutritionalData.protein),
               fat: parseOptNum(nutritionalData.fat),
               carbs: parseOptNum(nutritionalData.carbs),
-              serving_size: servingSize,
               servingSize,
               servingSizeGrams: servingGrams,
-              micronutrients: { ...micronutrients },
-              ...(additionalMetadata.brands
-                ? { brand: additionalMetadata.brands, brands: additionalMetadata.brands }
-                : {}),
-              ...(fdcId ? { fdc_id: fdcId, fdcId } : {}),
-              ...(unified?.dataType
-                ? { data_type: unified.dataType, dataType: unified.dataType }
-                : {}),
-              ...(unified?.isFoundation ? { foundation_food: true } : {}),
-              ...(offCode ? { off_code: offCode, offCode } : {}),
-              ...(additionalMetadata.categories
-                ? { categories: additionalMetadata.categories }
-                : {}),
-              ...(additionalMetadata.ingredients
-                ? { ingredients: additionalMetadata.ingredients }
-                : {}),
-              ...(additionalMetadata.nutritionGrade
-                ? {
-                    nutrition_grade: additionalMetadata.nutritionGrade,
-                    nutritionGrade: additionalMetadata.nutritionGrade,
-                  }
-                : {}),
-              ...(additionalMetadata.novaGroup != null
-                ? {
-                    nova_group: additionalMetadata.novaGroup,
-                    novaGroup: additionalMetadata.novaGroup,
-                  }
-                : {}),
-              ...(additionalMetadata.ecoscore ? { ecoscore: additionalMetadata.ecoscore } : {}),
-              ...(additionalMetadata.dataQuality
-                ? {
-                    data_quality: additionalMetadata.dataQuality,
-                    dataQuality: additionalMetadata.dataQuality,
-                  }
-                : {}),
-              ...(additionalMetadata.completeness != null
-                ? { completeness: additionalMetadata.completeness }
-                : {}),
-              ...(additionalMetadata.imageUrl
-                ? { image_url: additionalMetadata.imageUrl, imageUrl: additionalMetadata.imageUrl }
-                : {}),
-              created: new Date().toISOString(),
+              micronutrients,
+              brand: additionalMetadata.brands,
+              fdcId,
+              dataType: unified?.dataType,
+              foundationFood: unified?.isFoundation ? true : undefined,
+              offCode,
+              categories: additionalMetadata.categories,
+              ingredients: additionalMetadata.ingredients,
+              nutritionGrade: additionalMetadata.nutritionGrade,
+              novaGroup: additionalMetadata.novaGroup,
+              ecoscore: additionalMetadata.ecoscore,
+              dataQuality: additionalMetadata.dataQuality,
+              completeness: additionalMetadata.completeness,
+              imageUrl: additionalMetadata.imageUrl,
               raw: unified?.raw ?? legacyItem,
-            };
+            });
             await createFoodNoteWithTemplater(
               this.plugin.app,
               this.plugin.settings.templaterTemplatePath,

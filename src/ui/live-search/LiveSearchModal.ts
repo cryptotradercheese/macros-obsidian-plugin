@@ -20,7 +20,7 @@ import {
 } from '../../utils/nutrition/micronutrients';
 import { fetchFatSecretMicronutrients } from '../../core/api';
 import {
-  FoodTemplateContext,
+  buildFoodTemplateContext,
   createFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../../core/templater';
@@ -1489,7 +1489,7 @@ export class LiveFoodSearchModal extends Modal {
     const mergeOptionalMicro = (key: string, raw?: number | string) => {
       if (micronutrients[key] != null || raw == null) return;
       const parsed = typeof raw === 'number' ? raw : parseFloat(raw);
-      if (Number.isFinite(parsed) && parsed > 0) {
+      if (Number.isFinite(parsed) && parsed >= 0) {
         micronutrients[key] = parsed;
       }
     };
@@ -1639,7 +1639,7 @@ ${food.description}
           'code' in food.raw
             ? String((food.raw as Record<string, string>).code)
             : undefined;
-        const foodContext: FoodTemplateContext = {
+        const foodContext = buildFoodTemplateContext({
           title: fileName.trim(),
           name: food.name,
           description: food.description || '',
@@ -1648,39 +1648,25 @@ ${food.description}
           protein,
           fat,
           carbs,
-          serving_size: `${servingSize}g`,
           servingSize: `${servingSize}g`,
           servingSizeGrams: servingSize,
-          ...(defaultServing
-            ? {
-                default_serving_size: `${defaultServing}g`,
-                defaultServingSize: `${defaultServing}g`,
-                defaultServingSizeGrams: defaultServing,
-              }
-            : {}),
-          micronutrients: { ...micronutrients },
-          ...(food.brandName ? { brand: food.brandName, brands: food.brandName } : {}),
-          ...(fdcId ? { fdc_id: fdcId, fdcId } : {}),
-          ...(food.dataType ? { data_type: food.dataType, dataType: food.dataType } : {}),
-          ...(food.isFoundation ? { foundation_food: true } : {}),
-          ...(offCode ? { off_code: offCode, offCode } : {}),
-          ...(food.categories ? { categories: food.categories } : {}),
-          ...(food.ingredients ? { ingredients: food.ingredients } : {}),
-          ...(food.nutritionGrade
-            ? { nutrition_grade: food.nutritionGrade, nutritionGrade: food.nutritionGrade }
-            : {}),
-          ...(food.novaGroup != null
-            ? { nova_group: food.novaGroup, novaGroup: food.novaGroup }
-            : {}),
-          ...(food.ecoscore ? { ecoscore: food.ecoscore } : {}),
-          ...(food.dataQuality
-            ? { data_quality: food.dataQuality, dataQuality: food.dataQuality }
-            : {}),
-          ...(food.completeness != null ? { completeness: food.completeness } : {}),
-          ...(food.imageUrl ? { image_url: food.imageUrl, imageUrl: food.imageUrl } : {}),
-          created: new Date().toISOString(),
+          defaultServingSizeGrams: defaultServing,
+          micronutrients,
+          brand: food.brandName,
+          fdcId: fdcId || undefined,
+          dataType: food.dataType,
+          foundationFood: food.isFoundation ? true : undefined,
+          offCode,
+          categories: food.categories,
+          ingredients: food.ingredients,
+          nutritionGrade: food.nutritionGrade,
+          novaGroup: food.novaGroup,
+          ecoscore: food.ecoscore,
+          dataQuality: food.dataQuality,
+          completeness: food.completeness,
+          imageUrl: food.imageUrl,
           raw: food.raw,
-        };
+        });
         await createFoodNoteWithTemplater(
           this.app,
           this.plugin.settings.templaterTemplatePath,
