@@ -861,8 +861,6 @@ created: ${new Date().toISOString()}
         protein,
         fat,
         carbs,
-        servingSize: `${servingSize}g`,
-        servingSizeGrams: servingSize,
         defaultServingSizeGrams:
           defaultServing && defaultServing !== servingSize ? defaultServing : undefined,
         micronutrients: microMap,

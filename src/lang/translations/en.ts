@@ -58,7 +58,7 @@ export const enTranslations: LocaleData = {
       enableDesc: 'Render newly created food notes with a Templater template',
       templateFile: 'Template file',
       templateFileDesc:
-        'Markdown template file in your vault. Access food fields via the food variable (e.g. food.title, food.calories, food.protein, food.fat, food.carbs, food.serving_size, food.micronutrients).',
+        'Markdown template file in your vault. Access food fields via the food variable (e.g. food.title, food.calories, food.protein, food.fat, food.carbs, food.source_url, food.micronutrients).',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: 'Template file not found: {path}',
     },

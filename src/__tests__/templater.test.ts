@@ -126,8 +126,6 @@ const sampleFood: FoodTemplateContext = buildFoodTemplateContext({
   protein: 0.148,
   fat: 0.162,
   carbs: 15.7,
-  servingSize: '100g',
-  servingSizeGrams: 100,
   defaultServingSizeGrams: 150,
   micronutrients: {
     vitamin_c: 4.6,
@@ -178,10 +176,6 @@ describe('Templater integration (src/core/templater.ts)', () => {
     expect(sampleFood.source).toBe('usda');
     expect(sampleFood.source_url).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
     expect(sampleFood.sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
-    expect(sampleFood.serving_size).toBe('100g');
-    expect(sampleFood.servingSize).toBe('100g');
-    expect(sampleFood.serving_size_grams).toBe(100);
-    expect(sampleFood.servingSizeGrams).toBe(100);
     expect(sampleFood.default_serving_size).toBe('150g');
     expect(sampleFood.defaultServingSize).toBe('150g');
     expect(sampleFood.default_serving_size_grams).toBe(150);

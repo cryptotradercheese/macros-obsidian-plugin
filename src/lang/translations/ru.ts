@@ -58,7 +58,7 @@ export const ruTranslations: LocaleData = {
       enableDesc: 'Создавать новые заметки о продуктах с помощью шаблона Templater',
       templateFile: 'Файл шаблона',
       templateFileDesc:
-        'Markdown-файл шаблона в хранилище. Поля продукта доступны через переменную food (например, food.title, food.calories, food.protein, food.fat, food.carbs, food.serving_size, food.micronutrients).',
+        'Markdown-файл шаблона в хранилище. Поля продукта доступны через переменную food (например, food.title, food.calories, food.protein, food.fat, food.carbs, food.source_url, food.micronutrients).',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: 'Файл шаблона не найден: {path}',
     },

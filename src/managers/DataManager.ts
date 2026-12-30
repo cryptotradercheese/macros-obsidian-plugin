@@ -516,7 +516,6 @@ export class DataManager {
           };
         }
         servingSize = '100g';
-        const storedServingGrams = 100;
 
         // Merge optional Open Food Facts fiber/sugar/salt into micronutrients so
         // every tracked nutrient flows through the single canonical MICRONUTRIENT_KEYS loop.
@@ -737,7 +736,6 @@ ${additionalMetadata.ingredients}`;
               const n = parseFloat(s);
               return Number.isFinite(n) ? n : undefined;
             };
-            const servingGrams = Number.isFinite(storedServingGrams) ? storedServingGrams : 100;
             const foodContext = buildFoodTemplateContext({
               title: foodName.trim(),
               name: foodName,
@@ -748,8 +746,6 @@ ${additionalMetadata.ingredients}`;
               protein: parseOptNum(nutritionalData.protein),
               fat: parseOptNum(nutritionalData.fat),
               carbs: parseOptNum(nutritionalData.carbs),
-              servingSize,
-              servingSizeGrams: servingGrams,
               micronutrients,
               brand: additionalMetadata.brands,
               fdcId,

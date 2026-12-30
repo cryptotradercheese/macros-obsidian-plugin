@@ -1670,9 +1670,8 @@ ${food.description}
           protein,
           fat,
           carbs,
-          servingSize: `${servingSize}g`,
-          servingSizeGrams: servingSize,
-          defaultServingSizeGrams: defaultServing,
+          defaultServingSizeGrams:
+            defaultServing && defaultServing !== 100 ? defaultServing : undefined,
           micronutrients,
           brand: food.brandName,
           fdcId: fdcId || undefined,

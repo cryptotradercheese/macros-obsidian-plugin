@@ -28,18 +28,12 @@ export interface FoodTemplateContext {
   source_url?: string;
   sourceUrl?: string;
 
-  /** Macronutrients per serving_size; undefined when not reported by the source. */
+  /** Macronutrients per 100g; undefined when not reported by the source. */
   calories?: number;
   kj?: number;
   protein?: number;
   fat?: number;
   carbs?: number;
-
-  /** Serving size string (e.g. "100g") and numeric grams (both snake_case & camelCase). */
-  serving_size: string;
-  servingSize: string;
-  serving_size_grams: number;
-  servingSizeGrams: number;
 
   /** Optional custom default serving size chosen when saving (both snake_case & camelCase). */
   default_serving_size?: string;
@@ -47,7 +41,7 @@ export interface FoodTemplateContext {
   default_serving_size_grams?: number;
   defaultServingSizeGrams?: number;
 
-  /** Canonical micronutrients per serving_size (key -> canonical numeric amount). */
+  /** Canonical micronutrients per 100g in grams (key -> numeric grams). */
   micronutrients: Record<string, number>;
 
   // Vitamins (top-level convenience aliases; undefined when not reported)
@@ -143,8 +137,6 @@ export interface FoodTemplateContextInput {
   protein?: number;
   fat?: number;
   carbs?: number;
-  servingSize: string;
-  servingSizeGrams: number;
   defaultServingSizeGrams?: number;
   micronutrients?: Record<string, number>;
   brand?: string;
@@ -193,10 +185,6 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
     protein: input.protein,
     fat: input.fat,
     carbs: input.carbs,
-    serving_size: input.servingSize,
-    servingSize: input.servingSize,
-    serving_size_grams: input.servingSizeGrams,
-    servingSizeGrams: input.servingSizeGrams,
     micronutrients: cleanMicros,
     created: input.created ?? new Date().toISOString(),
     raw: input.raw,

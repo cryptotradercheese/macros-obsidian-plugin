@@ -57,7 +57,7 @@ export const zhCNTranslations: LocaleData = {
       enableDesc: '使用 Templater 模板生成新建的食物笔记',
       templateFile: '模板文件',
       templateFileDesc:
-        '库中的 Markdown 模板文件。可通过 food 变量访问食物字段（例如 food.title、food.calories、food.protein、food.fat、food.carbs、food.serving_size、food.micronutrients）。',
+        '库中的 Markdown 模板文件。可通过 food 变量访问食物字段（例如 food.title、food.calories、food.protein、food.fat、food.carbs、food.source_url、food.micronutrients）。',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: '未找到模板文件：{path}',
     },
