@@ -24,7 +24,14 @@ export interface UnifiedFoodResult {
   isFoundation?: boolean; // true for USDA foundation foods
   isBranded?: boolean; // true for USDA branded foods
   isSrLegacy?: boolean; // true for USDA SR Legacy foods
-  dataType?: string; // USDA data type (Foundation, Branded, SR Legacy)
+  isSurvey?: boolean; // true for USDA Survey (FNDDS) foods
+  isExperimental?: boolean; // true for USDA Experimental foods
+  dataType?: string; // USDA data type (Foundation, SR Legacy, Survey (FNDDS), Experimental, Branded)
+  // Structured per-serving macros; undefined when not reported by the source API
+  calories?: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
   // Open Food Facts specific fields
   nutritionGrade?: string; // A, B, C, D, E
   novaGroup?: number; // 1-4 processing level
@@ -64,6 +71,10 @@ export async function searchOpenFoodFactsUnified(
       gramsServing: item.gramsServing,
       source: 'openfoodfacts' as const,
       brandName: item.brands,
+      calories: item.calories,
+      protein: item.protein,
+      fat: item.fat,
+      carbs: item.carbs,
       nutritionGrade: item.nutritionGrade,
       novaGroup: item.novaGroup,
       dataQuality: item.dataQuality,
@@ -111,12 +122,23 @@ export async function searchFatSecret(
         ? `fs_${item.food_id}`
         : `fs_${item.food_name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '_')}`;
 
+      const parseMacroMatch = (pattern: RegExp): number | undefined => {
+        const match = item.food_description.match(pattern);
+        if (!match) return undefined;
+        const parsed = parseFloat(match[1]);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
+
       return {
         id,
         name: item.food_name,
         description: item.food_description,
         gramsServing,
         source: 'fatsecret' as const,
+        calories: parseMacroMatch(/Calories:\s*(\d+(?:\.\d+)?)kcal/i),
+        fat: parseMacroMatch(/Fat:\s*(\d+(?:\.\d+)?)g/i),
+        carbs: parseMacroMatch(/Carbs:\s*(\d+(?:\.\d+)?)g/i),
+        protein: parseMacroMatch(/Protein:\s*(\d+(?:\.\d+)?)g/i),
         raw: item,
       };
     });
@@ -156,7 +178,13 @@ export async function searchUsda(
       isFoundation: item.isFoundation,
       isBranded: item.isBranded,
       isSrLegacy: item.isSrLegacy,
+      isSurvey: item.isSurvey,
+      isExperimental: item.isExperimental,
       dataType: item.dataType,
+      calories: item.calories,
+      protein: item.protein,
+      fat: item.fat,
+      carbs: item.carbs,
       micronutrients: item.micronutrients,
       raw: item,
     }));
@@ -191,8 +219,9 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
 
       // Enhanced priority order including Open Food Facts
       const getResultPriority = (r: UnifiedFoodResult): number => {
-        if (r.source === 'usda' && r.isFoundation) return 6; // Highest priority
-        if (r.source === 'usda' && r.isSrLegacy) return 5;
+        if (r.source === 'usda' && r.isFoundation) return 7; // Highest priority
+        if (r.source === 'usda' && r.isSrLegacy) return 6;
+        if (r.source === 'usda' && r.isSurvey) return 5;
         if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 4;
         if (r.source === 'fatsecret') return 3;
         if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 2;
@@ -216,8 +245,9 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
   return deduped.sort((a, b) => {
     // Primary sort: Enhanced source and type priority
     const getPriority = (r: UnifiedFoodResult): number => {
-      if (r.source === 'usda' && r.isFoundation) return 6;
-      if (r.source === 'usda' && r.isSrLegacy) return 5;
+      if (r.source === 'usda' && r.isFoundation) return 7;
+      if (r.source === 'usda' && r.isSrLegacy) return 6;
+      if (r.source === 'usda' && r.isSurvey) return 5;
       if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 4;
       if (r.source === 'fatsecret') return 3;
       if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 2;
@@ -394,7 +424,13 @@ export async function searchFoundationFoodsOnly(
         isFoundation: item.isFoundation,
         isBranded: item.isBranded,
         isSrLegacy: item.isSrLegacy,
+        isSurvey: item.isSurvey,
+        isExperimental: item.isExperimental,
         dataType: item.dataType,
+        calories: item.calories,
+        protein: item.protein,
+        fat: item.fat,
+        carbs: item.carbs,
         micronutrients: item.micronutrients,
         raw: item,
       }));
@@ -433,6 +469,10 @@ export async function searchOpenFoodFactsByCategory(
       gramsServing: item.gramsServing,
       source: 'openfoodfacts' as const,
       brandName: item.brands,
+      calories: item.calories,
+      protein: item.protein,
+      fat: item.fat,
+      carbs: item.carbs,
       nutritionGrade: item.nutritionGrade,
       novaGroup: item.novaGroup,
       dataQuality: item.dataQuality,

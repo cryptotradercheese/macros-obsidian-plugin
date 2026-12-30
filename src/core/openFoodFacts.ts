@@ -147,11 +147,11 @@ export interface OffFoodResult {
   ingredientsText?: string;
   gramsServing: number;
   displayDescription: string;
-  // Nutrition per 100g
-  calories: number;
-  protein: number;
-  fat: number;
-  carbs: number;
+  // Nutrition per 100g (undefined when not reported by Open Food Facts)
+  calories?: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
   fiber?: number;
   sugars?: number;
   salt?: number;
@@ -314,7 +314,8 @@ function processOffProduct(product: OffProduct, userLocale = 'en'): OffFoodResul
       return null;
     }
 
-    // Get nutrition data (always per 100g in OFF); fall back to energy-kj_100g / 4.184
+    // Get nutrition data (always per 100g in OFF); fall back to energy-kj_100g / 4.184.
+    // Preserve undefined when a field is absent rather than defaulting to 0.
     const nutriments = product.nutriments || {};
     const rawKcal = nutriments['energy-kcal_100g'];
     const rawKj = nutriments['energy-kj_100g'];
@@ -322,14 +323,28 @@ function processOffProduct(product: OffProduct, userLocale = 'en'): OffFoodResul
       rawKcal != null && Number.isFinite(rawKcal)
         ? rawKcal
         : rawKj != null && Number.isFinite(rawKj)
-          ? rawKj / 4.184
-          : 0;
-    const protein = nutriments['proteins_100g'] ?? 0;
-    const fat = nutriments['fat_100g'] ?? 0;
-    const carbs = nutriments['carbohydrates_100g'] ?? 0;
+          ? Math.round((rawKj / 4.184) * 10) / 10
+          : undefined;
+    const protein =
+      nutriments['proteins_100g'] != null && Number.isFinite(nutriments['proteins_100g'])
+        ? nutriments['proteins_100g']
+        : undefined;
+    const fat =
+      nutriments['fat_100g'] != null && Number.isFinite(nutriments['fat_100g'])
+        ? nutriments['fat_100g']
+        : undefined;
+    const carbs =
+      nutriments['carbohydrates_100g'] != null && Number.isFinite(nutriments['carbohydrates_100g'])
+        ? nutriments['carbohydrates_100g']
+        : undefined;
 
-    // Skip products without any nutrition data
-    if (calories === 0 && protein === 0 && fat === 0 && carbs === 0) {
+    // Skip products with no reported nutrition data at all (explicit 0 values are preserved)
+    if (
+      calories === undefined &&
+      protein === undefined &&
+      fat === undefined &&
+      carbs === undefined
+    ) {
       return null;
     }
 
@@ -387,14 +402,18 @@ function processOffProduct(product: OffProduct, userLocale = 'en'): OffFoodResul
  * Create a standardized display description for OFF products
  */
 function createOffDisplayDescription(
-  calories: number,
-  protein: number,
-  fat: number,
-  carbs: number,
+  calories: number | undefined,
+  protein: number | undefined,
+  fat: number | undefined,
+  carbs: number | undefined,
   brands?: string,
   nutritionGrade?: string
 ): string {
-  let description = `Per 100g - Calories: ${Math.round(calories)}kcal | Fat: ${fat.toFixed(1)}g | Carbs: ${carbs.toFixed(1)}g | Protein: ${protein.toFixed(1)}g`;
+  const calStr = calories !== undefined ? `${Math.round(calories)}kcal` : 'N/A';
+  const fatStr = fat !== undefined ? `${fat.toFixed(1)}g` : 'N/A';
+  const carbsStr = carbs !== undefined ? `${carbs.toFixed(1)}g` : 'N/A';
+  const proteinStr = protein !== undefined ? `${protein.toFixed(1)}g` : 'N/A';
+  let description = `Per 100g - Calories: ${calStr} | Fat: ${fatStr} | Carbs: ${carbsStr} | Protein: ${proteinStr}`;
 
   // Add brand information
   if (brands && brands.trim().length > 0) {

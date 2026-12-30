@@ -65,6 +65,10 @@ function createMockPlugin(
       getFolderByPath: (p: string) => (p === 'Nutrition' ? nutritionFolder : null),
       cachedRead: jest.fn(() => Promise.resolve(savedContent)),
       read: jest.fn(() => Promise.resolve(savedContent)),
+      create: jest.fn((_path: string, content: string) => {
+        savedContent = content;
+        return Promise.resolve(makeTFile(_path));
+      }),
       modify: jest.fn((_file: TFile, content: string) => {
         savedContent = content;
         return Promise.resolve();
@@ -141,6 +145,55 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(updated).toContain('Chicken Breast:50g');
     // Must NEVER corrupt a group directive into "group:0g"
     expect(updated).not.toMatch(/^group:\s*0g/im);
+  });
+
+  test('createFoodItemCallback writes empty YAML properties when API omits macros and preserves explicit 0', async () => {
+    const { plugin, getSavedContent } = createMockPlugin();
+    const dm = new DataManager(plugin);
+    plugin.dataManager = dm;
+
+    const handler = dm.createFoodItemCallback();
+    await handler({
+      id: 'usda_1750351',
+      name: 'Oil, olive, extra light',
+      description: 'Per 100g - Calories: N/A | Fat: 92.9g | Carbs: N/A | Protein: N/A [Foundation]',
+      gramsServing: 100,
+      source: 'usda',
+      isFoundation: true,
+      dataType: 'Foundation',
+      fat: 92.9,
+      raw: { fdcId: 1750351, fat: 92.9 },
+    });
+
+    const partialNote = getSavedContent();
+    expect(partialNote).toMatch(/^calories:$/m);
+    expect(partialNote).toMatch(/^protein:$/m);
+    expect(partialNote).toMatch(/^fat: 92\.9$/m);
+    expect(partialNote).toMatch(/^carbs:$/m);
+    expect(partialNote).toContain('- **Calories:** N/A');
+    expect(partialNote).toContain('- **Fat:** 92.9g');
+
+    await handler({
+      id: 'usda_2705964',
+      name: 'Chicken breast, rotisserie, skin not eaten',
+      description:
+        'Per 100g - Calories: 144kcal | Fat: 3.57g | Carbs: 0g | Protein: 28.04g [Survey (FNDDS)]',
+      gramsServing: 100,
+      source: 'usda',
+      isSurvey: true,
+      dataType: 'Survey (FNDDS)',
+      calories: 144,
+      protein: 28.04,
+      fat: 3.57,
+      carbs: 0,
+      raw: { fdcId: 2705964, calories: 144, protein: 28.04, fat: 3.57, carbs: 0 },
+    });
+
+    const zeroCarbNote = getSavedContent();
+    expect(zeroCarbNote).toMatch(/^calories: 144$/m);
+    expect(zeroCarbNote).toMatch(/^protein: 28\.04$/m);
+    expect(zeroCarbNote).toMatch(/^fat: 3\.57$/m);
+    expect(zeroCarbNote).toMatch(/^carbs: 0$/m);
   });
 });
 

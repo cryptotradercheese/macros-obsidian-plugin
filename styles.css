@@ -5865,6 +5865,24 @@ body:not(.theme-obsidian) .api-credentials-success {
   border: 1px solid rgba(156, 39, 176, 0.3);
 }
 
+.macros-source-sr-legacy {
+  background: rgba(33, 150, 243, 0.15);
+  color: var(--color-blue);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+}
+
+.macros-source-survey {
+  background: rgba(0, 150, 136, 0.15);
+  color: var(--color-cyan);
+  border: 1px solid rgba(0, 150, 136, 0.3);
+}
+
+.macros-source-experimental {
+  background: rgba(121, 85, 72, 0.15);
+  color: var(--text-muted);
+  border: 1px solid rgba(121, 85, 72, 0.3);
+}
+
 .macros-source-branded {
   background: rgba(255, 152, 0, 0.15);
   color: var(--color-orange);
@@ -6103,6 +6121,21 @@ body:not(.theme-obsidian) .api-credentials-success {
 .theme-dark .macros-source-foundation {
   background: rgba(156, 39, 176, 0.2);
   border-color: rgba(156, 39, 176, 0.4);
+}
+
+.theme-dark .macros-source-sr-legacy {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: rgba(33, 150, 243, 0.4);
+}
+
+.theme-dark .macros-source-survey {
+  background: rgba(0, 150, 136, 0.2);
+  border-color: rgba(0, 150, 136, 0.4);
+}
+
+.theme-dark .macros-source-experimental {
+  background: rgba(121, 85, 72, 0.25);
+  border-color: rgba(121, 85, 72, 0.45);
 }
 
 .theme-dark .macros-source-branded {

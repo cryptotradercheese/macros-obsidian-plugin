@@ -26,6 +26,8 @@ type SearchTab =
   | 'usda-branded'
   | 'usda-foundation'
   | 'usda-legacy'
+  | 'usda-survey'
+  | 'usda-experimental'
   | 'openfoodfacts';
 
 export class LiveFoodSearchModal extends Modal {
@@ -64,6 +66,8 @@ export class LiveFoodSearchModal extends Modal {
   private usdaBrandedTab?: HTMLElement;
   private usdaFoundationTab?: HTMLElement;
   private usdaLegacyTab?: HTMLElement;
+  private usdaSurveyTab?: HTMLElement;
+  private usdaExperimentalTab?: HTMLElement;
   private openFoodFactsTab?: HTMLElement;
 
   constructor(
@@ -96,27 +100,42 @@ export class LiveFoodSearchModal extends Modal {
     const hasOpenFoodFacts = settings.openFoodFactsEnabled !== false; // Default to enabled
 
     if (hasFatSecret && hasUsda && hasOpenFoodFacts) {
-      // All three enabled → show All, Foundation, Legacy, Branded, OpenFoodFacts, FatSecret tabs
+      // All three enabled → show All, all 5 USDA categories, OpenFoodFacts, FatSecret tabs
       this.availableTabs = [
         'all',
         'usda-foundation',
         'usda-legacy',
+        'usda-survey',
         'usda-branded',
+        'usda-experimental',
         'openfoodfacts',
         'fatsecret',
       ];
       this.currentTab = 'all';
     } else if (hasUsda && hasOpenFoodFacts) {
-      // USDA + Open Food Facts → show Foundation, Legacy, Branded, and OpenFoodFacts tabs
-      this.availableTabs = ['usda-foundation', 'usda-legacy', 'usda-branded', 'openfoodfacts'];
+      // USDA + Open Food Facts → show all 5 USDA categories and OpenFoodFacts tabs
+      this.availableTabs = [
+        'usda-foundation',
+        'usda-legacy',
+        'usda-survey',
+        'usda-branded',
+        'usda-experimental',
+        'openfoodfacts',
+      ];
       this.currentTab = 'usda-foundation';
     } else if (hasFatSecret && hasOpenFoodFacts) {
       // FatSecret + Open Food Facts → show OpenFoodFacts, FatSecret, and All tabs
       this.availableTabs = ['all', 'openfoodfacts', 'fatsecret'];
       this.currentTab = 'openfoodfacts'; // Prefer OFF since it's free
     } else if (hasUsda) {
-      // Only USDA → show Foundation, Legacy, and Branded tabs
-      this.availableTabs = ['usda-foundation', 'usda-legacy', 'usda-branded'];
+      // Only USDA → show all 5 USDA category tabs
+      this.availableTabs = [
+        'usda-foundation',
+        'usda-legacy',
+        'usda-survey',
+        'usda-branded',
+        'usda-experimental',
+      ];
       this.currentTab = 'usda-foundation';
     } else if (hasFatSecret) {
       // Only FatSecret → show FatSecret tab and Open Food Facts if enabled
@@ -212,6 +231,12 @@ export class LiveFoodSearchModal extends Modal {
         case 'usda-legacy':
           this.usdaLegacyTab = tabElement;
           break;
+        case 'usda-survey':
+          this.usdaSurveyTab = tabElement;
+          break;
+        case 'usda-experimental':
+          this.usdaExperimentalTab = tabElement;
+          break;
         case 'openfoodfacts':
           this.openFoodFactsTab = tabElement;
           break;
@@ -240,6 +265,10 @@ export class LiveFoodSearchModal extends Modal {
         return 'USDA | Foundation';
       case 'usda-legacy':
         return 'USDA | Legacy';
+      case 'usda-survey':
+        return 'USDA | Survey (FNDDS)';
+      case 'usda-experimental':
+        return 'USDA | Experimental';
       case 'openfoodfacts':
         return 'Open Food Facts';
       default:
@@ -325,6 +354,10 @@ export class LiveFoodSearchModal extends Modal {
         return this.usdaFoundationTab;
       case 'usda-legacy':
         return this.usdaLegacyTab;
+      case 'usda-survey':
+        return this.usdaSurveyTab;
+      case 'usda-experimental':
+        return this.usdaExperimentalTab;
       case 'openfoodfacts':
         return this.openFoodFactsTab;
       default:
@@ -772,6 +805,10 @@ export class LiveFoodSearchModal extends Modal {
             gramsServing: item.gramsServing,
             source: 'openfoodfacts' as const,
             brandName: item.brands,
+            calories: item.calories,
+            protein: item.protein,
+            fat: item.fat,
+            carbs: item.carbs,
             nutritionGrade: item.nutritionGrade,
             novaGroup: item.novaGroup,
             dataQuality: item.dataQuality,
@@ -830,7 +867,13 @@ export class LiveFoodSearchModal extends Modal {
             isFoundation: item.isFoundation,
             isBranded: item.isBranded,
             isSrLegacy: item.isSrLegacy,
+            isSurvey: item.isSurvey,
+            isExperimental: item.isExperimental,
             dataType: item.dataType,
+            calories: item.calories,
+            protein: item.protein,
+            fat: item.fat,
+            carbs: item.carbs,
             micronutrients: item.micronutrients,
             raw: item,
           }));
@@ -858,7 +901,81 @@ export class LiveFoodSearchModal extends Modal {
             isFoundation: item.isFoundation,
             isBranded: item.isBranded,
             isSrLegacy: item.isSrLegacy,
+            isSurvey: item.isSurvey,
+            isExperimental: item.isExperimental,
             dataType: item.dataType,
+            calories: item.calories,
+            protein: item.protein,
+            fat: item.fat,
+            carbs: item.carbs,
+            micronutrients: item.micronutrients,
+            raw: item,
+          }));
+      }
+    } else if (this.currentTab === 'usda-survey') {
+      // Survey (FNDDS) only search
+      if (settings.usdaEnabled && settings.usdaApiKey) {
+        const usdaResults = await searchFoods(
+          this.app,
+          searchTerm,
+          0,
+          this.maxResults,
+          settings.usdaApiKey,
+          ['Survey (FNDDS)']
+        );
+        newResults = usdaResults
+          .filter((item) => item.isSurvey)
+          .map((item) => ({
+            id: `usda_${item.fdcId}`,
+            name: item.description,
+            description: item.displayDescription,
+            gramsServing: item.gramsServing,
+            source: 'usda' as const,
+            brandName: item.brandName,
+            isFoundation: item.isFoundation,
+            isBranded: item.isBranded,
+            isSrLegacy: item.isSrLegacy,
+            isSurvey: item.isSurvey,
+            isExperimental: item.isExperimental,
+            dataType: item.dataType,
+            calories: item.calories,
+            protein: item.protein,
+            fat: item.fat,
+            carbs: item.carbs,
+            micronutrients: item.micronutrients,
+            raw: item,
+          }));
+      }
+    } else if (this.currentTab === 'usda-experimental') {
+      // Experimental only search
+      if (settings.usdaEnabled && settings.usdaApiKey) {
+        const usdaResults = await searchFoods(
+          this.app,
+          searchTerm,
+          0,
+          this.maxResults,
+          settings.usdaApiKey,
+          ['Experimental']
+        );
+        newResults = usdaResults
+          .filter((item) => item.isExperimental)
+          .map((item) => ({
+            id: `usda_${item.fdcId}`,
+            name: item.description,
+            description: item.displayDescription,
+            gramsServing: item.gramsServing,
+            source: 'usda' as const,
+            brandName: item.brandName,
+            isFoundation: item.isFoundation,
+            isBranded: item.isBranded,
+            isSrLegacy: item.isSrLegacy,
+            isSurvey: item.isSurvey,
+            isExperimental: item.isExperimental,
+            dataType: item.dataType,
+            calories: item.calories,
+            protein: item.protein,
+            fat: item.fat,
+            carbs: item.carbs,
             micronutrients: item.micronutrients,
             raw: item,
           }));
@@ -1054,6 +1171,12 @@ export class LiveFoodSearchModal extends Modal {
         } else if (food.isSrLegacy) {
           sourceLabel = 'USDA SR Legacy';
           chipClass += ' macros-source-sr-legacy';
+        } else if (food.isSurvey) {
+          sourceLabel = 'USDA Survey (FNDDS)';
+          chipClass += ' macros-source-survey';
+        } else if (food.isExperimental) {
+          sourceLabel = 'USDA Experimental';
+          chipClass += ' macros-source-experimental';
         } else if (food.isBranded) {
           sourceLabel = 'USDA Branded';
           chipClass += ' macros-source-branded';
@@ -1262,38 +1385,65 @@ export class LiveFoodSearchModal extends Modal {
   ): Promise<void> {
     if (!this.plugin) return;
 
-    // Extract nutrition data from the food result
-    let calories = 0;
-    let protein = 0;
-    let fat = 0;
-    let carbs = 0;
-    let fiber = 0;
-    let sugars = 0;
-    let salt = 0;
+    // Extract nutrition data from the food result; keep undefined when not reported
+    // by the source API (never fabricate values or default missing fields to 0).
+    let calories: number | undefined;
+    let protein: number | undefined;
+    let fat: number | undefined;
+    let carbs: number | undefined;
+    let fiber: number | undefined;
+    let sugars: number | undefined;
+    let salt: number | undefined;
 
-    // For Open Food Facts, we have direct access to nutrition data
-    // Fixed: Use proper typing instead of any
-    if (food.source === 'openfoodfacts' && food.raw && typeof food.raw === 'object') {
-      const offData = food.raw as Record<string, unknown>;
-      calories = (offData.calories as number) || 0;
-      protein = (offData.protein as number) || 0;
-      fat = (offData.fat as number) || 0;
-      carbs = (offData.carbs as number) || 0;
-      fiber = (offData.fiber as number) || 0;
-      sugars = (offData.sugars as number) || 0;
-      salt = (offData.salt as number) || 0;
+    const readNum = (val: unknown): number | undefined =>
+      typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+
+    const rawObj =
+      food.raw && typeof food.raw === 'object' ? (food.raw as Record<string, unknown>) : undefined;
+
+    if (food.source === 'openfoodfacts') {
+      calories = readNum(food.calories) ?? readNum(rawObj?.calories);
+      protein = readNum(food.protein) ?? readNum(rawObj?.protein);
+      fat = readNum(food.fat) ?? readNum(rawObj?.fat);
+      carbs = readNum(food.carbs) ?? readNum(rawObj?.carbs);
+      fiber = readNum(rawObj?.fiber);
+      sugars = readNum(rawObj?.sugars);
+      salt = readNum(rawObj?.salt);
+    } else if (
+      food.source === 'usda' &&
+      (rawObj ||
+        food.calories !== undefined ||
+        food.protein !== undefined ||
+        food.fat !== undefined ||
+        food.carbs !== undefined)
+    ) {
+      calories = readNum(food.calories) ?? readNum(rawObj?.calories);
+      protein = readNum(food.protein) ?? readNum(rawObj?.protein);
+      fat = readNum(food.fat) ?? readNum(rawObj?.fat);
+      carbs = readNum(food.carbs) ?? readNum(rawObj?.carbs);
     } else {
-      // Parse nutrition data from description for other sources
-      if (food.description) {
-        const caloriesMatch = food.description.match(/Calories:\s*(\d+(?:\.\d+)?)/i);
+      calories = readNum(food.calories);
+      protein = readNum(food.protein);
+      fat = readNum(food.fat);
+      carbs = readNum(food.carbs);
+
+      // Fallback: parse reported numbers from description (missing / N/A stay undefined)
+      if (
+        calories === undefined &&
+        protein === undefined &&
+        fat === undefined &&
+        carbs === undefined &&
+        food.description
+      ) {
+        const caloriesMatch = food.description.match(/Calories:\s*(\d+(?:\.\d+)?)kcal/i);
         const proteinMatch = food.description.match(/Protein:\s*(\d+(?:\.\d+)?)g/i);
         const fatMatch = food.description.match(/Fat:\s*(\d+(?:\.\d+)?)g/i);
         const carbsMatch = food.description.match(/Carbs:\s*(\d+(?:\.\d+)?)g/i);
 
-        calories = caloriesMatch ? parseFloat(caloriesMatch[1]) : 0;
-        protein = proteinMatch ? parseFloat(proteinMatch[1]) : 0;
-        fat = fatMatch ? parseFloat(fatMatch[1]) : 0;
-        carbs = carbsMatch ? parseFloat(carbsMatch[1]) : 0;
+        calories = caloriesMatch ? parseFloat(caloriesMatch[1]) : undefined;
+        protein = proteinMatch ? parseFloat(proteinMatch[1]) : undefined;
+        fat = fatMatch ? parseFloat(fatMatch[1]) : undefined;
+        carbs = carbsMatch ? parseFloat(carbsMatch[1]) : undefined;
       }
     }
 
@@ -1360,11 +1510,16 @@ export class LiveFoodSearchModal extends Modal {
     // Sanitize filename for actual file creation
     const safeFileName = this.sanitizeFileName(fileName);
 
+    const formatYamlMacro = (val: number | undefined): string =>
+      val !== undefined && Number.isFinite(val) ? ` ${val}` : '';
+    const formatBodyMacro = (val: number | undefined, unit: string): string =>
+      val !== undefined && Number.isFinite(val) ? `${val}${unit}` : 'N/A';
+
     let frontmatter = `---
-calories: ${calories}
-protein: ${protein}
-fat: ${fat}
-carbs: ${carbs}
+calories:${formatYamlMacro(calories)}
+protein:${formatYamlMacro(protein)}
+fat:${formatYamlMacro(fat)}
+carbs:${formatYamlMacro(carbs)}
 serving_size: ${servingSize}g${defaultServing ? `\ndefault_serving_size: ${defaultServing}g` : ''}
 source: ${food.source}`;
 
@@ -1413,10 +1568,10 @@ source: ${food.source}`;
 ${food.description}
 
 ## Nutritional Information (per ${servingSize}g)
-- **Calories:** ${calories} kcal
-- **Protein:** ${protein}g
-- **Fat:** ${fat}g
-- **Carbohydrates:** ${carbs}g`;
+- **Calories:** ${formatBodyMacro(calories, ' kcal')}
+- **Protein:** ${formatBodyMacro(protein, 'g')}
+- **Fat:** ${formatBodyMacro(fat, 'g')}
+- **Carbohydrates:** ${formatBodyMacro(carbs, 'g')}`;
 
     // Readable micronutrient breakdown for any nutrients that were resolved (includes fiber, sugar, salt).
     const microKeysPresent = MICRONUTRIENT_KEYS.filter(
@@ -1560,6 +1715,10 @@ ${food.description}
             gramsServing: item.gramsServing,
             source: 'openfoodfacts' as const,
             brandName: item.brands,
+            calories: item.calories,
+            protein: item.protein,
+            fat: item.fat,
+            carbs: item.carbs,
             nutritionGrade: item.nutritionGrade,
             novaGroup: item.novaGroup,
             dataQuality: item.dataQuality,
@@ -1599,7 +1758,13 @@ ${food.description}
               isFoundation: item.isFoundation,
               isBranded: item.isBranded,
               isSrLegacy: item.isSrLegacy,
+              isSurvey: item.isSurvey,
+              isExperimental: item.isExperimental,
               dataType: item.dataType,
+              calories: item.calories,
+              protein: item.protein,
+              fat: item.fat,
+              carbs: item.carbs,
               micronutrients: item.micronutrients,
               raw: item,
             }));
@@ -1627,7 +1792,81 @@ ${food.description}
               isFoundation: item.isFoundation,
               isBranded: item.isBranded,
               isSrLegacy: item.isSrLegacy,
+              isSurvey: item.isSurvey,
+              isExperimental: item.isExperimental,
               dataType: item.dataType,
+              calories: item.calories,
+              protein: item.protein,
+              fat: item.fat,
+              carbs: item.carbs,
+              micronutrients: item.micronutrients,
+              raw: item,
+            }));
+        }
+      } else if (this.currentTab === 'usda-survey') {
+        // Load more Survey (FNDDS) results
+        if (settings.usdaEnabled && settings.usdaApiKey) {
+          const usdaResults = await searchFoods(
+            this.app,
+            searchTerm,
+            this.currentPage,
+            this.maxResults,
+            settings.usdaApiKey,
+            ['Survey (FNDDS)']
+          );
+          newResults = usdaResults
+            .filter((item) => item.isSurvey)
+            .map((item) => ({
+              id: `usda_${item.fdcId}`,
+              name: item.description,
+              description: item.displayDescription,
+              gramsServing: item.gramsServing,
+              source: 'usda' as const,
+              brandName: item.brandName,
+              isFoundation: item.isFoundation,
+              isBranded: item.isBranded,
+              isSrLegacy: item.isSrLegacy,
+              isSurvey: item.isSurvey,
+              isExperimental: item.isExperimental,
+              dataType: item.dataType,
+              calories: item.calories,
+              protein: item.protein,
+              fat: item.fat,
+              carbs: item.carbs,
+              micronutrients: item.micronutrients,
+              raw: item,
+            }));
+        }
+      } else if (this.currentTab === 'usda-experimental') {
+        // Load more Experimental results
+        if (settings.usdaEnabled && settings.usdaApiKey) {
+          const usdaResults = await searchFoods(
+            this.app,
+            searchTerm,
+            this.currentPage,
+            this.maxResults,
+            settings.usdaApiKey,
+            ['Experimental']
+          );
+          newResults = usdaResults
+            .filter((item) => item.isExperimental)
+            .map((item) => ({
+              id: `usda_${item.fdcId}`,
+              name: item.description,
+              description: item.displayDescription,
+              gramsServing: item.gramsServing,
+              source: 'usda' as const,
+              brandName: item.brandName,
+              isFoundation: item.isFoundation,
+              isBranded: item.isBranded,
+              isSrLegacy: item.isSrLegacy,
+              isSurvey: item.isSurvey,
+              isExperimental: item.isExperimental,
+              dataType: item.dataType,
+              calories: item.calories,
+              protein: item.protein,
+              fat: item.fat,
+              carbs: item.carbs,
               micronutrients: item.micronutrients,
               raw: item,
             }));

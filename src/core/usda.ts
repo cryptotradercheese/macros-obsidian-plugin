@@ -92,6 +92,13 @@ export interface UsdaFoodResult {
   isFoundation: boolean;
   isBranded: boolean;
   isSrLegacy: boolean;
+  isSurvey: boolean;
+  isExperimental: boolean;
+  /** Per-100g macros reported by USDA; undefined when not reported by the API. */
+  calories?: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
   /** Canonical micronutrient amounts per 100g (key -> amount in canonical unit). */
   micronutrients?: Record<string, number>;
 }
@@ -188,7 +195,9 @@ export async function searchFoods(
     };
 
     const requestedTypes =
-      dataTypes && dataTypes.length > 0 ? dataTypes : ['Foundation', 'SR Legacy', 'Branded'];
+      dataTypes && dataTypes.length > 0
+        ? dataTypes
+        : ['Foundation', 'SR Legacy', 'Survey (FNDDS)', 'Branded'];
 
     const typeResults = await Promise.all(
       requestedTypes.map((dt) => {
@@ -228,12 +237,17 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
     // Always use 100g serving for consistency across all results
     const gramsServing = 100;
 
+    // Extract only macros explicitly reported by USDA (never synthesize or default to 0)
+    const macros = extractUsdaMacros(food);
+
     // Create display description - always show as 100g
-    const displayDescription = createDisplayDescription(food, gramsServing);
+    const displayDescription = createDisplayDescription(food, gramsServing, macros);
 
     const isFoundation = food.dataType === 'Foundation';
     const isBranded = food.dataType === 'Branded';
     const isSrLegacy = food.dataType === 'SR Legacy';
+    const isSurvey = food.dataType === 'Survey (FNDDS)';
+    const isExperimental = food.dataType === 'Experimental';
 
     return {
       fdcId: food.fdcId,
@@ -247,6 +261,12 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
       isFoundation,
       isBranded,
       isSrLegacy,
+      isSurvey,
+      isExperimental,
+      calories: macros.calories,
+      protein: macros.protein,
+      fat: macros.fat,
+      carbs: macros.carbs,
       micronutrients: extractUsdaMicronutrients(food),
     };
   } catch {
@@ -317,141 +337,151 @@ function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | und
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+interface ExtractedUsdaMacros {
+  calories?: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
+}
+
 /**
- * Enhanced display description creator with better nutrition info extraction
+ * Extract per-100g macronutrients explicitly reported by USDA.
+ * Never fabricates values or defaults missing nutrients to 0:
+ *  - `undefined` means the USDA entry has no data for that nutrient.
+ *  - `0` means USDA explicitly reported 0.
+ */
+function extractUsdaMacros(food: UsdaFood): ExtractedUsdaMacros {
+  let calories: number | undefined;
+  let protein: number | undefined;
+  let fat: number | undefined;
+  let carbs: number | undefined;
+
+  const hasFoodNutrients = Array.isArray(food.foodNutrients) && food.foodNutrients.length > 0;
+  let usedLabelNutrients = false;
+
+  if (hasFoodNutrients) {
+    // USDA FDC `foodNutrients` are already normalized per 100g (or 100ml).
+    // Foundation Foods may report Energy under 957/958 (Atwater kcal) or 268 (kJ)
+    // instead of 208 (kcal), Fat under 298 (Total fat NLEA) instead of 204, and
+    // Carbs under 205.2 (by summation) instead of 205.
+    let calories208: number | undefined;
+    let calories957: number | undefined;
+    let calories958: number | undefined;
+    let caloriesKj: number | undefined;
+    let fat204: number | undefined;
+    let fat298: number | undefined;
+    let carbs205: number | undefined;
+    let carbs2052: number | undefined;
+
+    for (const nutrient of food.foodNutrients) {
+      if (nutrient.value == null || !Number.isFinite(nutrient.value)) continue;
+      const unitLower = (nutrient.unitName || '').toLowerCase();
+      switch (String(nutrient.nutrientNumber)) {
+        case '208': // Energy (kcal)
+          if (unitLower === 'kcal') {
+            calories208 = nutrient.value;
+          } else if (unitLower === 'kj' && caloriesKj === undefined) {
+            caloriesKj = Math.round((nutrient.value / 4.184) * 10) / 10;
+          }
+          break;
+        case '957': // Energy (Atwater General Factors, kcal)
+          if (unitLower === 'kcal') {
+            calories957 = nutrient.value;
+          }
+          break;
+        case '958': // Energy (Atwater Specific Factors, kcal)
+          if (unitLower === 'kcal') {
+            calories958 = nutrient.value;
+          }
+          break;
+        case '268': // Energy (kJ) — exact unit conversion to kcal
+          if (unitLower === 'kj') {
+            caloriesKj = Math.round((nutrient.value / 4.184) * 10) / 10;
+          }
+          break;
+        case '203': // Protein
+          if (unitLower === 'g') {
+            protein = nutrient.value;
+          }
+          break;
+        case '204': // Total lipid (fat)
+          if (unitLower === 'g') {
+            fat204 = nutrient.value;
+          }
+          break;
+        case '298': // Total fat (NLEA) — used by Foundation oils (e.g. olive oil)
+          if (unitLower === 'g') {
+            fat298 = nutrient.value;
+          }
+          break;
+        case '205': // Carbohydrate, by difference
+          if (unitLower === 'g') {
+            carbs205 = nutrient.value;
+          }
+          break;
+        case '205.2': // Carbohydrate, by summation — Foundation fallback
+          if (unitLower === 'g') {
+            carbs2052 = nutrient.value;
+          }
+          break;
+      }
+    }
+
+    fat = fat204 ?? fat298;
+    carbs = carbs205 ?? carbs2052;
+    calories = calories208 ?? calories957 ?? calories958 ?? caloriesKj;
+  } else if (food.labelNutrients) {
+    // Fallback for branded records that only carry per-serving labelNutrients
+    usedLabelNutrients = true;
+    const readLabel = (entry?: { value: number }): number | undefined =>
+      entry && entry.value != null && Number.isFinite(entry.value) ? entry.value : undefined;
+
+    calories = readLabel(food.labelNutrients.calories);
+    protein = readLabel(food.labelNutrients.protein);
+    fat = readLabel(food.labelNutrients.fat);
+    carbs = readLabel(food.labelNutrients.carbohydrates);
+  }
+
+  // Only scale to 100g when values came from per-serving labelNutrients.
+  // foodNutrients from USDA FDC are already normalized per 100g.
+  if (
+    usedLabelNutrients &&
+    food.dataType === 'Branded' &&
+    food.servingSize &&
+    food.servingSizeUnit
+  ) {
+    const servingGrams = convertToGrams(food.servingSize, food.servingSizeUnit);
+    if (servingGrams && servingGrams > 0 && servingGrams !== 100) {
+      const scaleFactor = 100 / servingGrams;
+      if (calories !== undefined) calories = Math.round(calories * scaleFactor * 10) / 10;
+      if (protein !== undefined) protein = Math.round(protein * scaleFactor * 100) / 100;
+      if (fat !== undefined) fat = Math.round(fat * scaleFactor * 100) / 100;
+      if (carbs !== undefined) carbs = Math.round(carbs * scaleFactor * 100) / 100;
+    }
+  }
+
+  return { calories, protein, fat, carbs };
+}
+
+/**
+ * Enhanced display description creator that reflects only reported nutrition data
  * @param food USDA food item
- * @param gramsServing Serving size (always 100g)
+ * @param _gramsServing Serving size (always 100g)
+ * @param macros Extracted per-100g macros (undefined when not reported)
  * @returns string
  */
-function createDisplayDescription(food: UsdaFood, _gramsServing: number): string {
+function createDisplayDescription(
+  food: UsdaFood,
+  _gramsServing: number,
+  macros: ExtractedUsdaMacros
+): string {
   try {
-    // Always display as "Per 100g" since we're standardizing to 100g
     const standardGrams = 100;
 
-    // Get basic nutrition info for display
-    let calories = 0;
-    let protein = 0;
-    let fat = 0;
-    let carbs = 0;
-
-    // Try label nutrients first (which are per serving for branded foods);
-    // fall back to foodNutrients (which USDA already returns per 100g).
-    let usedLabelNutrients = false;
-    if (food.labelNutrients) {
-      usedLabelNutrients = true;
-      calories = food.labelNutrients.calories?.value || 0;
-      protein = food.labelNutrients.protein?.value || 0;
-      fat = food.labelNutrients.fat?.value || 0;
-      carbs = food.labelNutrients.carbohydrates?.value || 0;
-    } else if (food.foodNutrients) {
-      // Fall back to detailed nutrients (already per 100g in USDA FDC API).
-      // USDA Foundation Foods often report Energy under 957/958 (Atwater kcal)
-      // or 268 (kJ) instead of 208 (kcal), Fat under 298 (Total fat NLEA) instead
-      // of 204, and Carbs under 205.2 (by summation) instead of 205.
-      let calories208: number | null = null;
-      let calories957: number | null = null;
-      let calories958: number | null = null;
-      let caloriesKj: number | null = null;
-      let fat204: number | null = null;
-      let fat298: number | null = null;
-      let carbs205: number | null = null;
-      let carbs2052: number | null = null;
-      let sugarsFallback: number | null = null;
-
-      for (const nutrient of food.foodNutrients) {
-        const unitLower = (nutrient.unitName || '').toLowerCase();
-        switch (String(nutrient.nutrientNumber)) {
-          case '208': // Energy (kcal)
-            if (unitLower === 'kcal') {
-              calories208 = nutrient.value;
-            } else if (unitLower === 'kj' && caloriesKj === null) {
-              caloriesKj = nutrient.value / 4.184;
-            }
-            break;
-          case '957': // Energy (Atwater General Factors, kcal)
-            if (unitLower === 'kcal') {
-              calories957 = nutrient.value;
-            }
-            break;
-          case '958': // Energy (Atwater Specific Factors, kcal)
-            if (unitLower === 'kcal') {
-              calories958 = nutrient.value;
-            }
-            break;
-          case '268': // Energy (kJ)
-            if (unitLower === 'kj') {
-              caloriesKj = nutrient.value / 4.184;
-            }
-            break;
-          case '203': // Protein
-            if (unitLower === 'g') {
-              protein = nutrient.value;
-            }
-            break;
-          case '204': // Total lipid (fat)
-            if (unitLower === 'g') {
-              fat204 = nutrient.value;
-            }
-            break;
-          case '298': // Total fat (NLEA) — used by Foundation oils (e.g. olive oil)
-            if (unitLower === 'g') {
-              fat298 = nutrient.value;
-            }
-            break;
-          case '205': // Carbohydrate, by difference
-            if (unitLower === 'g') {
-              carbs205 = nutrient.value;
-            }
-            break;
-          case '205.2': // Carbohydrate, by summation — Foundation fallback
-            if (unitLower === 'g') {
-              carbs2052 = nutrient.value;
-            }
-            break;
-          case '269': // Total sugars — fallback if main carbs not available
-          case '269.3': // Sugars, Total (Foundation)
-            if (unitLower === 'g' && sugarsFallback === null) {
-              sugarsFallback = nutrient.value;
-            }
-            break;
-        }
-      }
-
-      fat = fat204 ?? fat298 ?? 0;
-      carbs = carbs205 ?? carbs2052 ?? sugarsFallback ?? 0;
-
-      if (calories208 !== null) {
-        calories = calories208;
-      } else if (calories957 !== null) {
-        calories = calories957;
-      } else if (calories958 !== null) {
-        calories = calories958;
-      } else if (caloriesKj !== null) {
-        calories = caloriesKj;
-      } else if (protein > 0 || fat > 0 || carbs > 0) {
-        calories = protein * 4 + fat * 9 + carbs * 4;
-      }
-    }
-
-    // Only scale to 100g when values came from per-serving labelNutrients.
-    // foodNutrients from USDA FDC are already normalized per 100g!
-    let scaleFactor = 1;
-    if (
-      usedLabelNutrients &&
-      food.dataType === 'Branded' &&
-      food.servingSize &&
-      food.servingSizeUnit
-    ) {
-      const servingGrams = convertToGrams(food.servingSize, food.servingSizeUnit);
-      if (servingGrams && servingGrams > 0 && servingGrams !== 100) {
-        scaleFactor = 100 / servingGrams;
-      }
-    }
-
-    const scaledCalories = Math.round(calories * scaleFactor);
-    const scaledProtein = Math.round(protein * scaleFactor * 10) / 10;
-    const scaledFat = Math.round(fat * scaleFactor * 10) / 10;
-    const scaledCarbs = Math.round(carbs * scaleFactor * 10) / 10;
+    const formatCal = (v: number | undefined): string =>
+      v !== undefined ? `${Number.isInteger(v) ? v : Math.round(v * 10) / 10}kcal` : 'N/A';
+    const formatGram = (v: number | undefined): string =>
+      v !== undefined ? `${Number.isInteger(v) ? v : Math.round(v * 100) / 100}g` : 'N/A';
 
     // Enhanced description format with data type indicator
     let typeIndicator = '';
@@ -459,11 +489,17 @@ function createDisplayDescription(food: UsdaFood, _gramsServing: number): string
       typeIndicator = ' [Foundation]';
     } else if (food.dataType === 'SR Legacy') {
       typeIndicator = ' [USDA SR]';
+    } else if (food.dataType === 'Survey (FNDDS)') {
+      typeIndicator = ' [Survey (FNDDS)]';
+    } else if (food.dataType === 'Experimental') {
+      typeIndicator = ' [Experimental]';
     } else if (food.dataType === 'Branded' && food.brandOwner) {
       typeIndicator = ` [${food.brandOwner}]`;
+    } else if (food.dataType === 'Branded') {
+      typeIndicator = ' [Branded]';
     }
 
-    return `Per ${standardGrams}g - Calories: ${scaledCalories}kcal | Fat: ${scaledFat}g | Carbs: ${scaledCarbs}g | Protein: ${scaledProtein}g${typeIndicator}`;
+    return `Per ${standardGrams}g - Calories: ${formatCal(macros.calories)} | Fat: ${formatGram(macros.fat)} | Carbs: ${formatGram(macros.carbs)} | Protein: ${formatGram(macros.protein)}${typeIndicator}`;
   } catch {
     return `Per 100g${food.dataType === 'Foundation' ? ' [Foundation]' : ''}`;
   }

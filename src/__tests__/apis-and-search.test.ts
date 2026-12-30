@@ -175,7 +175,7 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
     expect(results[0].displayDescription).toContain('Calories: 65kcal');
   });
 
-  test('maps Foundation #298 NLEA fat, #269.3 total sugars, #293 AOAC fiber, #316 molybdenum, #324 Vitamin D IU, #959 Vitamin E, #428 Vitamin K', async () => {
+  test('maps Foundation #298 NLEA fat & micronutrients without fabricating missing calories, protein, or carbs', async () => {
     mockRequestUrl.mockResolvedValueOnce({
       status: 200,
       json: {
@@ -245,14 +245,106 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
 
     const results = await searchFoods(mockApp, 'olive oil', 0, 10, 'test-key', ['Foundation']);
     expect(results).toHaveLength(1);
-    expect(results[0].displayDescription).toContain('Fat: 92.9g');
-    expect(results[0].displayDescription).toContain('Calories: 900kcal'); // Math.round(92.9356*9 + 15.8*4)
+    expect(results[0].fat).toBeCloseTo(92.9356, 4);
+    // Must NEVER fabricate calories (Atwater 4P+9F+4C), default missing protein to 0, or treat sugars as total carbs
+    expect(results[0].calories).toBeUndefined();
+    expect(results[0].protein).toBeUndefined();
+    expect(results[0].carbs).toBeUndefined();
+    expect(results[0].displayDescription).toContain('Calories: N/A');
+    expect(results[0].displayDescription).toContain('Fat: 92.94g');
+    expect(results[0].displayDescription).toContain('Carbs: N/A');
+    expect(results[0].displayDescription).toContain('Protein: N/A');
     expect(results[0].micronutrients?.sugar).toBeCloseTo(15.8, 2);
     expect(results[0].micronutrients?.fiber).toBeCloseTo(2.02, 2);
     expect(results[0].micronutrients?.molybdenum).toBeCloseTo(36.13, 2);
     expect(results[0].micronutrients?.vitamin_d).toBeCloseTo(10, 2); // 400 IU * 0.025
     expect(results[0].micronutrients?.vitamin_e).toBeCloseTo(0.3, 2);
     expect(results[0].micronutrients?.vitamin_k).toBeCloseTo(3.1, 2);
+  });
+
+  test('supports Survey (FNDDS) with explicit 0 carbs and Experimental foods with empty nutrients', async () => {
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        foods: [
+          {
+            fdcId: 2705964,
+            description: 'Chicken breast, rotisserie, skin not eaten',
+            dataType: 'Survey (FNDDS)',
+            foodNutrients: [
+              {
+                nutrientId: 1008,
+                nutrientName: 'Energy',
+                nutrientNumber: '208',
+                unitName: 'KCAL',
+                value: 144,
+              },
+              {
+                nutrientId: 1003,
+                nutrientName: 'Protein',
+                nutrientNumber: '203',
+                unitName: 'G',
+                value: 28.04,
+              },
+              {
+                nutrientId: 1004,
+                nutrientName: 'Total lipid (fat)',
+                nutrientNumber: '204',
+                unitName: 'G',
+                value: 3.57,
+              },
+              {
+                nutrientId: 1005,
+                nutrientName: 'Carbohydrate, by difference',
+                nutrientNumber: '205',
+                unitName: 'G',
+                value: 0,
+              },
+            ],
+          },
+        ],
+        totalHits: 1,
+        currentPage: 1,
+        totalPages: 1,
+      },
+    });
+
+    const fndds = await searchFoods(mockApp, 'chicken', 0, 10, 'test-key', ['Survey (FNDDS)']);
+    expect(fndds).toHaveLength(1);
+    expect(fndds[0].isSurvey).toBe(true);
+    expect(fndds[0].calories).toBe(144);
+    expect(fndds[0].protein).toBe(28.04);
+    expect(fndds[0].fat).toBe(3.57);
+    expect(fndds[0].carbs).toBe(0); // Explicit 0 MUST be preserved
+    expect(fndds[0].displayDescription).toContain('Carbs: 0g');
+    expect(fndds[0].displayDescription).toContain('[Survey (FNDDS)]');
+
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        foods: [
+          {
+            fdcId: 2715733,
+            description: 'A comprehensive characterization of phenolics in honey',
+            dataType: 'Experimental',
+            foodNutrients: [],
+          },
+        ],
+        totalHits: 1,
+        currentPage: 1,
+        totalPages: 1,
+      },
+    });
+
+    const exp = await searchFoods(mockApp, 'honey', 0, 10, 'test-key', ['Experimental']);
+    expect(exp).toHaveLength(1);
+    expect(exp[0].isExperimental).toBe(true);
+    expect(exp[0].calories).toBeUndefined();
+    expect(exp[0].protein).toBeUndefined();
+    expect(exp[0].fat).toBeUndefined();
+    expect(exp[0].carbs).toBeUndefined();
+    expect(exp[0].displayDescription).toContain('Calories: N/A');
+    expect(exp[0].displayDescription).toContain('[Experimental]');
   });
 });
 
@@ -288,6 +380,50 @@ describe('Open Food Facts API (src/core/openFoodFacts.ts)', () => {
     await expect(
       searchOpenFoodFacts(mockApp, 'apple', 0, 1, 'en', { throwOnError: true })
     ).rejects.toThrow();
+  });
+
+  test('preserves undefined for missing OFF macros and keeps explicit 0-calorie items (e.g. water)', async () => {
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        status: 1,
+        product: {
+          code: '0000000000001',
+          product_name: 'Sparkling Water',
+          nutriments: {
+            'energy-kcal_100g': 0,
+            proteins_100g: 0,
+            fat_100g: 0,
+            carbohydrates_100g: 0,
+          },
+        },
+      },
+    });
+    const water = await getOffProductDetails(mockApp, '0000000000001', 'en');
+    expect(water).not.toBeNull();
+    expect(water?.calories).toBe(0);
+    expect(water?.protein).toBe(0);
+
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        status: 1,
+        product: {
+          code: '0000000000002',
+          product_name: 'Partial Product',
+          nutriments: {
+            fat_100g: 12.5,
+          },
+        },
+      },
+    });
+    const partial = await getOffProductDetails(mockApp, '0000000000002', 'en');
+    expect(partial).not.toBeNull();
+    expect(partial?.fat).toBe(12.5);
+    expect(partial?.calories).toBeUndefined();
+    expect(partial?.protein).toBeUndefined();
+    expect(partial?.carbs).toBeUndefined();
+    expect(partial?.displayDescription).toContain('Calories: N/A');
   });
 });
 

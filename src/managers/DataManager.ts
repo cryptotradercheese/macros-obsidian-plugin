@@ -298,23 +298,37 @@ export class DataManager {
             // Handle Open Food Facts format
             servingSize = `${selectedFood.gramsServing}g`;
 
-            // Extract nutrition from raw OffFoodResult if populated, otherwise fall back to description
+            // Extract nutrition from structured fields or raw OffFoodResult; never default missing values to 0
             const offData =
               selectedFood.raw && typeof selectedFood.raw === 'object'
                 ? (selectedFood.raw as Partial<OffFoodResult>)
                 : undefined;
-            if (offData && typeof offData.calories === 'number') {
+            const hasStructuredOff =
+              selectedFood.calories !== undefined ||
+              selectedFood.protein !== undefined ||
+              selectedFood.fat !== undefined ||
+              selectedFood.carbs !== undefined ||
+              (offData &&
+                (typeof offData.calories === 'number' ||
+                  typeof offData.protein === 'number' ||
+                  typeof offData.fat === 'number' ||
+                  typeof offData.carbs === 'number'));
+            if (hasStructuredOff) {
+              const cal = selectedFood.calories ?? offData?.calories;
+              const prot = selectedFood.protein ?? offData?.protein;
+              const f = selectedFood.fat ?? offData?.fat;
+              const c = selectedFood.carbs ?? offData?.carbs;
               nutritionalData = {
-                calories: offData.calories.toString(),
-                protein: (offData.protein ?? 0).toString(),
-                fat: (offData.fat ?? 0).toString(),
-                carbs: (offData.carbs ?? 0).toString(),
-                fiber: offData.fiber?.toString(),
-                sugars: offData.sugars?.toString(),
-                salt: offData.salt?.toString(),
+                calories: cal != null && Number.isFinite(cal) ? cal.toString() : '',
+                protein: prot != null && Number.isFinite(prot) ? prot.toString() : '',
+                fat: f != null && Number.isFinite(f) ? f.toString() : '',
+                carbs: c != null && Number.isFinite(c) ? c.toString() : '',
+                fiber: offData?.fiber?.toString(),
+                sugars: offData?.sugars?.toString(),
+                salt: offData?.salt?.toString(),
               };
             } else {
-              // Fallback: parse from description
+              // Fallback: parse from description (leaves missing fields empty)
               nutritionalData = this.extractNutritionalDataFromDescription(
                 selectedFood.description
               );
@@ -334,21 +348,40 @@ export class DataManager {
               imageUrl: selectedFood.imageUrl,
             };
           } else if (selectedFood.source === 'usda') {
-            // Handle USDA format (existing code)
+            // Handle USDA format: use structured fields when available, else parse description without fabricating 0s
             servingSize = `${selectedFood.gramsServing}g`;
-            const description = selectedFood.description;
+            const usdaRaw =
+              selectedFood.raw && typeof selectedFood.raw === 'object'
+                ? (selectedFood.raw as {
+                    calories?: number;
+                    protein?: number;
+                    fat?: number;
+                    carbs?: number;
+                  })
+                : undefined;
+            const hasStructuredUsda =
+              selectedFood.calories !== undefined ||
+              selectedFood.protein !== undefined ||
+              selectedFood.fat !== undefined ||
+              selectedFood.carbs !== undefined ||
+              usdaRaw !== undefined;
 
-            const caloriesMatch = description.match(/Calories:\s*(\d+(?:\.\d+)?)kcal/i);
-            const fatMatch = description.match(/Fat:\s*(\d+(?:\.\d+)?)g/i);
-            const carbsMatch = description.match(/Carbs:\s*(\d+(?:\.\d+)?)g/i);
-            const proteinMatch = description.match(/Protein:\s*(\d+(?:\.\d+)?)g/i);
-
-            nutritionalData = {
-              calories: caloriesMatch ? caloriesMatch[1] : '0',
-              fat: fatMatch ? fatMatch[1] : '0',
-              carbs: carbsMatch ? carbsMatch[1] : '0',
-              protein: proteinMatch ? proteinMatch[1] : '0',
-            };
+            if (hasStructuredUsda) {
+              const cal = selectedFood.calories ?? usdaRaw?.calories;
+              const prot = selectedFood.protein ?? usdaRaw?.protein;
+              const f = selectedFood.fat ?? usdaRaw?.fat;
+              const c = selectedFood.carbs ?? usdaRaw?.carbs;
+              nutritionalData = {
+                calories: cal != null && Number.isFinite(cal) ? cal.toString() : '',
+                fat: f != null && Number.isFinite(f) ? f.toString() : '',
+                carbs: c != null && Number.isFinite(c) ? c.toString() : '',
+                protein: prot != null && Number.isFinite(prot) ? prot.toString() : '',
+              };
+            } else {
+              nutritionalData = this.extractNutritionalDataFromDescription(
+                selectedFood.description
+              );
+            }
 
             additionalMetadata = {
               source: 'usda',
@@ -458,12 +491,17 @@ export class DataManager {
         // Create safe filename for file operations
         const safeFileName = this.createSafeFileName(foodName);
 
+        // Emit empty YAML properties (e.g. `calories:`) when the source API reported no data
+        const formatYamlVal = (v: string): string => (v !== '' && v !== 'N/A' ? ` ${v}` : '');
+        const formatBodyVal = (v: string, unit: string): string =>
+          v !== '' && v !== 'N/A' ? `${v}${unit}` : 'N/A';
+
         // Enhanced frontmatter with Open Food Facts support
         let frontmatter = `---
-calories: ${nutritionalData.calories}
-protein: ${nutritionalData.protein}
-fat: ${nutritionalData.fat}
-carbs: ${nutritionalData.carbs}
+calories:${formatYamlVal(nutritionalData.calories)}
+protein:${formatYamlVal(nutritionalData.protein)}
+fat:${formatYamlVal(nutritionalData.fat)}
+carbs:${formatYamlVal(nutritionalData.carbs)}
 serving_size: ${servingSize}`;
 
         // Track emitted optional keys to prevent duplicate YAML keys
@@ -571,10 +609,10 @@ serving_size: ${servingSize}`;
         frontmatter += `
 
 ## Nutritional Information (per ${servingSize})
-- **Calories:** ${nutritionalData.calories} kcal
-- **Protein:** ${nutritionalData.protein}g
-- **Fat:** ${nutritionalData.fat}g
-- **Carbohydrates:** ${nutritionalData.carbs}g`;
+- **Calories:** ${formatBodyVal(nutritionalData.calories, ' kcal')}
+- **Protein:** ${formatBodyVal(nutritionalData.protein, 'g')}
+- **Fat:** ${formatBodyVal(nutritionalData.fat, 'g')}
+- **Carbohydrates:** ${formatBodyVal(nutritionalData.carbs, 'g')}`;
 
         // Add a readable micronutrient breakdown if any were resolved (includes fiber, sugar, salt).
         const microKeysPresent = MICRONUTRIENT_KEYS.filter(
@@ -683,19 +721,20 @@ ${additionalMetadata.ingredients}`;
       const carbsMatch = description.match(/Carbs:\s*(\d+(\.\d+)?)g/i);
       const proteinMatch = description.match(/Protein:\s*(\d+(\.\d+)?)g/i);
       return {
-        calories: caloriesMatch ? caloriesMatch[1] : '0',
-        fat: fatMatch ? fatMatch[1] : '0',
-        carbs: carbsMatch ? carbsMatch[1] : '0',
-        protein: proteinMatch ? proteinMatch[1] : '0',
+        calories: caloriesMatch ? caloriesMatch[1] : '',
+        fat: fatMatch ? fatMatch[1] : '',
+        carbs: carbsMatch ? carbsMatch[1] : '',
+        protein: proteinMatch ? proteinMatch[1] : '',
       };
     } catch (error) {
       console.error('Error extracting nutritional data:', error);
-      return { calories: '0', fat: '0', carbs: '0', protein: '0' };
+      return { calories: '', fat: '', carbs: '', protein: '' };
     }
   }
 
   /**
-   * Helper method to extract nutritional data from generic description
+   * Helper method to extract nutritional data from generic description.
+   * Returns empty strings for nutrients not present in the description (never fabricates 0).
    */
   private extractNutritionalDataFromDescription(description: string): {
     calories: string;
@@ -727,19 +766,18 @@ ${additionalMetadata.ingredients}`;
       const carbsMatch = description.match(pattern.carbs);
       const proteinMatch = description.match(pattern.protein);
 
-      // If we found at least calories, use this pattern
-      if (caloriesMatch) {
+      if (caloriesMatch || fatMatch || carbsMatch || proteinMatch) {
         return {
-          calories: caloriesMatch[1] || '0',
-          fat: fatMatch?.[1] || '0',
-          carbs: carbsMatch?.[1] || '0',
-          protein: proteinMatch?.[1] || '0',
+          calories: caloriesMatch?.[1] ?? '',
+          fat: fatMatch?.[1] ?? '',
+          carbs: carbsMatch?.[1] ?? '',
+          protein: proteinMatch?.[1] ?? '',
         };
       }
     }
 
-    // Fallback
-    return { calories: '0', fat: '0', carbs: '0', protein: '0' };
+    // No nutritional data present in description
+    return { calories: '', fat: '', carbs: '', protein: '' };
   }
 
   /**
