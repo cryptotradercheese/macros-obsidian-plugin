@@ -85,6 +85,16 @@ export {
   getEffectiveTarget,
   extractMicronutrients,
   formatMicroAmount,
+  READABLE_PROPERTY_DEFS,
+  READABLE_PROPERTY_KEYS,
+  setActivePropertyAliases,
+  getActivePropertyAliases,
+  parseAliasInput,
+  formatAliasInput,
+  sanitizePropertyAliases,
+  countConfiguredAliases,
+  resolveFrontmatterValue,
+  hasFrontmatterProperty,
 } from './nutrition';
 export type {
   MicronutrientCategory,
@@ -93,6 +103,9 @@ export type {
   LifeStage,
   LifeStageGroup,
   Sex,
+  PropertyAliasGroup,
+  PropertyAliasDef,
+  PropertyAliasesMap,
 } from './nutrition';
 
 // Re-export types to maintain backward compatibility

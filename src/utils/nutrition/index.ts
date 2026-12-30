@@ -1,5 +1,18 @@
 import { App, TFile } from 'obsidian';
 import { parseGrams } from '../parsing';
+import { MICRONUTRIENTS } from './micronutrients';
+import {
+  PropertyAliasDef,
+  PropertyAliasesMap,
+  buildReadablePropertyDefs,
+  hasFrontmatterProperty,
+  resolveFrontmatterValue,
+} from './propertyAliases';
+
+export const READABLE_PROPERTY_DEFS: PropertyAliasDef[] = buildReadablePropertyDefs(MICRONUTRIENTS);
+export const READABLE_PROPERTY_KEYS: Set<string> = new Set(
+  READABLE_PROPERTY_DEFS.map((d) => d.key)
+);
 
 /**
  * Interface for nutrition data
@@ -37,7 +50,8 @@ export interface MacroRow {
 export function processNutritionalData(
   app: App,
   foodFile: TFile,
-  specifiedQuantity: number | null = null
+  specifiedQuantity: number | null = null,
+  propertyAliases?: PropertyAliasesMap
 ): NutritionData | null {
   const metadataCache = app.metadataCache;
   if (!metadataCache) return null;
@@ -49,11 +63,15 @@ export function processNutritionalData(
   // All nutrients are standardized per 100g, so `serving_size` is optional.
   // When absent, require at least one macro property to confirm this is a food note
   // and default to 100g. When explicitly present (legacy notes), validate grams > 0.
-  const sv = fm['serving_size'];
+  const sv = resolveFrontmatterValue(fm, 'serving_size', propertyAliases);
   const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
   let storedServingGrams: number;
   if (!storedServing) {
-    const hasFoodKey = 'calories' in fm || 'protein' in fm || 'fat' in fm || 'carbs' in fm;
+    const hasFoodKey =
+      hasFrontmatterProperty(fm, 'calories', propertyAliases) ||
+      hasFrontmatterProperty(fm, 'protein', propertyAliases) ||
+      hasFrontmatterProperty(fm, 'fat', propertyAliases) ||
+      hasFrontmatterProperty(fm, 'carbs', propertyAliases);
     if (!hasFoodKey) return null;
     storedServingGrams = 100;
   } else {
@@ -68,10 +86,15 @@ export function processNutritionalData(
     specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;
   const scale = quantity / storedServingGrams;
 
-  const cal = parseFloat(fm['calories'] as string) || 0;
-  const prot = parseFloat(fm['protein'] as string) || 0;
-  const fat = parseFloat(fm['fat'] as string) || 0;
-  const carbs = parseFloat(fm['carbs'] as string) || 0;
+  const calRaw = resolveFrontmatterValue(fm, 'calories', propertyAliases);
+  const protRaw = resolveFrontmatterValue(fm, 'protein', propertyAliases);
+  const fatRaw = resolveFrontmatterValue(fm, 'fat', propertyAliases);
+  const carbsRaw = resolveFrontmatterValue(fm, 'carbs', propertyAliases);
+
+  const cal = parseFloat(calRaw as string) || 0;
+  const prot = parseFloat(protRaw as string) || 0;
+  const fat = parseFloat(fatRaw as string) || 0;
+  const carbs = parseFloat(carbsRaw as string) || 0;
 
   return {
     name: foodFile.name.replace(/\.md$/, ''),
@@ -169,3 +192,4 @@ export function calculateConsistentCalories(data: NutritionData): number {
 
 // Re-export micronutrient definitions and helpers
 export * from './micronutrients';
+export * from './propertyAliases';

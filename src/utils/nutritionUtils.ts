@@ -4,8 +4,8 @@
  * Helper functions specific to nutritional calculations and processing.
  */
 
-import { App, TFile } from 'obsidian';
-import { parseGrams } from './parsingUtils';
+import { processNutritionalData } from './nutrition/index';
+export { processNutritionalData };
 
 /**
  * Interface for nutrition data
@@ -77,61 +77,7 @@ export function extractNutritionalData(description: string): {
   }
 }
 
-/**
- * Processes nutritional data from a food file
- * @param app The Obsidian App instance
- * @param foodFile The food file to process
- * @param specifiedQuantity Optional quantity override
- * @returns Processed nutrition data or null if processing fails
- */
-export function processNutritionalData(
-  app: App,
-  foodFile: TFile,
-  specifiedQuantity: number | null = null
-): NutritionData | null {
-  const metadataCache = app.metadataCache;
-  if (!metadataCache) return null;
-
-  const cache = metadataCache.getFileCache(foodFile);
-  if (!cache || !cache.frontmatter) return null;
-
-  const fm = cache.frontmatter as Record<string, unknown>;
-  // All nutrients are standardized per 100g, so `serving_size` is optional.
-  // When absent, require at least one macro property to confirm this is a food note
-  // and default to 100g. When explicitly present (legacy notes), validate grams > 0.
-  const sv = fm['serving_size'];
-  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
-  let storedServingGrams: number;
-  if (!storedServing) {
-    const hasFoodKey = 'calories' in fm || 'protein' in fm || 'fat' in fm || 'carbs' in fm;
-    if (!hasFoodKey) return null;
-    storedServingGrams = 100;
-  } else {
-    const isPlainNumber = /^\d+(?:\.\d+)?$/.test(storedServing);
-    const isGramString = /\d+(?:\.\d+)?\s*g\b/i.test(storedServing);
-    if (!isPlainNumber && !isGramString) return null;
-    storedServingGrams = parseGrams(storedServing);
-    if (isNaN(storedServingGrams) || storedServingGrams <= 0) return null;
-  }
-
-  const quantity =
-    specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;
-  const scale = quantity / storedServingGrams;
-
-  const cal = parseFloat(fm['calories'] as string) || 0;
-  const prot = parseFloat(fm['protein'] as string) || 0;
-  const fat = parseFloat(fm['fat'] as string) || 0;
-  const carbs = parseFloat(fm['carbs'] as string) || 0;
-
-  return {
-    name: foodFile.name.replace(/\.md$/, ''),
-    serving: `${quantity}g`,
-    calories: cal * scale,
-    protein: parseFloat((prot * scale).toFixed(1)),
-    fat: parseFloat((fat * scale).toFixed(1)),
-    carbs: parseFloat((carbs * scale).toFixed(1)),
-  };
-}
+// processNutritionalData is re-exported from ./nutrition/index so both import paths share one implementation.
 
 /**
  * Merges macro lines into unique entries

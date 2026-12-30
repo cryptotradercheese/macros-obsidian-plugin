@@ -10,6 +10,12 @@ import {
   getRecommendedValue,
   extractMicronutrients,
   MICRONUTRIENT_MAP,
+  parseAliasInput,
+  formatAliasInput,
+  sanitizePropertyAliases,
+  setActivePropertyAliases,
+  resolveFrontmatterValue,
+  hasFrontmatterProperty,
 } from '../utils';
 import {
   formatGramAmount,
@@ -269,5 +275,109 @@ describe('findMatchingFoodFile & rename utilities', () => {
       'group: Chicken'
     );
     expect(replaceFoodNameInLine('id: Chicken', 'Chicken', 'Turkey', false)).toBe('id: Chicken');
+  });
+});
+
+describe('configurable frontmatter property aliases', () => {
+  afterEach(() => {
+    setActivePropertyAliases({});
+  });
+
+  test('parseAliasInput preserves commas inside names and splits on semicolons or newlines', () => {
+    expect(parseAliasInput('vitamin A, retinol; vitA\nVitamin A, Retinol ; ')).toEqual([
+      'vitamin A, retinol',
+      'vitA',
+    ]);
+    expect(formatAliasInput(['vitamin A, retinol', 'vitA'])).toBe('vitamin A, retinol; vitA');
+    expect(
+      sanitizePropertyAliases({
+        vitamin_a: ['vitamin A, retinol', '  '],
+        saturated_fat: 'saturatedFat; satFat',
+        empty_prop: '',
+      })
+    ).toEqual({
+      vitamin_a: ['vitamin A, retinol'],
+      saturated_fat: ['saturatedFat', 'satFat'],
+    });
+  });
+
+  test('resolveFrontmatterValue and hasFrontmatterProperty honor canonical keys, aliases, case-insensitive fallback, explicit 0, and empty keys', () => {
+    const aliases = {
+      vitamin_a: ['vitamin A, retinol'],
+      biotin: ['vitamin B7, biotin'],
+      calories: ['kcal'],
+    };
+    const fm = {
+      'vitamin A, retinol': 0.0005,
+      'Vitamin B7, Biotin': 0,
+      kcal: null,
+    };
+
+    expect(resolveFrontmatterValue(fm, 'vitamin_a', aliases)).toBe(0.0005);
+    expect(resolveFrontmatterValue(fm, 'biotin', aliases)).toBe(0);
+    expect(resolveFrontmatterValue(fm, 'calories', aliases)).toBeUndefined();
+    expect(hasFrontmatterProperty(fm, 'calories', aliases)).toBe(true);
+    expect(hasFrontmatterProperty(fm, 'protein', aliases)).toBe(false);
+
+    // Canonical key takes precedence when non-nullish
+    expect(
+      resolveFrontmatterValue(
+        { vitamin_a: 0.0001, 'vitamin A, retinol': 0.0009 },
+        'vitamin_a',
+        aliases
+      )
+    ).toBe(0.0001);
+  });
+
+  test('processNutritionalData and extractMicronutrients resolve user-configured aliases (explicit and active)', () => {
+    const file = makeTFile('Nutrition/CustomTemplateFood.md');
+    const mockApp = {
+      metadataCache: {
+        getFileCache: () => ({
+          frontmatter: {
+            energyKcal: 200,
+            proteinG: 20,
+            fatG: 10,
+            carbsG: 15,
+            saturatedFat: 3.2,
+            addedSugar: 0,
+            'vitamin A, retinol': 0.00045, // 450 µg in grams
+            'vitamin B7, biotin': 0.000015, // 15 µg in grams
+            'vitamin C, ascorbic acid': 0.04, // 40 mg in grams
+          },
+        }),
+      },
+    } as unknown as App;
+
+    // Without aliases, custom keys are NOT hardcoded so nothing matches
+    expect(processNutritionalData(mockApp, file, 50)).toBeNull();
+    expect(extractMicronutrients(mockApp, file, 50)).toEqual({});
+
+    // With user-configured aliases active, macros and micronutrients resolve and scale accurately
+    setActivePropertyAliases({
+      calories: ['energyKcal'],
+      protein: ['proteinG'],
+      fat: ['fatG'],
+      carbs: ['carbsG'],
+      saturated_fat: ['saturatedFat'],
+      added_sugar: ['addedSugar'],
+      vitamin_a: ['vitamin A, retinol'],
+      biotin: ['vitamin B7, biotin'],
+      vitamin_c: ['vitamin C, ascorbic acid'],
+    });
+
+    const macros = processNutritionalData(mockApp, file, 50);
+    expect(macros).not.toBeNull();
+    expect(macros?.calories).toBeCloseTo(100, 4);
+    expect(macros?.protein).toBeCloseTo(10, 4);
+    expect(macros?.fat).toBeCloseTo(5, 4);
+    expect(macros?.carbs).toBeCloseTo(7.5, 4);
+
+    const micros = extractMicronutrients(mockApp, file, 50);
+    expect(micros.saturated_fat).toBeCloseTo(1.6, 4);
+    expect(micros.added_sugar).toBe(0);
+    expect(micros.vitamin_a).toBeCloseTo(225, 4);
+    expect(micros.biotin).toBeCloseTo(7.5, 4);
+    expect(micros.vitamin_c).toBeCloseTo(20, 4);
   });
 });

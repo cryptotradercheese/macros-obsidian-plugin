@@ -58,9 +58,27 @@ export const enTranslations: LocaleData = {
       enableDesc: 'Render newly created food notes with a Templater template',
       templateFile: 'Template file',
       templateFileDesc:
-        'Markdown template file in your vault. Access food fields via the food variable (e.g. food.title, food.calories, food.protein, food.fat, food.carbs, food.source_url, food.micronutrients).',
+        'Markdown template file in your vault. Access food fields via the food variable (e.g. food.title, food.calories, food.protein, food.fat, food.carbs, food.sourceUrl, food.micronutrients).',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: 'Template file not found: {path}',
+    },
+    propertyAliases: {
+      title: 'Frontmatter property aliases',
+      description:
+        'Map custom frontmatter property names (for example from a Templater template) to the properties Macros reads. Separate multiple aliases with semicolons (;). Commas are allowed inside names (e.g. vitamin A, retinol).',
+      summaryNone: 'Configure property aliases (none set)',
+      summaryCount: 'Configure property aliases ({count} set)',
+      searchPlaceholder: 'Filter properties (e.g. vitamin, saturated, calories)...',
+      inputPlaceholder: 'e.g. vitamin A, retinol; vitA',
+      canonicalKey: 'Default key: {key}',
+      clearRow: 'Clear aliases for this property',
+      resetAll: 'Reset all aliases',
+      resetAllDone: 'All frontmatter property aliases cleared.',
+      groupMacros: 'Macronutrients',
+      groupServing: 'Serving',
+      groupVitamins: 'Vitamins',
+      groupMinerals: 'Minerals',
+      groupOther: 'Other nutrients',
     },
     targets: {
       title: 'Daily nutrition targets',

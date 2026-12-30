@@ -58,9 +58,27 @@ export const ruTranslations: LocaleData = {
       enableDesc: 'Создавать новые заметки о продуктах с помощью шаблона Templater',
       templateFile: 'Файл шаблона',
       templateFileDesc:
-        'Markdown-файл шаблона в хранилище. Поля продукта доступны через переменную food (например, food.title, food.calories, food.protein, food.fat, food.carbs, food.source_url, food.micronutrients).',
+        'Markdown-файл шаблона в хранилище. Поля продукта доступны через переменную food (например, food.title, food.calories, food.protein, food.fat, food.carbs, food.sourceUrl, food.micronutrients).',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: 'Файл шаблона не найден: {path}',
+    },
+    propertyAliases: {
+      title: 'Псевдонимы свойств frontmatter',
+      description:
+        'Сопоставьте пользовательские имена свойств frontmatter (например, из шаблона Templater) со свойствами, которые читает Macros. Разделяйте несколько псевдонимов точкой с запятой (;). Запятые внутри имён допускаются (например, vitamin A, retinol).',
+      summaryNone: 'Настроить псевдонимы свойств (не заданы)',
+      summaryCount: 'Настроить псевдонимы свойств (задано: {count})',
+      searchPlaceholder: 'Фильтр свойств (например, vitamin, saturated, calories)...',
+      inputPlaceholder: 'например, vitamin A, retinol; vitA',
+      canonicalKey: 'Ключ по умолчанию: {key}',
+      clearRow: 'Очистить псевдонимы этого свойства',
+      resetAll: 'Сбросить все псевдонимы',
+      resetAllDone: 'Все псевдонимы свойств frontmatter очищены.',
+      groupMacros: 'Макронутриенты',
+      groupServing: 'Порция',
+      groupVitamins: 'Витамины',
+      groupMinerals: 'Минералы',
+      groupOther: 'Другие нутриенты',
     },
     targets: {
       title: 'Дневные цели по питанию',

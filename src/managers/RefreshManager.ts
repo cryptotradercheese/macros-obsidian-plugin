@@ -1,5 +1,6 @@
 import { CachedMetadata, MarkdownView, TFile, debounce, normalizePath } from 'obsidian';
 import MacrosPlugin from '../main';
+import { hasFrontmatterProperty } from '../utils';
 
 /**
  * A rendered `macros` code block that can redraw itself in place.
@@ -153,12 +154,13 @@ export class RefreshManager {
     if (folder === '/') {
       const fm = cache?.frontmatter as Record<string, unknown> | undefined;
       if (!fm) return false;
+      const aliases = this.plugin.settings.propertyAliases;
       return (
-        'calories' in fm ||
-        'protein' in fm ||
-        'fat' in fm ||
-        'carbs' in fm ||
-        fm['serving_size'] != null
+        hasFrontmatterProperty(fm, 'calories', aliases) ||
+        hasFrontmatterProperty(fm, 'protein', aliases) ||
+        hasFrontmatterProperty(fm, 'fat', aliases) ||
+        hasFrontmatterProperty(fm, 'carbs', aliases) ||
+        hasFrontmatterProperty(fm, 'serving_size', aliases)
       );
     }
     return path.startsWith(`${folder}/`);

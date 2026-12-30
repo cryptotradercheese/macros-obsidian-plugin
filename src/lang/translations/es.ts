@@ -58,9 +58,27 @@ export const esTranslations: LocaleData = {
       enableDesc: 'Crear nuevas notas de alimentos usando una plantilla de Templater',
       templateFile: 'Archivo de plantilla',
       templateFileDesc:
-        'Archivo de plantilla Markdown en tu bóveda. Accede a los datos mediante la variable food (p. ej. food.title, food.calories, food.protein, food.fat, food.carbs, food.source_url, food.micronutrients).',
+        'Archivo de plantilla Markdown en tu bóveda. Accede a los datos mediante la variable food (p. ej. food.title, food.calories, food.protein, food.fat, food.carbs, food.sourceUrl, food.micronutrients).',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: 'Archivo de plantilla no encontrado: {path}',
+    },
+    propertyAliases: {
+      title: 'Alias de propiedades de frontmatter',
+      description:
+        'Asigna nombres personalizados de propiedades de frontmatter (por ejemplo, de una plantilla de Templater) a las propiedades que lee Macros. Separa varios alias con punto y coma (;). Se permiten comas dentro de los nombres (p. ej. vitamin A, retinol).',
+      summaryNone: 'Configurar alias de propiedades (ninguno)',
+      summaryCount: 'Configurar alias de propiedades ({count} definidos)',
+      searchPlaceholder: 'Filtrar propiedades (p. ej. vitamin, saturated, calories)...',
+      inputPlaceholder: 'p. ej. vitamin A, retinol; vitA',
+      canonicalKey: 'Clave predeterminada: {key}',
+      clearRow: 'Borrar alias de esta propiedad',
+      resetAll: 'Restablecer todos los alias',
+      resetAllDone: 'Se han borrado todos los alias de propiedades.',
+      groupMacros: 'Macronutrientes',
+      groupServing: 'Porción',
+      groupVitamins: 'Vitaminas',
+      groupMinerals: 'Minerales',
+      groupOther: 'Otros nutrientes',
     },
     targets: {
       title: 'Objetivos nutricionales diarios',

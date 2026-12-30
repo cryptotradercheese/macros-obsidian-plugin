@@ -4,6 +4,10 @@ import { initializePlugin, shutdownPlugin } from './managers/PluginBootstrap';
 import { NutritionalSettingTab } from './settings/StorageService';
 import { setFormatterPlugin } from './utils/formatters';
 import {
+  sanitizePropertyAliases,
+  setActivePropertyAliases,
+} from './utils/nutrition/propertyAliases';
+import {
   Logger,
   DataManager,
   RefreshManager,
@@ -58,6 +62,7 @@ export default class MacrosPlugin extends Plugin {
 
     // Clean up any DOM event listeners we registered directly
     this.cleanupDomEventListeners();
+    setActivePropertyAliases({});
 
     this.logger.debug('Plugin shutdown complete');
   }
@@ -140,6 +145,10 @@ export default class MacrosPlugin extends Plugin {
     if (!Array.isArray(this.settings.pinnedMicronutrients)) {
       this.settings.pinnedMicronutrients = [];
     }
+
+    // Ensure propertyAliases is always a clean Record<string, string[]> and sync active resolver
+    this.settings.propertyAliases = sanitizePropertyAliases(this.settings.propertyAliases);
+    setActivePropertyAliases(this.settings.propertyAliases);
   }
 
   async calculateMacrosFromLinesAsync(
@@ -181,6 +190,8 @@ export default class MacrosPlugin extends Plugin {
   }
 
   async saveSettings() {
+    this.settings.propertyAliases = sanitizePropertyAliases(this.settings.propertyAliases);
+    setActivePropertyAliases(this.settings.propertyAliases);
     await this.saveData(this.settings);
   }
 

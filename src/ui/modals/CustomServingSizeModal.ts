@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Component } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { t } from '../../lang/I18nManager';
+import { resolveFrontmatterValue } from '../../utils';
 
 export class CustomServingSizeModal extends Modal {
   foodName: string;
@@ -48,7 +49,11 @@ export class CustomServingSizeModal extends Modal {
       if (foodFile) {
         const cache = this.plugin.app.metadataCache.getFileCache(foodFile);
         if (cache?.frontmatter) {
-          const defaultServingSize: unknown = cache.frontmatter['default_serving_size'];
+          const defaultServingSize: unknown = resolveFrontmatterValue(
+            cache.frontmatter,
+            'default_serving_size',
+            this.plugin.settings.propertyAliases
+          );
           if (typeof defaultServingSize === 'string' || typeof defaultServingSize === 'number') {
             // Parse the default serving size (remove 'g' suffix if present)
             const parsedDefaultServing = parseFloat(String(defaultServingSize).replace(/g$/i, ''));

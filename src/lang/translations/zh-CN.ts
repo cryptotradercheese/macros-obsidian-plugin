@@ -57,9 +57,27 @@ export const zhCNTranslations: LocaleData = {
       enableDesc: '使用 Templater 模板生成新建的食物笔记',
       templateFile: '模板文件',
       templateFileDesc:
-        '库中的 Markdown 模板文件。可通过 food 变量访问食物字段（例如 food.title、food.calories、food.protein、food.fat、food.carbs、food.source_url、food.micronutrients）。',
+        '库中的 Markdown 模板文件。可通过 food 变量访问食物字段（例如 food.title、food.calories、food.protein、food.fat、food.carbs、food.sourceUrl、food.micronutrients）。',
       templatePlaceholder: 'Templates/Food.md',
       templateNotFound: '未找到模板文件：{path}',
+    },
+    propertyAliases: {
+      title: 'Frontmatter 属性别名',
+      description:
+        '将自定义 frontmatter 属性名（例如来自 Templater 模板）映射到 Macros 读取的属性。多个别名请用分号（;）分隔，名称内允许包含逗号（例如 vitamin A, retinol）。',
+      summaryNone: '配置属性别名（未设置）',
+      summaryCount: '配置属性别名（已设置 {count} 个）',
+      searchPlaceholder: '筛选属性（例如 vitamin、saturated、calories）...',
+      inputPlaceholder: '例如 vitamin A, retinol; vitA',
+      canonicalKey: '默认键名：{key}',
+      clearRow: '清除此属性的别名',
+      resetAll: '重置所有别名',
+      resetAllDone: '已清除所有 frontmatter 属性别名。',
+      groupMacros: '宏量营养素',
+      groupServing: '份量',
+      groupVitamins: '维生素',
+      groupMinerals: '矿物质',
+      groupOther: '其他营养素',
     },
     targets: {
       title: '每日营养目标',

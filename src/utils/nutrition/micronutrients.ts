@@ -1,5 +1,6 @@
 import { App, TFile } from 'obsidian';
 import { parseGrams } from '../parsing';
+import { PropertyAliasesMap, resolveFrontmatterValue } from './propertyAliases';
 
 /**
  * Micronutrient support
@@ -942,7 +943,8 @@ export function getEffectiveTarget(
 export function extractMicronutrients(
   app: App,
   foodFile: TFile,
-  specifiedQuantity: number | null = null
+  specifiedQuantity: number | null = null,
+  propertyAliases?: PropertyAliasesMap
 ): Record<string, number> {
   const result: Record<string, number> = {};
   const metadataCache = app.metadataCache;
@@ -953,7 +955,7 @@ export function extractMicronutrients(
 
   const fm = cache.frontmatter as Record<string, unknown>;
 
-  const sv = fm['serving_size'];
+  const sv = resolveFrontmatterValue(fm, 'serving_size', propertyAliases);
   const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
   let storedServingGrams: number;
   if (!storedServing) {
@@ -968,8 +970,13 @@ export function extractMicronutrients(
   const scale = quantity / storedServingGrams;
 
   for (const key of MICRONUTRIENT_KEYS) {
-    // Support legacy `sugars` frontmatter key as fallback for `sugar`
-    const rawVal = fm[key] ?? (key === 'sugar' ? fm['sugars'] : undefined);
+    // Support user-configured property aliases and legacy `sugars` fallback for `sugar`
+    const rawVal = resolveFrontmatterValue(
+      fm,
+      key,
+      propertyAliases,
+      key === 'sugar' ? ['sugars'] : undefined
+    );
     if (rawVal == null) continue;
     const rawGrams =
       typeof rawVal === 'number' || typeof rawVal === 'string' ? parseFloat(String(rawVal)) : NaN;

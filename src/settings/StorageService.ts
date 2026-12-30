@@ -28,6 +28,14 @@ import {
   getRecommendedValue,
   resolveLifeStageGroup,
 } from '../utils/nutrition/micronutrients';
+import {
+  PropertyAliasGroup,
+  PropertyAliasesMap,
+  READABLE_PROPERTY_DEFS,
+  countConfiguredAliases,
+  formatAliasInput,
+  parseAliasInput,
+} from '../utils/nutrition';
 export { DEFAULT_SETTINGS };
 
 // Export interfaces and default settings
@@ -92,6 +100,8 @@ export interface PluginSettings {
   // manual food entry and always shown in the micronutrient table; when any are
   // pinned, the remaining nutrients are collapsed behind a "show more" toggle.
   pinnedMicronutrients: string[];
+  // Custom frontmatter property aliases: canonical plugin key -> list of custom YAML property names
+  propertyAliases: PropertyAliasesMap;
 }
 
 // Sortable component class
@@ -550,6 +560,11 @@ export class NutritionalSettingTab extends PluginSettingTab {
     templateInputEl.addEventListener('blur', saveTemplatePath);
 
     // =======================================
+    // FRONTMATTER PROPERTY ALIASES
+    // =======================================
+    this.renderPropertyAliasesSection(containerEl);
+
+    // =======================================
     // NUTRITION TARGETS (Enhanced with kJ support)
     // =======================================
     new Setting(containerEl).setName(`🎯 ${t('settings.targets.title')}`).setHeading();
@@ -742,6 +757,167 @@ export class NutritionalSettingTab extends PluginSettingTab {
             }
           })
       );
+  }
+
+  /**
+   * Render configurable frontmatter property aliases section (General tab).
+   * Lets users map custom YAML property names (e.g. from Templater templates)
+   * to the canonical property keys read by Macros.
+   */
+  private renderPropertyAliasesSection(containerEl: HTMLElement): void {
+    new Setting(containerEl).setName(`🏷️ ${t('settings.propertyAliases.title')}`).setHeading();
+
+    containerEl.createEl('p', {
+      text: t('settings.propertyAliases.description'),
+      cls: 'setting-item-description',
+    });
+
+    const detailsEl = containerEl.createEl('details', {
+      cls: 'macros-property-aliases-details',
+    });
+    const summaryEl = detailsEl.createEl('summary', {
+      cls: 'macros-property-aliases-summary',
+    });
+
+    const updateSummaryText = () => {
+      const count = countConfiguredAliases(this.plugin.settings.propertyAliases);
+      summaryEl.setText(
+        count > 0
+          ? t('settings.propertyAliases.summaryCount', { count: String(count) })
+          : t('settings.propertyAliases.summaryNone')
+      );
+    };
+    updateSummaryText();
+
+    const bodyEl = detailsEl.createDiv({ cls: 'macros-property-aliases-body' });
+
+    // Toolbar: filter input + Reset all button
+    const toolbarEl = bodyEl.createDiv({ cls: 'macros-property-aliases-toolbar' });
+    const searchInput = toolbarEl.createEl('input', {
+      type: 'search',
+      cls: 'macros-property-aliases-search',
+      attr: {
+        placeholder: t('settings.propertyAliases.searchPlaceholder'),
+        'aria-label': t('settings.propertyAliases.searchPlaceholder'),
+      },
+    });
+
+    const resetAllBtn = toolbarEl.createEl('button', {
+      type: 'button',
+      text: t('settings.propertyAliases.resetAll'),
+      cls: 'mod-warning macros-property-aliases-reset-all',
+    });
+
+    const listEl = bodyEl.createDiv({ cls: 'macros-property-aliases-list' });
+    const rowEntries: Array<{
+      rowEl: HTMLElement;
+      groupEl: HTMLElement;
+      searchText: string;
+      inputEl: HTMLInputElement;
+      key: string;
+    }> = [];
+    const groupEls: HTMLElement[] = [];
+
+    const groups: { id: PropertyAliasGroup; labelKey: string }[] = [
+      { id: 'macro', labelKey: 'settings.propertyAliases.groupMacros' },
+      { id: 'serving', labelKey: 'settings.propertyAliases.groupServing' },
+      { id: 'vitamin', labelKey: 'settings.propertyAliases.groupVitamins' },
+      { id: 'mineral', labelKey: 'settings.propertyAliases.groupMinerals' },
+      { id: 'other', labelKey: 'settings.propertyAliases.groupOther' },
+    ];
+
+    const persistAliases = async () => {
+      await this.plugin.saveSettings();
+      this.plugin.dataManager.clearAllCaches();
+      this.plugin.refreshMacrosTables?.();
+      updateSummaryText();
+    };
+
+    for (const group of groups) {
+      const defs = READABLE_PROPERTY_DEFS.filter((d) => d.group === group.id);
+      if (defs.length === 0) continue;
+
+      const groupEl = listEl.createDiv({ cls: 'macros-property-aliases-group' });
+      groupEls.push(groupEl);
+      new Setting(groupEl).setName(t(group.labelKey)).setHeading();
+
+      for (const def of defs) {
+        const currentAliases = this.plugin.settings.propertyAliases[def.key] || [];
+        let rowInputEl: HTMLInputElement | null = null;
+
+        const setting = new Setting(groupEl)
+          .setName(def.label)
+          .setDesc(t('settings.propertyAliases.canonicalKey', { key: def.key }));
+
+        setting.settingEl.dataset.aliasKey = def.key;
+
+        setting.addText((text) => {
+          rowInputEl = text.inputEl;
+          text.inputEl.addClass('macros-property-aliases-input');
+          text
+            .setPlaceholder(t('settings.propertyAliases.inputPlaceholder'))
+            .setValue(formatAliasInput(currentAliases))
+            .onChange(async (value) => {
+              const parsed = parseAliasInput(value);
+              if (parsed.length > 0) {
+                this.plugin.settings.propertyAliases[def.key] = parsed;
+              } else {
+                delete this.plugin.settings.propertyAliases[def.key];
+              }
+              await persistAliases();
+            });
+        });
+
+        setting.addExtraButton((btn) => {
+          btn
+            .setIcon('rotate-ccw')
+            .setTooltip(t('settings.propertyAliases.clearRow'))
+            .onClick(async () => {
+              delete this.plugin.settings.propertyAliases[def.key];
+              if (rowInputEl) {
+                rowInputEl.value = '';
+              }
+              await persistAliases();
+            });
+        });
+
+        if (rowInputEl) {
+          rowEntries.push({
+            rowEl: setting.settingEl,
+            groupEl,
+            searchText: `${def.label} ${def.key}`.toLowerCase(),
+            inputEl: rowInputEl,
+            key: def.key,
+          });
+        }
+      }
+    }
+
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      for (const entry of rowEntries) {
+        const aliasText = (this.plugin.settings.propertyAliases[entry.key] || [])
+          .join(' ')
+          .toLowerCase();
+        const matches = !q || entry.searchText.includes(q) || aliasText.includes(q);
+        entry.rowEl.toggleClass('macros-u-hidden', !matches);
+      }
+      for (const groupEl of groupEls) {
+        const anyVisible = Array.from(
+          groupEl.querySelectorAll<HTMLElement>('[data-alias-key]')
+        ).some((el) => !el.hasClass('macros-u-hidden'));
+        groupEl.toggleClass('macros-u-hidden', !anyVisible);
+      }
+    });
+
+    resetAllBtn.addEventListener('click', () => {
+      this.plugin.settings.propertyAliases = {};
+      for (const entry of rowEntries) {
+        entry.inputEl.value = '';
+      }
+      void persistAliases();
+      new Notice(t('settings.propertyAliases.resetAllDone'));
+    });
   }
 
   /**

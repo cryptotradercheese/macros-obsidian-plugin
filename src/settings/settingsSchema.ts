@@ -51,4 +51,5 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   },
   micronutrientTargets: {},
   pinnedMicronutrients: [],
+  propertyAliases: {},
 };

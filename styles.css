@@ -9574,3 +9574,42 @@ body:not(.theme-obsidian) .api-credentials-success {
   text-align: left;
   gap: 0;
 }
+
+/* Frontmatter property aliases settings section */
+.macros-property-aliases-details {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 1.25rem;
+  background-color: var(--background-secondary);
+}
+
+.macros-property-aliases-summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0.25rem 0;
+  user-select: none;
+}
+
+.macros-property-aliases-body {
+  margin-top: 0.75rem;
+}
+
+.macros-property-aliases-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.macros-property-aliases-search {
+  flex: 1 1 auto;
+}
+
+.macros-property-aliases-input {
+  min-width: 240px;
+}
+
+.macros-property-aliases-group {
+  margin-top: 0.5rem;
+}
