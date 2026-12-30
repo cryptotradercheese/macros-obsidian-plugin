@@ -13,7 +13,7 @@ import {
 import {
   MICRONUTRIENT_KEYS,
   MICRONUTRIENT_MAP,
-  formatMicroAmount,
+  formatGramAmount,
 } from '../utils/nutrition/micronutrients';
 
 // Constant used for interactive lines in macros blocks.
@@ -555,13 +555,12 @@ serving_size: ${servingSize}`;
           'serving_size',
         ]);
 
-        // Add micronutrient keys (vitamins, minerals, other tracked nutrients including fiber/sugar/salt).
-        // These use the same canonical keys read back by extractMicronutrients().
+        // Add micronutrient keys in grams (read back by extractMicronutrients()).
         for (const key of MICRONUTRIENT_KEYS) {
           if (emittedFrontmatterKeys.has(key)) continue;
           const value = micronutrients[key];
           if (value == null || !Number.isFinite(value) || value === 0) continue;
-          frontmatter += `\n${key}: ${formatMicroAmount(value)}`;
+          frontmatter += `\n${key}: ${formatGramAmount(value)}`;
           emittedFrontmatterKeys.add(key);
         }
 
@@ -670,8 +669,7 @@ serving_size: ${servingSize}`;
           for (const key of microKeysPresent) {
             const def = MICRONUTRIENT_MAP[key];
             const label = def ? def.label : key;
-            const unit = def ? def.unit : '';
-            frontmatter += `\n- **${label}:** ${formatMicroAmount(micronutrients[key])}${unit}`;
+            frontmatter += `\n- **${label}:** ${formatGramAmount(micronutrients[key])}g`;
           }
         }
 

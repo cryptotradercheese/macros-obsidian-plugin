@@ -4,7 +4,11 @@ import { convertEnergyUnit } from '../../utils/energyUtils';
 import { t } from '../../lang/I18nManager';
 import {
   MICRONUTRIENTS,
+  MICRONUTRIENT_MAP,
   MicronutrientCategory,
+  cleanGramAmount,
+  convertNutrientAmount,
+  formatGramAmount,
   getPinnedMicronutrientKeys,
 } from '../../utils/nutrition/micronutrients';
 import {
@@ -790,13 +794,20 @@ fat: ${fat}
 carbs: ${carbs}
 serving_size: ${servingSize}g`;
 
-    // Collect optional micronutrient values and normalize to per 100g
-    const micronutrients = this.collectMicronutrients().map((micro) => ({
-      key: micro.key,
-      value: roundVal(micro.value, 2),
-    }));
+    // Collect optional micronutrient values, normalize to per 100g, and convert to grams (`g`)
+    const micronutrients = this.collectMicronutrients().map((micro) => {
+      const def = MICRONUTRIENT_MAP[micro.key];
+      const scaledInUnit = micro.value * scaleTo100g;
+      const inGrams = def
+        ? (convertNutrientAmount(scaledInUnit, def.unit, 'g') ?? scaledInUnit)
+        : scaledInUnit;
+      return {
+        key: micro.key,
+        value: cleanGramAmount(inGrams),
+      };
+    });
     for (const micro of micronutrients) {
-      frontmatter += `\n${micro.key}: ${micro.value}`;
+      frontmatter += `\n${micro.key}: ${formatGramAmount(micro.value)}`;
     }
 
     // Add default serving size if provided and different from serving size
@@ -818,14 +829,13 @@ created: ${new Date().toISOString()}
 - **${t('food.manual.fat')}:** ${fat}g
 - **${t('food.manual.carbs')}:** ${carbs}g`;
 
-    // Add micronutrient details to the body if any were provided
+    // Add micronutrient details to the body if any were provided (in grams)
     if (micronutrients.length > 0) {
       frontmatter += `\n\n## ${t('food.manual.micronutrients.bodyHeading')} (per ${servingSize}g)`;
       for (const micro of micronutrients) {
         const def = MICRONUTRIENTS.find((d) => d.key === micro.key);
         const label = def ? def.label : micro.key;
-        const unit = def ? def.unit : '';
-        frontmatter += `\n- **${label}:** ${micro.value}${unit}`;
+        frontmatter += `\n- **${label}:** ${formatGramAmount(micro.value)}g`;
       }
     }
 

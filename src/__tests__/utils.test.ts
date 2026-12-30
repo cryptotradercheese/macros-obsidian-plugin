@@ -11,7 +11,11 @@ import {
   extractMicronutrients,
   MICRONUTRIENT_MAP,
 } from '../utils';
-import { toCanonicalMicronutrient } from '../utils/nutrition/micronutrients';
+import {
+  formatGramAmount,
+  toCanonicalMicronutrient,
+  toGramsMicronutrient,
+} from '../utils/nutrition/micronutrients';
 import { isPathInFolder, replaceFoodNameInLine } from '../utils/rename';
 
 function makeTFile(path: string): TFile {
@@ -150,12 +154,17 @@ describe('micronutrients teen DRI & unit conversion', () => {
     expect(getRecommendedValue(MICRONUTRIENT_MAP['zinc'], teenFemale)).toBe(9);
   });
 
-  test('converts copper mg to canonical µg', () => {
+  test('converts copper mg to canonical µg and normalizes all mass units to grams', () => {
     expect(toCanonicalMicronutrient('copper', 0.9, 'mg')).toBeCloseTo(900, 4);
     expect(toCanonicalMicronutrient('iron', 0.002, 'g')).toBeCloseTo(2, 4);
+    expect(toGramsMicronutrient('niacin', 9.634, 'mg')).toBe(0.009634);
+    expect(toGramsMicronutrient('vitamin_b12', 0.27, 'ug')).toBe(2.7e-7);
+    expect(formatGramAmount(2.7e-7)).toBe('0.00000027');
+    expect(formatGramAmount(0.009634)).toBe('0.009634');
+    expect(formatGramAmount(41.7)).toBe('41.7');
   });
 
-  test('extractMicronutrients reads fiber, sugar, salt and supports legacy sugars fallback', () => {
+  test('extractMicronutrients reads gram frontmatter (fiber, sugar, salt, mg/µg vitamins) and converts to display units', () => {
     const file = makeTFile('Nutrition/TestOff.md');
     const mockApp = {
       metadataCache: {
@@ -165,6 +174,8 @@ describe('micronutrients teen DRI & unit conversion', () => {
             fiber: 4.5,
             sugars: 12,
             salt: 0.8,
+            potassium: 0.284, // 284 mg stored in grams
+            vitamin_b12: 0.00000027, // 0.27 µg stored in grams
           },
         }),
       },
@@ -173,6 +184,8 @@ describe('micronutrients teen DRI & unit conversion', () => {
     expect(micros.fiber).toBeCloseTo(2.25, 2);
     expect(micros.sugar).toBeCloseTo(6, 2);
     expect(micros.salt).toBeCloseTo(0.4, 2);
+    expect(micros.potassium).toBeCloseTo(142, 4); // 284mg * 0.5
+    expect(micros.vitamin_b12).toBeCloseTo(0.135, 6); // 0.27µg * 0.5
   });
 });
 

@@ -1,5 +1,5 @@
 import { App, requestUrl } from 'obsidian';
-import { toCanonicalMicronutrient } from '../utils/nutrition/micronutrients';
+import { cleanGramAmount, toGramsMicronutrient } from '../utils/nutrition/micronutrients';
 
 /**
  * Mapping of USDA FoodData Central nutrient numbers to the plugin's canonical
@@ -102,7 +102,7 @@ export interface UsdaFoodResult {
   protein?: number;
   fat?: number;
   carbs?: number;
-  /** Canonical micronutrient amounts per 100g (key -> amount in canonical unit). */
+  /** Canonical micronutrient amounts per 100g, converted to grams (`g`). */
   micronutrients?: Record<string, number>;
 }
 
@@ -300,13 +300,13 @@ function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | und
     if (!key) continue;
     if (nutrient.value == null || !Number.isFinite(nutrient.value)) continue;
 
-    // Convert value to canonical unit. Special case: Vitamin D IU (#324) has an
-    // exact universal conversion (1 IU = 0.025 µg).
+    // Convert value to grams (`g`). Special case: Vitamin D IU (#324) has an
+    // exact universal conversion (1 IU = 0.025 µg = 2.5e-8 g).
     let converted: number | null;
     if (num === '324' && (nutrient.unitName || '').trim().toLowerCase() === 'iu') {
-      converted = nutrient.value * 0.025;
+      converted = cleanGramAmount(nutrient.value * 0.025 * 1e-6);
     } else {
-      converted = toCanonicalMicronutrient(key, nutrient.value, nutrient.unitName || '');
+      converted = toGramsMicronutrient(key, nutrient.value, nutrient.unitName || '');
     }
     if (converted == null) continue;
 

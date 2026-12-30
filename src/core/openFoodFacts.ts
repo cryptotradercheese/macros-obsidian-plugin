@@ -6,7 +6,7 @@
  */
 
 import { App, requestUrl } from 'obsidian';
-import { toCanonicalMicronutrient } from '../utils/nutrition/micronutrients';
+import { toGramsMicronutrient } from '../utils/nutrition/micronutrients';
 
 /**
  * Mapping of Open Food Facts nutriment base names to the plugin's canonical
@@ -163,7 +163,7 @@ export interface OffFoodResult {
   // Metadata
   imageUrl?: string;
   dataQuality: 'high' | 'medium' | 'low';
-  // Canonical micronutrient amounts per 100g (key -> amount in canonical unit).
+  // Canonical micronutrient amounts per 100g in grams (`g`).
   micronutrients?: Record<string, number>;
   // Source identifier
   source: 'openfoodfacts';
@@ -188,7 +188,7 @@ function extractOffMicronutrients(
     // Don't let a fallback source (e.g. `folates`) overwrite a primary one.
     if (result[key] != null) continue;
 
-    const converted = toCanonicalMicronutrient(key, value, 'g');
+    const converted = toGramsMicronutrient(key, value, 'g');
     if (converted == null) continue;
 
     result[key] = converted;

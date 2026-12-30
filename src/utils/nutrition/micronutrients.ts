@@ -933,10 +933,11 @@ export function getEffectiveTarget(
 
 /**
  * Extract and scale micronutrient values from a food file's frontmatter.
- * Mirrors the scaling logic used for macros: amounts are stored per the food's
- * `serving_size` and scaled to the requested quantity.
+ * Frontmatter stores all mass nutrients in grams (`g`); this function scales by
+ * `quantity / serving_size` and converts each nutrient into its display/DRI unit
+ * (`MicronutrientDef.unit`) for table rendering and target comparison.
  *
- * @returns A map of micronutrient key -> scaled amount (only keys present in the file).
+ * @returns A map of micronutrient key -> scaled amount in `def.unit` (only keys present in the file).
  */
 export function extractMicronutrients(
   app: App,
@@ -965,10 +966,15 @@ export function extractMicronutrients(
     // Support legacy `sugars` frontmatter key as fallback for `sugar`
     const rawVal = fm[key] ?? (key === 'sugar' ? fm['sugars'] : undefined);
     if (rawVal == null) continue;
-    const raw =
+    const rawGrams =
       typeof rawVal === 'number' || typeof rawVal === 'string' ? parseFloat(String(rawVal)) : NaN;
-    if (isNaN(raw)) continue;
-    result[key] = raw * scale;
+    if (isNaN(rawGrams)) continue;
+    const def = MICRONUTRIENT_MAP[key];
+    const scaledInDisplayUnit = def
+      ? convertNutrientAmount(rawGrams * scale, 'g', def.unit)
+      : rawGrams * scale;
+    if (scaledInDisplayUnit == null) continue;
+    result[key] = scaledInDisplayUnit;
   }
 
   return result;
@@ -1025,9 +1031,56 @@ export function convertNutrientAmount(
 }
 
 /**
- * Convert a single source value (in `fromUnit`) into the canonical unit for the
- * micronutrient identified by `key`. Returns `null` if the key is unknown or
- * the units are not compatible.
+ * Round off IEEE-754 floating-point artifacts (e.g. `0.27 * 1e-6` -> `2.7e-7`)
+ * while preserving full significant precision for tiny gram amounts.
+ */
+export function cleanGramAmount(value: number): number {
+  if (!Number.isFinite(value) || value === 0) return 0;
+  return Number(value.toPrecision(10));
+}
+
+/**
+ * Convert a single source value (in `fromUnit`) into grams (`g`) for storage
+ * in food note frontmatter and Templater context. Returns `null` if the key is
+ * unknown or the unit is not a recognised mass unit.
+ */
+export function toGramsMicronutrient(key: string, value: number, fromUnit: string): number | null {
+  if (!MICRONUTRIENT_MAP[key]) return null;
+  const grams = convertNutrientAmount(value, fromUnit, 'g');
+  if (grams == null) return null;
+  return cleanGramAmount(grams);
+}
+
+/**
+ * Format a gram amount as a clean plain decimal string (never scientific notation
+ * like `2.7e-7`), suitable for YAML frontmatter and markdown notes.
+ */
+export function formatGramAmount(value: number): string {
+  const cleaned = cleanGramAmount(value);
+  if (cleaned === 0) return '0';
+  const str = String(cleaned);
+  if (!/[eE]/.test(str)) return str;
+
+  const sign = cleaned < 0 ? '-' : '';
+  const [coeff, expStr] = Math.abs(cleaned).toExponential().split('e');
+  const exp = parseInt(expStr, 10);
+  const digits = coeff.replace('.', '');
+  if (exp < 0) {
+    return `${sign}0.${'0'.repeat(-exp - 1)}${digits}`;
+  }
+  const dotPos = coeff.indexOf('.');
+  const fracLen = dotPos === -1 ? 0 : coeff.length - dotPos - 1;
+  if (exp >= fracLen) {
+    return `${sign}${digits}${'0'.repeat(exp - fracLen)}`;
+  }
+  const splitIdx = digits.length - (fracLen - exp);
+  return `${sign}${digits.slice(0, splitIdx)}.${digits.slice(splitIdx)}`;
+}
+
+/**
+ * Convert a single source value (in `fromUnit`) into the canonical display unit
+ * for the micronutrient identified by `key`. Returns `null` if the key is
+ * unknown or the units are not compatible.
  */
 export function toCanonicalMicronutrient(
   key: string,

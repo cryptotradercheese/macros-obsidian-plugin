@@ -16,6 +16,8 @@ import {
 import {
   MICRONUTRIENT_KEYS,
   MICRONUTRIENT_MAP,
+  convertNutrientAmount,
+  formatGramAmount,
   formatMicroAmount,
 } from '../../utils/nutrition/micronutrients';
 import { fetchFatSecretMicronutrients } from '../../core/api';
@@ -1100,10 +1102,13 @@ export class LiveFoodSearchModal extends Modal {
     for (const key of presentKeys) {
       const def = MICRONUTRIENT_MAP[key];
       const label = def ? def.label : key;
-      const unit = def ? def.unit : '';
+      const unit = def ? def.unit : 'g';
+      const displayVal = def
+        ? (convertNutrientAmount(micros[key], 'g', def.unit) ?? micros[key])
+        : micros[key];
       chipsWrap.createSpan({
         cls: 'food-result-micro-chip',
-        text: `${label} ${formatMicroAmount(micros[key])}${unit}`,
+        text: `${label} ${formatMicroAmount(displayVal)}${unit}`,
       });
     }
   }
@@ -1557,12 +1562,12 @@ source: ${food.source}`;
     if (food.novaGroup) frontmatter += `\nnova_group: ${food.novaGroup}`;
     if (food.dataQuality) frontmatter += `\ndata_quality: ${JSON.stringify(food.dataQuality)}`;
 
-    // Add micronutrient keys (read back by extractMicronutrients()).
+    // Add micronutrient keys in grams (read back by extractMicronutrients()).
     for (const microKey of MICRONUTRIENT_KEYS) {
       if (emittedKeys.has(microKey)) continue;
       const microValue = micronutrients[microKey];
       if (microValue == null || !Number.isFinite(microValue) || microValue === 0) continue;
-      frontmatter += `\n${microKey}: ${formatMicroAmount(microValue)}`;
+      frontmatter += `\n${microKey}: ${formatGramAmount(microValue)}`;
       emittedKeys.add(microKey);
     }
 
@@ -1589,8 +1594,7 @@ ${food.description}
       for (const microKey of microKeysPresent) {
         const def = MICRONUTRIENT_MAP[microKey];
         const microLabel = def ? def.label : microKey;
-        const microUnit = def ? def.unit : '';
-        frontmatter += `\n- **${microLabel}:** ${formatMicroAmount(micronutrients[microKey])}${microUnit}`;
+        frontmatter += `\n- **${microLabel}:** ${formatGramAmount(micronutrients[microKey])}g`;
       }
     }
 

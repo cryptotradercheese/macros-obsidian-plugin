@@ -1,6 +1,6 @@
 import { App, requestUrl } from 'obsidian';
 import { extractServingSize } from '../utils';
-import { toCanonicalMicronutrient } from '../utils/nutrition/micronutrients';
+import { toGramsMicronutrient } from '../utils/nutrition/micronutrients';
 /*
  * API Integration for Macros Plugin
  * -------------------------------------------
@@ -315,7 +315,7 @@ export async function fetchFatSecretMicronutrients(
       const value = parseFloat(raw);
       if (isNaN(value)) continue;
 
-      const converted = toCanonicalMicronutrient(key, value * scaleTo100g, unit);
+      const converted = toGramsMicronutrient(key, value * scaleTo100g, unit);
       if (converted == null) continue;
       micronutrients[key] = converted;
     }

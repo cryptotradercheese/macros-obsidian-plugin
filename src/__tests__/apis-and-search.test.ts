@@ -276,15 +276,15 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
     expect(results[0].displayDescription).not.toContain('Calories:');
     expect(results[0].displayDescription).not.toContain('Carbs:');
     expect(results[0].displayDescription).not.toContain('Protein:');
-    expect(results[0].micronutrients?.sugar).toBeCloseTo(15.8, 2);
-    expect(results[0].micronutrients?.fiber).toBeCloseTo(2.02, 2);
-    expect(results[0].micronutrients?.molybdenum).toBeCloseTo(36.13, 2);
-    expect(results[0].micronutrients?.vitamin_d).toBeCloseTo(10, 2); // 400 IU * 0.025
-    expect(results[0].micronutrients?.vitamin_e).toBeCloseTo(0.3, 2);
-    expect(results[0].micronutrients?.vitamin_k).toBeCloseTo(3.1, 2);
-    expect(results[0].micronutrients?.water).toBeCloseTo(86.5, 2);
-    expect(results[0].micronutrients?.ash).toBeCloseTo(0.28, 2);
-    expect(results[0].micronutrients?.alcohol).toBeCloseTo(10.6, 2);
+    expect(results[0].micronutrients?.sugar).toBeCloseTo(15.8, 6);
+    expect(results[0].micronutrients?.fiber).toBeCloseTo(2.02, 6);
+    expect(results[0].micronutrients?.molybdenum).toBeCloseTo(0.00003613, 10); // 36.13 µg -> g
+    expect(results[0].micronutrients?.vitamin_d).toBeCloseTo(0.00001, 10); // 400 IU = 10 µg -> g
+    expect(results[0].micronutrients?.vitamin_e).toBeCloseTo(0.0003, 10); // 0.3 mg -> g
+    expect(results[0].micronutrients?.vitamin_k).toBeCloseTo(0.0000031, 10); // 3.1 µg -> g
+    expect(results[0].micronutrients?.water).toBeCloseTo(86.5, 6);
+    expect(results[0].micronutrients?.ash).toBeCloseTo(0.28, 6);
+    expect(results[0].micronutrients?.alcohol).toBeCloseTo(10.6, 6);
   });
 
   test('supports Survey (FNDDS) with explicit 0 carbs and Experimental foods with empty nutrients', async () => {
@@ -589,7 +589,7 @@ describe('FatSecret OAuth & Search (src/core/api.ts & src/core/search.ts)', () =
 
     const res = await searchFoundationFoodsOnly(mockApp, 'spinach', 10, 'key');
     expect(res).toHaveLength(1);
-    expect(res[0].micronutrients?.iron).toBeCloseTo(2.7, 2);
+    expect(res[0].micronutrients?.iron).toBeCloseTo(0.0027, 6); // 2.7 mg -> g
   });
 
   test('deduplication preserves non-ASCII food names (Unicode-aware)', async () => {
