@@ -1,0 +1,276 @@
+import { App, TFile, TFolder } from 'obsidian';
+import {
+  FoodTemplateContext,
+  createFoodNoteWithTemplater,
+  isTemplaterAvailable,
+  resolveTemplateFile,
+  shouldUseTemplater,
+} from '../core/templater';
+
+function makeTFile(path: string): TFile {
+  const file = new TFile();
+  file.path = path;
+  const parts = path.split('/');
+  file.name = parts[parts.length - 1] || '';
+  file.basename = file.name.replace(/\.md$/i, '');
+  file.extension = 'md';
+  return file;
+}
+
+function makeMockApp(options: {
+  templateContent?: string;
+  templatePath?: string;
+  withTemplater?: boolean;
+  useFallbackParseOnly?: boolean;
+  parseImpl?: (wrapped: string, fnObj?: Record<string, unknown>) => Promise<string>;
+}) {
+  const files = new Map<string, { file: TFile; content: string }>();
+  const folders = new Set<string>(['Nutrition', 'Templates']);
+
+  if (options.templatePath && options.templateContent !== undefined) {
+    files.set(options.templatePath, {
+      file: makeTFile(options.templatePath),
+      content: options.templateContent,
+    });
+  }
+
+  const events: string[] = [];
+  const startTask = jest.fn((p: string) => events.push(`start:${p}`));
+  const endTask = jest.fn((p: string) => {
+    events.push(`end:${p}`);
+    return Promise.resolve();
+  });
+
+  const templaterEngine = options.withTemplater
+    ? {
+        create_running_config: jest.fn(
+          (templateFile: TFile | undefined, targetFile: TFile, runMode: number) => ({
+            template_file: templateFile,
+            target_file: targetFile,
+            run_mode: runMode,
+            active_file: null,
+          })
+        ),
+        start_templater_task: startTask,
+        end_templater_task: endTask,
+        ...(options.useFallbackParseOnly
+          ? {
+              parse_template: jest.fn(async (_cfg: unknown, wrapped: string) =>
+                options.parseImpl ? options.parseImpl(wrapped) : wrapped
+              ),
+            }
+          : {
+              parse_template: jest.fn(),
+              functions_generator: {
+                generate_object: jest.fn(() =>
+                  Promise.resolve({ date: { now: () => '2026-12-30' } })
+                ),
+              },
+              parser: {
+                parse_commands: jest.fn(async (wrapped: string, fnObj: Record<string, unknown>) =>
+                  options.parseImpl ? options.parseImpl(wrapped, fnObj) : wrapped
+                ),
+              },
+            }),
+      }
+    : undefined;
+
+  const mockApp = {
+    plugins: {
+      plugins: templaterEngine ? { 'templater-obsidian': { templater: templaterEngine } } : {},
+    },
+    vault: {
+      getAbstractFileByPath: (p: string) => files.get(p)?.file ?? null,
+      getFolderByPath: (p: string) => (folders.has(p) ? new TFolder() : null),
+      createFolder: jest.fn((p: string) => {
+        folders.add(p);
+        return Promise.resolve();
+      }),
+      create: jest.fn((p: string, content: string) => {
+        events.push(`create:${p}`);
+        const f = makeTFile(p);
+        files.set(p, { file: f, content });
+        return Promise.resolve(f);
+      }),
+      read: jest.fn((f: TFile) => Promise.resolve(files.get(f.path)?.content ?? '')),
+      modify: jest.fn((f: TFile, content: string) => {
+        events.push(`modify:${f.path}`);
+        const existing = files.get(f.path);
+        if (existing) existing.content = content;
+        return Promise.resolve();
+      }),
+      delete: jest.fn((f: TFile) => {
+        events.push(`delete:${f.path}`);
+        files.delete(f.path);
+        return Promise.resolve();
+      }),
+    },
+    workspace: {
+      trigger: jest.fn((ev: string) => events.push(`trigger:${ev}`)),
+    },
+  } as unknown as App;
+
+  return { mockApp, files, events, startTask, endTask, templaterEngine };
+}
+
+const sampleFood: FoodTemplateContext = {
+  title: 'Apples, fuji, with skin, raw',
+  name: 'Apples, fuji, with skin, raw',
+  description:
+    'Per 100g - Calories: 64.7kcal | Fat: 0.16g | Carbs: 15.7g | Protein: 0.15g [Foundation]',
+  source: 'usda',
+  calories: 64.7,
+  protein: 0.148,
+  fat: 0.162,
+  carbs: 15.7,
+  serving_size: '100g',
+  servingSize: '100g',
+  servingSizeGrams: 100,
+  micronutrients: { vitamin_c: 4.6, potassium: 107 },
+  fdc_id: '1750340',
+  fdcId: '1750340',
+  data_type: 'Foundation',
+  dataType: 'Foundation',
+  created: '2026-12-30T00:00:00.000Z',
+};
+
+describe('Templater integration (src/core/templater.ts)', () => {
+  test('detects Templater availability, resolves template files with/without .md, and evaluates shouldUseTemplater', () => {
+    const { mockApp: withTp } = makeMockApp({
+      withTemplater: true,
+      templatePath: 'Templates/Food.md',
+      templateContent: '# Template',
+    });
+    const { mockApp: withoutTp } = makeMockApp({ withTemplater: false });
+
+    expect(isTemplaterAvailable(withTp)).toBe(true);
+    expect(isTemplaterAvailable(withoutTp)).toBe(false);
+    expect(resolveTemplateFile(withTp, 'Templates/Food.md')?.path).toBe('Templates/Food.md');
+    expect(resolveTemplateFile(withTp, 'Templates/Food')?.path).toBe('Templates/Food.md');
+    expect(resolveTemplateFile(withTp, 'Templates/Missing.md')).toBeNull();
+    expect(
+      shouldUseTemplater({ templaterEnabled: true, templaterTemplatePath: 'Templates/Food.md' })
+    ).toBe(true);
+    expect(
+      shouldUseTemplater({ templaterEnabled: false, templaterTemplatePath: 'Templates/Food.md' })
+    ).toBe(false);
+    expect(shouldUseTemplater({ templaterEnabled: true, templaterTemplatePath: '   ' })).toBe(
+      false
+    );
+  });
+
+  test('binds `food` and `tp.food`, supports `let properties = { title: food.title }`, and guards task lifecycle', async () => {
+    const templateBody = [
+      '<%*',
+      'let properties = {',
+      '    title: food.title',
+      '};',
+      '%>',
+      '# <% properties.title %>',
+    ].join('\n');
+
+    let capturedWrapped = '';
+    let capturedFood: unknown;
+
+    const { mockApp, files, events } = makeMockApp({
+      withTemplater: true,
+      templatePath: 'Templates/Food.md',
+      templateContent: templateBody,
+      parseImpl: async (wrapped, fnObj) => {
+        capturedWrapped = wrapped;
+        capturedFood = fnObj?.food;
+        const tp = fnObj as { food: FoodTemplateContext };
+        const food = tp.food;
+        const properties = {
+          title: food.title,
+        };
+        return Promise.resolve(
+          `---\ntitle: ${properties.title}\ncalories: ${food.calories}\n---\n# ${properties.title}`
+        );
+      },
+    });
+
+    const created = await createFoodNoteWithTemplater(
+      mockApp,
+      'Templates/Food.md',
+      'Nutrition/Fuji Apple.md',
+      sampleFood
+    );
+
+    expect(created.path).toBe('Nutrition/Fuji Apple.md');
+    expect(capturedWrapped.startsWith('<%* const food = tp.food; %>')).toBe(true);
+    expect(capturedFood).toEqual(sampleFood);
+    expect(files.get('Nutrition/Fuji Apple.md')?.content).toContain(
+      'title: Apples, fuji, with skin, raw'
+    );
+    expect(files.get('Nutrition/Fuji Apple.md')?.content).toContain('calories: 64.7');
+
+    // start_templater_task MUST precede vault.create; end_templater_task MUST follow modify
+    expect(events.indexOf('start:Nutrition/Fuji Apple.md')).toBeLessThan(
+      events.indexOf('create:Nutrition/Fuji Apple.md')
+    );
+    expect(events.indexOf('modify:Nutrition/Fuji Apple.md')).toBeLessThan(
+      events.indexOf('end:Nutrition/Fuji Apple.md')
+    );
+    expect(events).toContain('trigger:templater:new-note-from-template');
+  });
+
+  test('falls back to parse_template with serialized food when parser internals are unavailable', async () => {
+    let seenWrapped = '';
+    const { mockApp, files } = makeMockApp({
+      withTemplater: true,
+      useFallbackParseOnly: true,
+      templatePath: 'Templates/Food.md',
+      templateContent: '<% food.title %>',
+      parseImpl: async (wrapped) => {
+        seenWrapped = wrapped;
+        return Promise.resolve('Rendered via fallback');
+      },
+    });
+
+    await createFoodNoteWithTemplater(
+      mockApp,
+      'Templates/Food.md',
+      'Nutrition/Fallback.md',
+      sampleFood
+    );
+
+    expect(seenWrapped).toContain('const food = {');
+    expect(seenWrapped).toContain('"title":"Apples, fuji, with skin, raw"');
+    expect(files.get('Nutrition/Fallback.md')?.content).toBe('Rendered via fallback');
+  });
+
+  test('cleans up created empty file and ends pending task if template execution fails', async () => {
+    const { mockApp, files, events } = makeMockApp({
+      withTemplater: true,
+      templatePath: 'Templates/Broken.md',
+      templateContent: '<%* throw new Error("boom"); %>',
+      parseImpl: async () => Promise.reject(new Error('Template syntax error')),
+    });
+
+    await expect(
+      createFoodNoteWithTemplater(
+        mockApp,
+        'Templates/Broken.md',
+        'Nutrition/Broken Food.md',
+        sampleFood
+      )
+    ).rejects.toThrow('Template syntax error');
+
+    expect(files.has('Nutrition/Broken Food.md')).toBe(false);
+    expect(events).toContain('delete:Nutrition/Broken Food.md');
+    expect(events).toContain('end:Nutrition/Broken Food.md');
+  });
+
+  test('throws clear errors when Templater is not enabled or template file is missing', async () => {
+    const { mockApp: noTp } = makeMockApp({ withTemplater: false });
+    await expect(
+      createFoodNoteWithTemplater(noTp, 'Templates/Food.md', 'Nutrition/X.md', sampleFood)
+    ).rejects.toThrow(/Templater plugin is not installed or enabled/i);
+
+    const { mockApp: missingFile } = makeMockApp({ withTemplater: true });
+    await expect(
+      createFoodNoteWithTemplater(missingFile, 'Templates/Nope.md', 'Nutrition/X.md', sampleFood)
+    ).rejects.toThrow(/Templater template file not found/i);
+  });
+});

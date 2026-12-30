@@ -6,6 +6,11 @@ import { fetchFatSecretMicronutrients, FoodItem } from '../core/api';
 import { UnifiedFoodResult } from '../core/search';
 import { OffFoodResult } from '../core/openFoodFacts';
 import {
+  FoodTemplateContext,
+  createFoodNoteWithTemplater,
+  shouldUseTemplater,
+} from '../core/templater';
+import {
   MICRONUTRIENT_KEYS,
   MICRONUTRIENT_MAP,
   formatMicroAmount,
@@ -665,17 +670,95 @@ ${additionalMetadata.ingredients}`;
 > **Note:** This data comes from the Open Food Facts community database. Please verify nutrition information if accuracy is critical for your needs.`;
         }
 
-        // File creation logic (existing code)
+        // File creation logic (existing code + Templater integration)
         const folderPath = normalizePath(this.plugin.settings.storageFolder);
         const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
 
-        const folder = this.plugin.app.vault.getFolderByPath(folderPath);
-        if (!folder) {
-          await this.plugin.app.vault.createFolder(folderPath);
-        }
-
         try {
-          await this.plugin.app.vault.create(filePath, frontmatter);
+          if (shouldUseTemplater(this.plugin.settings)) {
+            const parseOptNum = (s: string): number | undefined => {
+              if (!s) return undefined;
+              const n = parseFloat(s);
+              return Number.isFinite(n) ? n : undefined;
+            };
+            const fdcId =
+              additionalMetadata.source === 'usda' && unified?.id
+                ? unified.id.replace('usda_', '')
+                : undefined;
+            const offCode =
+              additionalMetadata.source === 'openfoodfacts' && unified?.id
+                ? unified.id.replace('off_', '')
+                : undefined;
+            const servingGrams = Number.isFinite(storedServingGrams) ? storedServingGrams : 100;
+            const foodContext: FoodTemplateContext = {
+              title: foodName.trim(),
+              name: foodName,
+              description: unified?.description ?? legacyItem?.food_description ?? '',
+              source: additionalMetadata.source,
+              calories: parseOptNum(nutritionalData.calories),
+              protein: parseOptNum(nutritionalData.protein),
+              fat: parseOptNum(nutritionalData.fat),
+              carbs: parseOptNum(nutritionalData.carbs),
+              serving_size: servingSize,
+              servingSize,
+              servingSizeGrams: servingGrams,
+              micronutrients: { ...micronutrients },
+              ...(additionalMetadata.brands
+                ? { brand: additionalMetadata.brands, brands: additionalMetadata.brands }
+                : {}),
+              ...(fdcId ? { fdc_id: fdcId, fdcId } : {}),
+              ...(unified?.dataType
+                ? { data_type: unified.dataType, dataType: unified.dataType }
+                : {}),
+              ...(unified?.isFoundation ? { foundation_food: true } : {}),
+              ...(offCode ? { off_code: offCode, offCode } : {}),
+              ...(additionalMetadata.categories
+                ? { categories: additionalMetadata.categories }
+                : {}),
+              ...(additionalMetadata.ingredients
+                ? { ingredients: additionalMetadata.ingredients }
+                : {}),
+              ...(additionalMetadata.nutritionGrade
+                ? {
+                    nutrition_grade: additionalMetadata.nutritionGrade,
+                    nutritionGrade: additionalMetadata.nutritionGrade,
+                  }
+                : {}),
+              ...(additionalMetadata.novaGroup != null
+                ? {
+                    nova_group: additionalMetadata.novaGroup,
+                    novaGroup: additionalMetadata.novaGroup,
+                  }
+                : {}),
+              ...(additionalMetadata.ecoscore ? { ecoscore: additionalMetadata.ecoscore } : {}),
+              ...(additionalMetadata.dataQuality
+                ? {
+                    data_quality: additionalMetadata.dataQuality,
+                    dataQuality: additionalMetadata.dataQuality,
+                  }
+                : {}),
+              ...(additionalMetadata.completeness != null
+                ? { completeness: additionalMetadata.completeness }
+                : {}),
+              ...(additionalMetadata.imageUrl
+                ? { image_url: additionalMetadata.imageUrl, imageUrl: additionalMetadata.imageUrl }
+                : {}),
+              created: new Date().toISOString(),
+              raw: unified?.raw ?? legacyItem,
+            };
+            await createFoodNoteWithTemplater(
+              this.plugin.app,
+              this.plugin.settings.templaterTemplatePath,
+              filePath,
+              foodContext
+            );
+          } else {
+            const folder = this.plugin.app.vault.getFolderByPath(folderPath);
+            if (!folder) {
+              await this.plugin.app.vault.createFolder(folderPath);
+            }
+            await this.plugin.app.vault.create(filePath, frontmatter);
+          }
           this.invalidateFileCache();
         } catch (createError) {
           if (createError instanceof Error && createError.message.includes('already exists')) {

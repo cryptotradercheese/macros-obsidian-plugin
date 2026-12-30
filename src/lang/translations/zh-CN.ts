@@ -49,6 +49,18 @@ export const zhCNTranslations: LocaleData = {
       folder: '存储文件夹',
       folderDesc: '用于保存带有食物营养数据的 .md 文件的位置',
     },
+    templater: {
+      title: 'Templater 集成',
+      available: '已检测到 Templater 插件，可以使用。',
+      notInstalled: 'Templater 插件未启用。请安装并启用 Templater 后再使用模板。',
+      enable: '使用 Templater 模板创建食物笔记',
+      enableDesc: '使用 Templater 模板生成新建的食物笔记',
+      templateFile: '模板文件',
+      templateFileDesc:
+        '库中的 Markdown 模板文件。可通过 food 变量访问食物字段（例如 food.title、food.calories、food.protein、food.fat、food.carbs、food.serving_size、food.micronutrients）。',
+      templatePlaceholder: 'Templates/Food.md',
+      templateNotFound: '未找到模板文件：{path}',
+    },
     targets: {
       title: '每日营养目标',
       manualTitle: '手动目标设置',

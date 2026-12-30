@@ -19,6 +19,11 @@ import {
   formatMicroAmount,
 } from '../../utils/nutrition/micronutrients';
 import { fetchFatSecretMicronutrients } from '../../core/api';
+import {
+  FoodTemplateContext,
+  createFoodNoteWithTemplater,
+  shouldUseTemplater,
+} from '../../core/templater';
 
 type SearchTab =
   | 'all'
@@ -1623,18 +1628,75 @@ ${food.description}
     }
 
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
-
-    // Ensure folder exists
-    const folder = this.app.vault.getFolderByPath(folderPath);
-    if (!folder) {
-      await this.app.vault.createFolder(folderPath);
-    }
-
     const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
 
     try {
-      // Use proper Obsidian API for file creation
-      await this.app.vault.create(filePath, frontmatter);
+      if (shouldUseTemplater(this.plugin.settings)) {
+        const offCode =
+          food.source === 'openfoodfacts' &&
+          food.raw &&
+          typeof food.raw === 'object' &&
+          'code' in food.raw
+            ? String((food.raw as Record<string, string>).code)
+            : undefined;
+        const foodContext: FoodTemplateContext = {
+          title: fileName.trim(),
+          name: food.name,
+          description: food.description || '',
+          source: food.source,
+          calories,
+          protein,
+          fat,
+          carbs,
+          serving_size: `${servingSize}g`,
+          servingSize: `${servingSize}g`,
+          servingSizeGrams: servingSize,
+          ...(defaultServing
+            ? {
+                default_serving_size: `${defaultServing}g`,
+                defaultServingSize: `${defaultServing}g`,
+                defaultServingSizeGrams: defaultServing,
+              }
+            : {}),
+          micronutrients: { ...micronutrients },
+          ...(food.brandName ? { brand: food.brandName, brands: food.brandName } : {}),
+          ...(fdcId ? { fdc_id: fdcId, fdcId } : {}),
+          ...(food.dataType ? { data_type: food.dataType, dataType: food.dataType } : {}),
+          ...(food.isFoundation ? { foundation_food: true } : {}),
+          ...(offCode ? { off_code: offCode, offCode } : {}),
+          ...(food.categories ? { categories: food.categories } : {}),
+          ...(food.ingredients ? { ingredients: food.ingredients } : {}),
+          ...(food.nutritionGrade
+            ? { nutrition_grade: food.nutritionGrade, nutritionGrade: food.nutritionGrade }
+            : {}),
+          ...(food.novaGroup != null
+            ? { nova_group: food.novaGroup, novaGroup: food.novaGroup }
+            : {}),
+          ...(food.ecoscore ? { ecoscore: food.ecoscore } : {}),
+          ...(food.dataQuality
+            ? { data_quality: food.dataQuality, dataQuality: food.dataQuality }
+            : {}),
+          ...(food.completeness != null ? { completeness: food.completeness } : {}),
+          ...(food.imageUrl ? { image_url: food.imageUrl, imageUrl: food.imageUrl } : {}),
+          created: new Date().toISOString(),
+          raw: food.raw,
+        };
+        await createFoodNoteWithTemplater(
+          this.app,
+          this.plugin.settings.templaterTemplatePath,
+          filePath,
+          foodContext
+        );
+      } else {
+        // Ensure folder exists
+        const folder = this.app.vault.getFolderByPath(folderPath);
+        if (!folder) {
+          await this.app.vault.createFolder(folderPath);
+        }
+
+        // Use proper Obsidian API for file creation
+        await this.app.vault.create(filePath, frontmatter);
+      }
 
       let successMessage = `Food item "${fileName}" saved successfully!`;
       if (defaultServing && defaultServing !== servingSize) {

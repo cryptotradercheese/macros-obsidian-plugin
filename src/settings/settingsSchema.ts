@@ -6,6 +6,8 @@ import { PluginSettings } from './StorageService';
 
 export const DEFAULT_SETTINGS: PluginSettings = {
   storageFolder: 'Nutrition',
+  templaterEnabled: false,
+  templaterTemplatePath: '',
   proteinColor: '#4caf50',
   fatColor: '#f44336',
   carbsColor: '#2196f3',

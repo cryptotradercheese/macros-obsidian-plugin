@@ -49,6 +49,19 @@ export const enTranslations: LocaleData = {
       folder: 'Storage folder',
       folderDesc: 'Where to save food .md files with nutrition data',
     },
+    templater: {
+      title: 'Templater integration',
+      available: 'Templater plugin detected and ready.',
+      notInstalled:
+        'Templater plugin is not enabled. Install and enable Templater to use templates.',
+      enable: 'Use Templater template for food notes',
+      enableDesc: 'Render newly created food notes with a Templater template',
+      templateFile: 'Template file',
+      templateFileDesc:
+        'Markdown template file in your vault. Access food fields via the food variable (e.g. food.title, food.calories, food.protein, food.fat, food.carbs, food.serving_size, food.micronutrients).',
+      templatePlaceholder: 'Templates/Food.md',
+      templateNotFound: 'Template file not found: {path}',
+    },
     targets: {
       title: 'Daily nutrition targets',
       manualTitle: 'Manual target settings',

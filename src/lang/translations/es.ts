@@ -49,6 +49,19 @@ export const esTranslations: LocaleData = {
       folder: 'Carpeta de almacenamiento',
       folderDesc: 'Dónde guardar los archivos .md de alimentos con datos nutricionales',
     },
+    templater: {
+      title: 'Integración con Templater',
+      available: 'Plugin Templater detectado y listo.',
+      notInstalled:
+        'El plugin Templater no está habilitado. Instala y habilita Templater para usar plantillas.',
+      enable: 'Usar plantilla de Templater para notas de alimentos',
+      enableDesc: 'Crear nuevas notas de alimentos usando una plantilla de Templater',
+      templateFile: 'Archivo de plantilla',
+      templateFileDesc:
+        'Archivo de plantilla Markdown en tu bóveda. Accede a los datos mediante la variable food (p. ej. food.title, food.calories, food.protein, food.fat, food.carbs, food.serving_size, food.micronutrients).',
+      templatePlaceholder: 'Templates/Food.md',
+      templateNotFound: 'Archivo de plantilla no encontrado: {path}',
+    },
     targets: {
       title: 'Objetivos nutricionales diarios',
       manualTitle: 'Configuración Manual de Objetivos',

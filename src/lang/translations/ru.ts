@@ -49,6 +49,19 @@ export const ruTranslations: LocaleData = {
       folder: 'Папка хранения',
       folderDesc: 'Где сохранять .md-файлы продуктов с данными о питании',
     },
+    templater: {
+      title: 'Интеграция с Templater',
+      available: 'Плагин Templater обнаружен и готов к работе.',
+      notInstalled:
+        'Плагин Templater не включён. Установите и включите Templater для использования шаблонов.',
+      enable: 'Использовать шаблон Templater для заметок о продуктах',
+      enableDesc: 'Создавать новые заметки о продуктах с помощью шаблона Templater',
+      templateFile: 'Файл шаблона',
+      templateFileDesc:
+        'Markdown-файл шаблона в хранилище. Поля продукта доступны через переменную food (например, food.title, food.calories, food.protein, food.fat, food.carbs, food.serving_size, food.micronutrients).',
+      templatePlaceholder: 'Templates/Food.md',
+      templateNotFound: 'Файл шаблона не найден: {path}',
+    },
     targets: {
       title: 'Дневные цели по питанию',
       manualTitle: 'Ручная настройка целей',

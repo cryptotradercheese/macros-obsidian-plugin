@@ -12,6 +12,8 @@ import MacrosPlugin from '../main';
 import { AddMealTemplateModal, EditMealTemplateModal } from '../ui';
 import { fetchFoodData } from '../core/api';
 import { FolderSuggest } from '../utils/FolderSuggest';
+import { FileSuggest } from '../utils/FileSuggest';
+import { isTemplaterAvailable, resolveTemplateFile } from '../core/templater';
 import { I18nManager, t } from '../lang/I18nManager';
 import { convertEnergyUnit } from '../utils/energyUtils';
 import type { Chart } from 'chart.js';
@@ -42,6 +44,8 @@ export interface MetricConfig {
 
 export interface PluginSettings {
   storageFolder: string;
+  templaterEnabled: boolean;
+  templaterTemplatePath: string;
   proteinColor: string;
   fatColor: string;
   carbsColor: string;
@@ -462,6 +466,88 @@ export class NutritionalSettingTab extends PluginSettingTab {
     folderInputEl.addEventListener('input', saveFolderSetting);
     folderInputEl.addEventListener('change', saveFolderSetting);
     folderInputEl.addEventListener('blur', saveFolderSetting);
+
+    // =======================================
+    // TEMPLATER INTEGRATION
+    // =======================================
+    new Setting(containerEl).setName(`🧩 ${t('settings.templater.title')}`).setHeading();
+
+    const templaterAvailable = isTemplaterAvailable(this.app);
+    const templaterStatusBanner = containerEl.createDiv({
+      cls: templaterAvailable ? 'api-credentials-success' : 'api-credentials-warning',
+      text: templaterAvailable
+        ? t('settings.templater.available')
+        : t('settings.templater.notInstalled'),
+    });
+    templaterStatusBanner.setAttribute('data-templater-status', String(templaterAvailable));
+
+    const templatePathContainer = containerEl.createDiv({ cls: 'macros-templater-config' });
+
+    const updateTemplatePathVisibility = () => {
+      templatePathContainer.toggleClass('macros-u-hidden', !this.plugin.settings.templaterEnabled);
+    };
+
+    new Setting(containerEl)
+      .setName(t('settings.templater.enable'))
+      .setDesc(t('settings.templater.enableDesc'))
+      .addToggle((toggle) => {
+        toggle.setValue(this.plugin.settings.templaterEnabled).onChange(async (value: boolean) => {
+          this.plugin.settings.templaterEnabled = value;
+          await this.plugin.saveSettings();
+          updateTemplatePathVisibility();
+        });
+      });
+
+    // Move templatePathContainer after toggle so it appears cleanly below the toggle
+    containerEl.appendChild(templatePathContainer);
+    updateTemplatePathVisibility();
+
+    const templatePathSetting = new Setting(templatePathContainer)
+      .setName(t('settings.templater.templateFile'))
+      .setDesc(t('settings.templater.templateFileDesc'));
+
+    const templateInputEl = templatePathSetting.controlEl.createEl('input', {
+      type: 'text',
+      cls: 'folder-input-field templater-template-input',
+      value: this.plugin.settings.templaterTemplatePath || '',
+    });
+
+    new FileSuggest(this.app, templateInputEl, t('settings.templater.templatePlaceholder'));
+
+    const templateValidationEl = templatePathContainer.createDiv({
+      cls: 'api-credentials-warning macros-u-hidden',
+    });
+
+    const updateTemplateValidation = (rawPath: string) => {
+      const trimmed = rawPath.trim();
+      if (!trimmed) {
+        templateValidationEl.addClass('macros-u-hidden');
+        return;
+      }
+      const resolved = resolveTemplateFile(this.app, trimmed);
+      if (resolved) {
+        templateValidationEl.addClass('macros-u-hidden');
+      } else {
+        templateValidationEl.setText(t('settings.templater.templateNotFound', { path: trimmed }));
+        templateValidationEl.removeClass('macros-u-hidden');
+      }
+    };
+
+    updateTemplateValidation(this.plugin.settings.templaterTemplatePath || '');
+
+    const saveTemplatePath = () => {
+      const raw = templateInputEl.value.trim();
+      const nextPath = raw ? normalizePath(raw) : '';
+      updateTemplateValidation(nextPath);
+      if (this.plugin.settings.templaterTemplatePath !== nextPath) {
+        this.plugin.settings.templaterTemplatePath = nextPath;
+        void this.plugin.saveSettings();
+      }
+    };
+
+    templateInputEl.addEventListener('input', saveTemplatePath);
+    templateInputEl.addEventListener('change', saveTemplatePath);
+    templateInputEl.addEventListener('blur', saveTemplatePath);
 
     // =======================================
     // NUTRITION TARGETS (Enhanced with kJ support)

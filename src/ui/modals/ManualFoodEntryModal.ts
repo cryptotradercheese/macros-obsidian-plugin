@@ -7,6 +7,11 @@ import {
   MicronutrientCategory,
   getPinnedMicronutrientKeys,
 } from '../../utils/nutrition/micronutrients';
+import {
+  FoodTemplateContext,
+  createFoodNoteWithTemplater,
+  shouldUseTemplater,
+} from '../../core/templater';
 
 /**
  * Modal for manually entering food nutritional data with "Add More" functionality
@@ -813,13 +818,49 @@ created: ${new Date().toISOString()}
     }
 
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
-    const folder = this.plugin.app.vault.getFolderByPath(folderPath);
-    if (!folder) {
-      await this.plugin.app.vault.createFolder(folderPath);
-    }
-
     const filePath = normalizePath(`${folderPath}/${fileName}`);
-    await this.plugin.app.vault.create(filePath, frontmatter);
+
+    if (shouldUseTemplater(this.plugin.settings)) {
+      const microMap: Record<string, number> = {};
+      for (const micro of micronutrients) {
+        microMap[micro.key] = micro.value;
+      }
+      const foodContext: FoodTemplateContext = {
+        title: foodName,
+        name: foodName,
+        description: `Per ${servingSize}g - Calories: ${calories}kcal | Fat: ${fat}g | Carbs: ${carbs}g | Protein: ${protein}g`,
+        source: 'manual_entry',
+        calories,
+        kj,
+        protein,
+        fat,
+        carbs,
+        serving_size: `${servingSize}g`,
+        servingSize: `${servingSize}g`,
+        servingSizeGrams: servingSize,
+        ...(defaultServing && defaultServing !== servingSize
+          ? {
+              default_serving_size: `${defaultServing}g`,
+              defaultServingSize: `${defaultServing}g`,
+              defaultServingSizeGrams: defaultServing,
+            }
+          : {}),
+        micronutrients: microMap,
+        created: new Date().toISOString(),
+      };
+      await createFoodNoteWithTemplater(
+        this.plugin.app,
+        this.plugin.settings.templaterTemplatePath,
+        filePath,
+        foodContext
+      );
+    } else {
+      const folder = this.plugin.app.vault.getFolderByPath(folderPath);
+      if (!folder) {
+        await this.plugin.app.vault.createFolder(folderPath);
+      }
+      await this.plugin.app.vault.create(filePath, frontmatter);
+    }
 
     this.addedItems.push(foodName);
     this.plugin.dataManager.invalidateFileCache();
