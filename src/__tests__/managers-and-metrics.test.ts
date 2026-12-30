@@ -202,6 +202,12 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(zeroCarbNote).toMatch(/^sugar: 0$/m);
     expect(zeroCarbNote).toMatch(/^niacin: 0\.009634$/m);
     expect(zeroCarbNote).toMatch(/^vitamin_b12: 0\.00000027$/m);
+    expect(zeroCarbNote).toMatch(
+      /^source: https:\/\/fdc\.nal\.usda\.gov\/food-details\/2705964\/nutrients$/m
+    );
+    expect(zeroCarbNote).toContain(
+      '[USDA FoodData Central](https://fdc.nal.usda.gov/food-details/2705964/nutrients)'
+    );
     expect(zeroCarbNote).not.toMatch(/^serving_size:/m);
     expect(zeroCarbNote).not.toMatch(/^vitamin_c:/m);
 
@@ -209,11 +215,15 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     await handler({
       food_id: '555',
       food_name: 'Peanut Butter Spoon',
+      food_url: 'https://foods.fatsecret.com/calories-nutrition/generic/peanut-butter',
       food_description: 'Per 50g - Calories: 294kcal | Fat: 25g | Carbs: 10g | Protein: 12.5g',
     });
 
     const normalizedNote = getSavedContent();
     expect(normalizedNote).not.toMatch(/^serving_size:/m);
+    expect(normalizedNote).toMatch(
+      /^source: https:\/\/foods\.fatsecret\.com\/calories-nutrition\/generic\/peanut-butter$/m
+    );
     expect(normalizedNote).toMatch(/^calories: 588$/m);
     expect(normalizedNote).toMatch(/^fat: 50$/m);
     expect(normalizedNote).toMatch(/^carbs: 20$/m);

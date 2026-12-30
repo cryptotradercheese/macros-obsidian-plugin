@@ -86,6 +86,7 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
 
     expect(results).toHaveLength(1);
     expect(results[0].gtinUpc).toBe('012345678905');
+    expect(results[0].sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/123456/nutrients');
     // Must stay 450 kcal / 100g (NOT double-scaled by 100/40 = 1125 kcal!)
     expect(results[0].displayDescription).toContain('Calories: 450kcal');
     expect(results[0].displayDescription).toContain('Protein: 10g');
@@ -396,6 +397,7 @@ describe('Open Food Facts API (src/core/openFoodFacts.ts)', () => {
 
     const product = await getOffProductDetails(mockApp, '0000111122223', 'en');
     expect(product).not.toBeNull();
+    expect(product?.sourceUrl).toBe('https://world.openfoodfacts.org/product/0000111122223');
     expect(product?.displayDescription).toContain('Calories: 884kcal');
     expect(product?.dataQuality).toBe('high');
   });
@@ -513,6 +515,7 @@ describe('FatSecret OAuth & Search (src/core/api.ts & src/core/search.ts)', () =
             {
               food_id: '888',
               food_name: 'Almonds',
+              food_url: 'https://foods.fatsecret.com/calories-nutrition/usda/almonds',
               food_description:
                 'Per 50g - Calories: 289kcal | Fat: 24.9g | Carbs: 10.8g | Protein: 10.6g',
             },
@@ -524,6 +527,9 @@ describe('FatSecret OAuth & Search (src/core/api.ts & src/core/search.ts)', () =
     const results = await searchFatSecret(mockApp, 'almonds', 0, 10, 'key', 'secret');
     expect(results).toHaveLength(1);
     expect(results[0].gramsServing).toBe(100);
+    expect(results[0].sourceUrl).toBe(
+      'https://foods.fatsecret.com/calories-nutrition/usda/almonds'
+    );
     expect(results[0].calories).toBe(578);
     expect(results[0].fat).toBe(49.8);
     expect(results[0].carbs).toBe(21.6);

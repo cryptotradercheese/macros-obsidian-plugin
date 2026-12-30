@@ -22,8 +22,14 @@ export interface FoodTemplateContext {
   name: string;
   /** Source description string (e.g. "Per 100g - Calories: 64.7kcal | ..."). */
   description: string;
-  /** Source identifier: 'usda' | 'openfoodfacts' | 'fatsecret' | 'manual_entry'. */
+  /** Concrete source URL for this specific food (or 'manual_entry' for manual notes). */
   source: string;
+  /** Concrete URL for this specific food item (both snake_case & camelCase; undefined for manual entry). */
+  source_url?: string;
+  sourceUrl?: string;
+  /** Source provider identifier: 'usda' | 'openfoodfacts' | 'fatsecret' | 'manual_entry'. */
+  source_provider: string;
+  sourceProvider: string;
 
   /** Macronutrients per serving_size; undefined when not reported by the source. */
   calories?: number;
@@ -134,6 +140,8 @@ export interface FoodTemplateContextInput {
   name: string;
   description: string;
   source: string;
+  sourceUrl?: string;
+  sourceProvider?: string;
   calories?: number;
   kj?: number;
   protein?: number;
@@ -178,11 +186,16 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
     }
   }
 
+  const provider = input.sourceProvider ?? input.source;
+  const concreteSource = input.sourceUrl || input.source;
   const ctx: FoodTemplateContext = {
     title: input.title,
     name: input.name,
     description: input.description,
-    source: input.source,
+    source: concreteSource,
+    ...(input.sourceUrl ? { source_url: input.sourceUrl, sourceUrl: input.sourceUrl } : {}),
+    source_provider: provider,
+    sourceProvider: provider,
     calories: input.calories,
     kj: input.kj,
     protein: input.protein,

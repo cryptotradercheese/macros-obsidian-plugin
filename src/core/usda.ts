@@ -102,6 +102,8 @@ export interface UsdaFoodResult {
   protein?: number;
   fat?: number;
   carbs?: number;
+  /** Concrete URL for this specific food on fdc.nal.usda.gov. */
+  sourceUrl: string;
   /** Canonical micronutrient amounts per 100g, converted to grams (`g`). */
   micronutrients?: Record<string, number>;
 }
@@ -270,6 +272,7 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
       protein: macros.protein,
       fat: macros.fat,
       carbs: macros.carbs,
+      sourceUrl: `https://fdc.nal.usda.gov/food-details/${food.fdcId}/nutrients`,
       micronutrients: extractUsdaMicronutrients(food),
     };
   } catch {

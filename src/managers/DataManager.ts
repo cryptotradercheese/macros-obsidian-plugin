@@ -558,8 +558,30 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
           emittedFrontmatterKeys.add(key);
         }
 
+        // Resolve concrete per-food source URL (USDA food-details, OFF product page, FatSecret food_url)
+        const fdcId =
+          additionalMetadata.source === 'usda' && unified?.id
+            ? unified.id.replace('usda_', '')
+            : undefined;
+        const offCode =
+          additionalMetadata.source === 'openfoodfacts' && unified?.id
+            ? unified.id.replace('off_', '')
+            : undefined;
+        const fsUrl =
+          (unified?.raw as { food_url?: string } | undefined)?.food_url ?? legacyItem?.food_url;
+        const resolvedSourceUrl =
+          unified?.sourceUrl ||
+          (additionalMetadata.source === 'usda' && fdcId
+            ? `https://fdc.nal.usda.gov/food-details/${fdcId}/nutrients`
+            : additionalMetadata.source === 'openfoodfacts' && offCode
+              ? `https://world.openfoodfacts.org/product/${offCode}`
+              : additionalMetadata.source === 'fatsecret' && fsUrl
+                ? fsUrl
+                : '');
+        const concreteSource = resolvedSourceUrl || additionalMetadata.source;
+
         // Add source-specific metadata
-        frontmatter += `\nsource: ${additionalMetadata.source}`;
+        frontmatter += `\nsource: ${concreteSource}`;
 
         if (additionalMetadata.source === 'openfoodfacts') {
           // Add Open Food Facts specific fields (YAML-escaped)
@@ -677,14 +699,20 @@ ${additionalMetadata.ingredients}`;
 
 **Source:** `;
         if (additionalMetadata.source === 'openfoodfacts') {
-          frontmatter += 'Open Food Facts (Community Database)';
+          frontmatter += resolvedSourceUrl
+            ? `[Open Food Facts](${resolvedSourceUrl})`
+            : 'Open Food Facts (Community Database)';
           if (additionalMetadata.dataQuality) {
             frontmatter += ` - Data Quality: ${additionalMetadata.dataQuality.charAt(0).toUpperCase() + additionalMetadata.dataQuality.slice(1)}`;
           }
         } else if (additionalMetadata.source === 'usda') {
-          frontmatter += 'USDA FoodData Central';
+          frontmatter += resolvedSourceUrl
+            ? `[USDA FoodData Central](${resolvedSourceUrl})`
+            : 'USDA FoodData Central';
         } else {
-          frontmatter += 'FatSecret Platform API';
+          frontmatter += resolvedSourceUrl
+            ? `[FatSecret](${resolvedSourceUrl})`
+            : 'FatSecret Platform API';
         }
 
         // Add data quality notice for Open Food Facts
@@ -708,20 +736,14 @@ ${additionalMetadata.ingredients}`;
               const n = parseFloat(s);
               return Number.isFinite(n) ? n : undefined;
             };
-            const fdcId =
-              additionalMetadata.source === 'usda' && unified?.id
-                ? unified.id.replace('usda_', '')
-                : undefined;
-            const offCode =
-              additionalMetadata.source === 'openfoodfacts' && unified?.id
-                ? unified.id.replace('off_', '')
-                : undefined;
             const servingGrams = Number.isFinite(storedServingGrams) ? storedServingGrams : 100;
             const foodContext = buildFoodTemplateContext({
               title: foodName.trim(),
               name: foodName,
               description: unified?.description ?? legacyItem?.food_description ?? '',
-              source: additionalMetadata.source,
+              source: concreteSource,
+              sourceUrl: resolvedSourceUrl || undefined,
+              sourceProvider: additionalMetadata.source,
               calories: parseOptNum(nutritionalData.calories),
               protein: parseOptNum(nutritionalData.protein),
               fat: parseOptNum(nutritionalData.fat),

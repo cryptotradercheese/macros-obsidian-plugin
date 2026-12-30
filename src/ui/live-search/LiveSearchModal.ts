@@ -811,6 +811,7 @@ export class LiveFoodSearchModal extends Modal {
             description: item.displayDescription,
             gramsServing: item.gramsServing,
             source: 'openfoodfacts' as const,
+            sourceUrl: item.sourceUrl,
             brandName: item.brands,
             calories: item.calories,
             protein: item.protein,
@@ -870,6 +871,7 @@ export class LiveFoodSearchModal extends Modal {
             description: item.displayDescription,
             gramsServing: item.gramsServing,
             source: 'usda' as const,
+            sourceUrl: item.sourceUrl,
             brandName: item.brandName,
             isFoundation: item.isFoundation,
             isBranded: item.isBranded,
@@ -904,6 +906,7 @@ export class LiveFoodSearchModal extends Modal {
             description: item.displayDescription,
             gramsServing: item.gramsServing,
             source: 'usda' as const,
+            sourceUrl: item.sourceUrl,
             brandName: item.brandName,
             isFoundation: item.isFoundation,
             isBranded: item.isBranded,
@@ -938,6 +941,7 @@ export class LiveFoodSearchModal extends Modal {
             description: item.displayDescription,
             gramsServing: item.gramsServing,
             source: 'usda' as const,
+            sourceUrl: item.sourceUrl,
             brandName: item.brandName,
             isFoundation: item.isFoundation,
             isBranded: item.isBranded,
@@ -972,6 +976,7 @@ export class LiveFoodSearchModal extends Modal {
             description: item.displayDescription,
             gramsServing: item.gramsServing,
             source: 'usda' as const,
+            sourceUrl: item.sourceUrl,
             brandName: item.brandName,
             isFoundation: item.isFoundation,
             isBranded: item.isBranded,
@@ -1517,6 +1522,26 @@ export class LiveFoodSearchModal extends Modal {
       food.source === 'usda' && food.raw && typeof food.raw === 'object' && 'fdcId' in food.raw
         ? String((food.raw as Record<string, string>).fdcId)
         : '';
+    const offCode =
+      food.source === 'openfoodfacts' &&
+      food.raw &&
+      typeof food.raw === 'object' &&
+      'code' in food.raw
+        ? String((food.raw as Record<string, string>).code)
+        : '';
+    const resolvedSourceUrl =
+      food.sourceUrl ||
+      (food.source === 'usda' && fdcId
+        ? `https://fdc.nal.usda.gov/food-details/${fdcId}/nutrients`
+        : food.source === 'openfoodfacts' && offCode
+          ? `https://world.openfoodfacts.org/product/${offCode}`
+          : food.source === 'fatsecret' &&
+              food.raw &&
+              typeof food.raw === 'object' &&
+              'food_url' in food.raw
+            ? String((food.raw as Record<string, string>).food_url || '')
+            : '');
+    const concreteSource = resolvedSourceUrl || food.source;
 
     // Sanitize filename for actual file creation
     const safeFileName = this.sanitizeFileName(fileName);
@@ -1531,7 +1556,7 @@ calories:${formatYamlMacro(calories)}
 protein:${formatYamlMacro(protein)}
 fat:${formatYamlMacro(fat)}
 carbs:${formatYamlMacro(carbs)}${defaultServing && defaultServing !== servingSize ? `\ndefault_serving_size: ${defaultServing}g` : ''}
-source: ${food.source}`;
+source: ${concreteSource}`;
 
     // Track emitted frontmatter keys to prevent duplicate YAML keys
     const emittedKeys = new Set<string>([
@@ -1547,10 +1572,6 @@ source: ${food.source}`;
     if (food.source === 'usda') {
       frontmatter += `\nfdc_id: ${fdcId}\ndata_type: ${JSON.stringify(food.dataType || '')}`;
     } else if (food.source === 'openfoodfacts') {
-      const offCode =
-        food.raw && typeof food.raw === 'object' && 'code' in food.raw
-          ? String((food.raw as Record<string, string>).code)
-          : '';
       frontmatter += `\noff_code: ${JSON.stringify(offCode)}`;
     }
 
@@ -1598,11 +1619,15 @@ ${food.description}
 
     let sourceText = '';
     if (food.source === 'usda') {
-      sourceText = 'USDA FoodData Central';
+      sourceText = resolvedSourceUrl
+        ? `[USDA FoodData Central](${resolvedSourceUrl})`
+        : 'USDA FoodData Central';
     } else if (food.source === 'openfoodfacts') {
-      sourceText = 'Open Food Facts (Community Database)';
+      sourceText = resolvedSourceUrl
+        ? `[Open Food Facts](${resolvedSourceUrl})`
+        : 'Open Food Facts (Community Database)';
     } else {
-      sourceText = 'FatSecret';
+      sourceText = resolvedSourceUrl ? `[FatSecret](${resolvedSourceUrl})` : 'FatSecret';
     }
 
     frontmatter += `\n\n**Source:** ${sourceText}`;
@@ -1635,18 +1660,13 @@ ${food.description}
 
     try {
       if (shouldUseTemplater(this.plugin.settings)) {
-        const offCode =
-          food.source === 'openfoodfacts' &&
-          food.raw &&
-          typeof food.raw === 'object' &&
-          'code' in food.raw
-            ? String((food.raw as Record<string, string>).code)
-            : undefined;
         const foodContext = buildFoodTemplateContext({
           title: fileName.trim(),
           name: food.name,
           description: food.description || '',
-          source: food.source,
+          source: concreteSource,
+          sourceUrl: resolvedSourceUrl || undefined,
+          sourceProvider: food.source,
           calories,
           protein,
           fat,
@@ -1659,7 +1679,7 @@ ${food.description}
           fdcId: fdcId || undefined,
           dataType: food.dataType,
           foundationFood: food.isFoundation ? true : undefined,
-          offCode,
+          offCode: offCode || undefined,
           categories: food.categories,
           ingredients: food.ingredients,
           nutritionGrade: food.nutritionGrade,
@@ -1765,6 +1785,7 @@ ${food.description}
             description: item.displayDescription,
             gramsServing: item.gramsServing,
             source: 'openfoodfacts' as const,
+            sourceUrl: item.sourceUrl,
             brandName: item.brands,
             calories: item.calories,
             protein: item.protein,
@@ -1805,6 +1826,7 @@ ${food.description}
               description: item.displayDescription,
               gramsServing: item.gramsServing,
               source: 'usda' as const,
+              sourceUrl: item.sourceUrl,
               brandName: item.brandName,
               isFoundation: item.isFoundation,
               isBranded: item.isBranded,
@@ -1839,6 +1861,7 @@ ${food.description}
               description: item.displayDescription,
               gramsServing: item.gramsServing,
               source: 'usda' as const,
+              sourceUrl: item.sourceUrl,
               brandName: item.brandName,
               isFoundation: item.isFoundation,
               isBranded: item.isBranded,
@@ -1873,6 +1896,7 @@ ${food.description}
               description: item.displayDescription,
               gramsServing: item.gramsServing,
               source: 'usda' as const,
+              sourceUrl: item.sourceUrl,
               brandName: item.brandName,
               isFoundation: item.isFoundation,
               isBranded: item.isBranded,
@@ -1907,6 +1931,7 @@ ${food.description}
               description: item.displayDescription,
               gramsServing: item.gramsServing,
               source: 'usda' as const,
+              sourceUrl: item.sourceUrl,
               brandName: item.brandName,
               isFoundation: item.isFoundation,
               isBranded: item.isBranded,

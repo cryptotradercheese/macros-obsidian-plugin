@@ -16,6 +16,7 @@ export interface FoodItem {
   food_id?: string;
   food_name: string;
   food_description: string;
+  food_url?: string;
 }
 
 /** Shape of the FatSecret error object returned on failed requests. */

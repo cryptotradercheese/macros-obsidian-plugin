@@ -165,8 +165,9 @@ export interface OffFoodResult {
   dataQuality: 'high' | 'medium' | 'low';
   // Canonical micronutrient amounts per 100g in grams (`g`).
   micronutrients?: Record<string, number>;
-  // Source identifier
+  // Source identifier and concrete product URL
   source: 'openfoodfacts';
+  sourceUrl: string;
 }
 
 /**
@@ -392,6 +393,7 @@ function processOffProduct(product: OffProduct, userLocale = 'en'): OffFoodResul
       dataQuality,
       micronutrients: extractOffMicronutrients(nutriments),
       source: 'openfoodfacts' as const,
+      sourceUrl: `https://world.openfoodfacts.org/product/${product.code}`,
     };
   } catch {
     return null;

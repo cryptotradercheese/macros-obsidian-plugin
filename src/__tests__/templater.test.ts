@@ -120,7 +120,9 @@ const sampleFood: FoodTemplateContext = buildFoodTemplateContext({
   name: 'Apples, fuji, with skin, raw',
   description:
     'Per 100g - Calories: 64.7kcal | Fat: 0.16g | Carbs: 15.7g | Protein: 0.15g [Foundation]',
-  source: 'usda',
+  source: 'https://fdc.nal.usda.gov/food-details/1750340/nutrients',
+  sourceUrl: 'https://fdc.nal.usda.gov/food-details/1750340/nutrients',
+  sourceProvider: 'usda',
   calories: 64.7,
   protein: 0.148,
   fat: 0.162,
@@ -174,6 +176,11 @@ describe('Templater integration (src/core/templater.ts)', () => {
   test('buildFoodTemplateContext provides full snake_case + camelCase symmetry and top-level vitamins/minerals', () => {
     expect(sampleFood.foundation_food).toBe(true);
     expect(sampleFood.foundationFood).toBe(true);
+    expect(sampleFood.source).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
+    expect(sampleFood.source_url).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
+    expect(sampleFood.sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
+    expect(sampleFood.source_provider).toBe('usda');
+    expect(sampleFood.sourceProvider).toBe('usda');
     expect(sampleFood.serving_size).toBe('100g');
     expect(sampleFood.servingSize).toBe('100g');
     expect(sampleFood.serving_size_grams).toBe(100);

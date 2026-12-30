@@ -20,6 +20,7 @@ export interface UnifiedFoodResult {
   description: string; // nutrition summary or short description
   gramsServing: number; // representative serving in grams (must exist)
   source: 'fatsecret' | 'usda' | 'openfoodfacts';
+  sourceUrl?: string; // concrete URL for this specific food item
   brandName?: string; // brand name if available
   isFoundation?: boolean; // true for USDA foundation foods
   isBranded?: boolean; // true for USDA branded foods
@@ -70,6 +71,7 @@ export async function searchOpenFoodFactsUnified(
       description: item.displayDescription,
       gramsServing: item.gramsServing,
       source: 'openfoodfacts' as const,
+      sourceUrl: item.sourceUrl,
       brandName: item.brands,
       calories: item.calories,
       protein: item.protein,
@@ -152,6 +154,7 @@ export async function searchFatSecret(
         description: normalizedDescription,
         gramsServing: 100,
         source: 'fatsecret' as const,
+        sourceUrl: item.food_url,
         calories,
         fat,
         carbs,
@@ -191,6 +194,7 @@ export async function searchUsda(
       description: item.displayDescription,
       gramsServing: item.gramsServing,
       source: 'usda' as const,
+      sourceUrl: item.sourceUrl,
       brandName: item.brandName,
       isFoundation: item.isFoundation,
       isBranded: item.isBranded,
@@ -485,6 +489,7 @@ export async function searchOpenFoodFactsByCategory(
       description: item.displayDescription,
       gramsServing: item.gramsServing,
       source: 'openfoodfacts' as const,
+      sourceUrl: item.sourceUrl,
       brandName: item.brands,
       calories: item.calories,
       protein: item.protein,
