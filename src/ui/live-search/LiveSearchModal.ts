@@ -1315,10 +1315,10 @@ export class LiveFoodSearchModal extends Modal {
   }
 
   private async promptForFileName(food: UnifiedFoodResult): Promise<void> {
-    // Create a simple modal for file name input
+    // Default filename is the API food title with unsupported filename characters removed
     const modal = new FileNameModal(
       this.app,
-      food.name,
+      this.sanitizeFileName(food.name),
       food.gramsServing || 100, // Pass the original serving size
       async (fileName: string, defaultServing?: number) => {
         // Use the SAME sanitization logic as DataManager
@@ -1542,7 +1542,9 @@ export class LiveFoodSearchModal extends Modal {
             ? String((food.raw as Record<string, string>).food_url || '')
             : '');
 
-    // Sanitize filename for actual file creation
+    // Exact food title from the API (used for heading & Templater `food.title`)
+    const apiFoodTitle = food.name.trim();
+    // Sanitize filename for actual file creation (unsupported filename chars removed)
     const safeFileName = this.sanitizeFileName(fileName);
 
     const formatYamlMacro = (val: number | undefined): string =>
@@ -1594,7 +1596,7 @@ source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${resolvedSourceUrl}`
     frontmatter += `\ncreated: ${new Date().toISOString()}
 ---
 
-# ${fileName}
+# ${apiFoodTitle}
 
 ${food.description}
 
@@ -1661,8 +1663,7 @@ ${food.description}
     try {
       if (shouldUseTemplater(this.plugin.settings)) {
         const foodContext = buildFoodTemplateContext({
-          title: fileName.trim(),
-          name: food.name,
+          title: apiFoodTitle,
           description: food.description || '',
           source: food.source,
           sourceUrl: resolvedSourceUrl || undefined,

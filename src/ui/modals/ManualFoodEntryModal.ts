@@ -853,7 +853,6 @@ created: ${new Date().toISOString()}
       }
       const foodContext = buildFoodTemplateContext({
         title: foodName,
-        name: foodName,
         description: `Per ${servingSize}g - Calories: ${calories}kcal | Fat: ${fat}g | Carbs: ${carbs}g | Protein: ${protein}g`,
         source: 'manual_entry',
         calories,

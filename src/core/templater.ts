@@ -16,10 +16,8 @@ import { MICRONUTRIENT_KEYS, formatGramAmount } from '../utils/nutrition/micronu
  *  - Explicit API `0` values remain `0`.
  */
 export interface FoodTemplateContext {
-  /** Final note title / filename (without `.md` extension). */
+  /** Exact food title from the source API (or manual entry). */
   title: string;
-  /** Original food name from the data source or manual entry. */
-  name: string;
   /** Source description string (e.g. "Per 100g - Calories: 64.7kcal | ..."). */
   description: string;
   /** Source identifier: 'usda' | 'openfoodfacts' | 'fatsecret' | 'manual_entry'. */
@@ -98,7 +96,6 @@ export interface FoodTemplateContext {
 
   /** Optional source-specific metadata (both snake_case & camelCase; undefined when absent). */
   brand?: string;
-  brands?: string;
   fdc_id?: string;
   fdcId?: string;
   data_type?: string;
@@ -128,7 +125,6 @@ export interface FoodTemplateContext {
 
 export interface FoodTemplateContextInput {
   title: string;
-  name: string;
   description: string;
   source: string;
   sourceUrl?: string;
@@ -176,7 +172,6 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
 
   const ctx: FoodTemplateContext = {
     title: input.title,
-    name: input.name,
     description: input.description,
     source: input.source,
     ...(input.sourceUrl ? { source_url: input.sourceUrl, sourceUrl: input.sourceUrl } : {}),
@@ -200,7 +195,6 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
 
   if (input.brand) {
     ctx.brand = input.brand;
-    ctx.brands = input.brand;
   }
   if (input.fdcId) {
     ctx.fdc_id = input.fdcId;

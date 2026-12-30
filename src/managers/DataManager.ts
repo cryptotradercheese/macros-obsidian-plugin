@@ -738,7 +738,6 @@ ${additionalMetadata.ingredients}`;
             };
             const foodContext = buildFoodTemplateContext({
               title: foodName.trim(),
-              name: foodName,
               description: unified?.description ?? legacyItem?.food_description ?? '',
               source: additionalMetadata.source,
               sourceUrl: resolvedSourceUrl || undefined,

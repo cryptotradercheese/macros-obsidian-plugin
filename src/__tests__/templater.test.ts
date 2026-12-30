@@ -117,7 +117,6 @@ function makeMockApp(options: {
 
 const sampleFood: FoodTemplateContext = buildFoodTemplateContext({
   title: 'Apples, fuji, with skin, raw',
-  name: 'Apples, fuji, with skin, raw',
   description:
     'Per 100g - Calories: 64.7kcal | Fat: 0.16g | Carbs: 15.7g | Protein: 0.15g [Foundation]',
   source: 'usda',
@@ -176,6 +175,8 @@ describe('Templater integration (src/core/templater.ts)', () => {
     expect(sampleFood.source).toBe('usda');
     expect(sampleFood.source_url).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
     expect(sampleFood.sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/1750340/nutrients');
+    expect('name' in sampleFood).toBe(false);
+    expect('brands' in sampleFood).toBe(false);
     expect(sampleFood.default_serving_size).toBe('150g');
     expect(sampleFood.defaultServingSize).toBe('150g');
     expect(sampleFood.default_serving_size_grams).toBe(150);
