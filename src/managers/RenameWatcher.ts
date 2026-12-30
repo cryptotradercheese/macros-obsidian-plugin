@@ -90,8 +90,11 @@ export class RenameWatcher {
       );
 
       if (affectedFiles.length === 0) {
-        // Still update mealTemplates if they reference oldName
+        // Still update mealTemplates (and optional file aliases) if they reference oldName
         await this.updateMealTemplatesOnRename(oldName, newName);
+        if (this.plugin.settings.includeAliasesOnRename) {
+          await this.updateFileAliasesOnRename(file, oldName, newName);
+        }
         new Notice(t('rename.noMatches'));
         return;
       }
@@ -99,6 +102,7 @@ export class RenameWatcher {
       // If auto-confirm is enabled, proceed directly
       if (this.plugin.settings.autoConfirmRenames) {
         await this.performRename(
+          file,
           oldName,
           newName,
           affectedFiles,
@@ -112,7 +116,7 @@ export class RenameWatcher {
           newName,
           affectedFiles,
           (selectedFiles, shouldBackup) =>
-            this.performRename(oldName, newName, selectedFiles, shouldBackup),
+            this.performRename(file, oldName, newName, selectedFiles, shouldBackup),
           () => this.revertFileRename(file, oldPath)
         );
         modal.open();
@@ -152,9 +156,53 @@ export class RenameWatcher {
   }
 
   /**
+   * Update frontmatter `aliases` on the renamed food file when `includeAliasesOnRename` is enabled.
+   */
+  private async updateFileAliasesOnRename(
+    file: TFile,
+    oldName: string,
+    newName: string
+  ): Promise<boolean> {
+    const caseSensitive = this.plugin.settings.caseSensitiveFoodMatch;
+    const matchesOld = (alias: string): boolean =>
+      caseSensitive ? alias === oldName : alias.toLowerCase() === oldName.toLowerCase();
+
+    let updated = false;
+    try {
+      await this.plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+        const raw = fm['aliases'] ?? fm['alias'];
+        const key = 'aliases' in fm ? 'aliases' : 'alias' in fm ? 'alias' : null;
+        if (!key || raw == null) return;
+
+        if (typeof raw === 'string') {
+          if (matchesOld(raw.trim())) {
+            fm[key] = newName;
+            updated = true;
+          }
+        } else if (Array.isArray(raw)) {
+          const next = (raw as unknown[]).map((entry: unknown) => {
+            if (typeof entry === 'string' && matchesOld(entry.trim())) {
+              updated = true;
+              return newName;
+            }
+            return entry;
+          });
+          if (updated) {
+            fm[key] = next;
+          }
+        }
+      });
+    } catch (error) {
+      this.plugin.logger.error(`Error updating aliases for ${file.path}:`, error);
+    }
+    return updated;
+  }
+
+  /**
    * Perform the actual rename operation
    */
   private async performRename(
+    renamedFile: TFile,
     oldName: string,
     newName: string,
     affectedFiles: Array<{
@@ -202,8 +250,11 @@ export class RenameWatcher {
         }
       }
 
-      // Also update meal templates and refresh live views
+      // Also update meal templates, optional file aliases, and refresh live views
       const templatesUpdated = await this.updateMealTemplatesOnRename(oldName, newName);
+      if (this.plugin.settings.includeAliasesOnRename) {
+        await this.updateFileAliasesOnRename(renamedFile, oldName, newName);
+      }
       this.plugin.dataManager.invalidateFileCache();
       if (successCount > 0 || templatesUpdated) {
         this.plugin.refreshMacrosTables();

@@ -5,6 +5,8 @@ import { MetricsCalculator } from '../processors/macroscalc/metrics/MetricsCalcu
 import { TotalsAndAveragesMetric } from '../processors/macroscalc/metrics/builtins/TotalsAndAveragesMetric';
 import { TrendsMetric } from '../processors/macroscalc/metrics/builtins/TrendsMetric';
 import { MetricData } from '../processors/macroscalc/metrics/MetricsRegistry';
+import { registerCommands } from '../commands/CommandRegistrar';
+import { RenameWatcher } from '../managers/RenameWatcher';
 import MacrosPlugin from '../main';
 
 function makeTFile(path: string): TFile {
@@ -330,5 +332,84 @@ describe('MetricsCalculator & Built-in Metrics', () => {
     const twoDayRes = metric.calculate(twoDayData);
     expect(twoDayRes.length).toBeGreaterThanOrEqual(4);
     expect(String(twoDayRes[0].value).replace(/,/g, '')).toContain('2100');
+  });
+});
+
+describe('CommandRegistrar & RenameWatcher settings wiring', () => {
+  test('toggle-debug-mode command dynamically respects developerModeEnabled via checkCallback', () => {
+    const registered: Array<{ id: string; checkCallback?: (checking: boolean) => boolean }> = [];
+    let debugState = false;
+    const mockPlugin = {
+      settings: { developerModeEnabled: false, fatSecretApiKey: '', fatSecretApiSecret: '' },
+      logger: {
+        debug: jest.fn(),
+        error: jest.fn(),
+        getDebugMode: () => debugState,
+        setDebugMode: (v: boolean) => {
+          debugState = v;
+        },
+      },
+      addCommand: (cmd: { id: string; checkCallback?: (checking: boolean) => boolean }) => {
+        registered.push(cmd);
+      },
+      dataManager: { createFoodItemCallback: () => jest.fn() },
+    } as unknown as MacrosPlugin;
+
+    registerCommands(mockPlugin);
+    const dbgCmd = registered.find((c) => c.id === 'toggle-debug-mode');
+    expect(dbgCmd).toBeDefined();
+    expect(dbgCmd?.checkCallback?.(true)).toBe(false);
+
+    mockPlugin.settings.developerModeEnabled = true;
+    expect(dbgCmd?.checkCallback?.(true)).toBe(true);
+    expect(dbgCmd?.checkCallback?.(false)).toBe(true);
+    expect(debugState).toBe(true);
+  });
+
+  test('RenameWatcher updates frontmatter aliases when includeAliasesOnRename is enabled', async () => {
+    const fm: Record<string, unknown> = { aliases: ['Old Oats', 'Breakfast Grain'] };
+    const renamedFile = makeTFile('Nutrition/New Oats.md');
+
+    let renameHandler: ((file: TFile, oldPath: string) => void) | null = null;
+    const mockPlugin = {
+      settings: {
+        followRenamesEnabled: true,
+        includeAliasesOnRename: true,
+        caseSensitiveFoodMatch: true,
+        storageFolder: 'Nutrition',
+        mealTemplates: [],
+        autoConfirmRenames: true,
+        backupOnRename: false,
+      },
+      app: {
+        vault: {
+          on: (_event: string, cb: (file: TFile, oldPath: string) => void) => {
+            renameHandler = cb;
+            return {};
+          },
+          getMarkdownFiles: () => [],
+        },
+        fileManager: {
+          processFrontMatter: async (
+            _file: TFile,
+            fn: (frontmatter: Record<string, unknown>) => void
+          ) => {
+            fn(fm);
+          },
+        },
+      },
+      registerEvent: jest.fn(),
+      logger: { debug: jest.fn(), error: jest.fn() },
+      saveSettings: jest.fn(),
+    } as unknown as MacrosPlugin;
+
+    const watcher = new RenameWatcher(mockPlugin);
+    watcher.init();
+    expect(renameHandler).not.toBeNull();
+    if (renameHandler) {
+      renameHandler(renamedFile, 'Nutrition/Old Oats.md');
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fm.aliases).toEqual(['New Oats', 'Breakfast Grain']);
   });
 });

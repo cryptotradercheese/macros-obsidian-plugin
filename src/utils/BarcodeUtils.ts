@@ -496,20 +496,26 @@ export class MobilePermissionHandler {
       !!(window as Window & { require?: unknown }).require || Platform.isDesktopApp;
 
     if (isObsidianDesktop) {
-      return `Camera permission denied in Obsidian. Possible solutions:
-
-1. Check Windows camera privacy settings:
+      const osStep = Platform.isWin
+        ? `1. Check Windows camera privacy settings:
    - Go to Windows Settings > Privacy & Security > Camera
    - Ensure "Camera access" is turned on
-   - Ensure "Let apps access your camera" is turned on
-   
+   - Ensure "Let apps access your camera" is turned on`
+        : Platform.isMacOS
+          ? `1. Check macOS camera privacy settings:
+   - Go to System Settings > Privacy & Security > Camera
+   - Ensure Obsidian is allowed to access the camera`
+          : `1. Check system camera permissions and ensure a camera device is connected and accessible to Obsidian`;
+
+      return `Camera permission denied in Obsidian. Possible solutions:
+
+${osStep}
+
 2. Restart Obsidian completely and try again
 
 3. Try the "Upload Image" option instead
 
-4. Check if other apps (like Camera app) can access your camera
-
-5. If using antivirus software, check if it's blocking camera access`;
+4. Check if another app is currently using your camera`;
     } else {
       return `Camera permission denied. Please:
 1. Check browser camera permissions
@@ -533,7 +539,13 @@ export class MobilePermissionHandler {
       !!(window as Window & { require?: unknown }).require || Platform.isDesktopApp;
 
     if (isObsidianDesktop) {
-      return `📱 Desktop: Check Windows camera settings (Settings > Privacy & Security > Camera) and ensure camera access is enabled for apps.`;
+      if (Platform.isWin) {
+        return '📱 Desktop: Check Windows camera settings (Settings > Privacy & Security > Camera) and ensure camera access is enabled for apps.';
+      }
+      if (Platform.isMacOS) {
+        return '📱 Desktop: Check macOS camera permissions (System Settings > Privacy & Security > Camera) and allow Obsidian.';
+      }
+      return '📱 Desktop: Ensure a camera is connected and accessible to Obsidian, or use "Upload image" / "Enter manually" below.';
     } else if (isIOS) {
       return 'On iOS: Tap the "AA" icon in Safari address bar → Website Settings → Camera → Allow';
     } else if (isAndroid) {

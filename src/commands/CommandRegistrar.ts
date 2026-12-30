@@ -93,12 +93,15 @@ export function registerCommands(plugin: MacrosPlugin): void {
     },
   });
 
-  // Command: Toggle debug mode (only available if developer mode is enabled)
-  if (plugin.settings.developerModeEnabled) {
-    plugin.addCommand({
-      id: 'toggle-debug-mode',
-      name: t('commands.toggleDebug'),
-      callback: () => {
+  // Command: Toggle debug mode (dynamically available whenever developer mode is enabled)
+  plugin.addCommand({
+    id: 'toggle-debug-mode',
+    name: t('commands.toggleDebug'),
+    checkCallback: (checking: boolean) => {
+      if (!plugin.settings.developerModeEnabled) {
+        return false;
+      }
+      if (!checking) {
         const isCurrentlyEnabled = plugin.logger.getDebugMode();
         plugin.logger.setDebugMode(!isCurrentlyEnabled);
         new Notice(
@@ -106,9 +109,10 @@ export function registerCommands(plugin: MacrosPlugin): void {
             ? t('notifications.debugEnabled')
             : t('notifications.debugDisabled')
         );
-      },
-    });
-  }
+      }
+      return true;
+    },
+  });
 
   plugin.logger.debug('Commands registered');
 }

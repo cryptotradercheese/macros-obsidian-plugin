@@ -18,7 +18,7 @@ import { I18nManager, t } from '../lang/I18nManager';
 import { convertEnergyUnit } from '../utils/energyUtils';
 import type { Chart } from 'chart.js';
 import { DEFAULT_SETTINGS } from './settingsSchema';
-import { ToleranceData } from '../ui/modals/ToleranceModal';
+import { ToleranceData, ToleranceModal } from '../ui/modals/ToleranceModal';
 import {
   MICRONUTRIENTS,
   MICRONUTRIENT_MAP,
@@ -160,6 +160,42 @@ class SortableTabOrder extends Component {
 
       tabContent.createSpan({ cls: 'tab-label', text: tabLabel });
 
+      const actionsEl = listItem.createDiv({ cls: 'sortable-tab-actions' });
+
+      const moveUpBtn = actionsEl.createEl('button', {
+        type: 'button',
+        cls: 'clickable-icon sortable-move-btn',
+        attr: {
+          'aria-label': t('settings.display.moveUp'),
+          title: t('settings.display.moveUp'),
+        },
+      });
+      setIcon(moveUpBtn, 'arrow-up');
+      moveUpBtn.disabled = index === 0;
+      moveUpBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (index > 0) {
+          void this.moveTab(index, index - 1);
+        }
+      });
+
+      const moveDownBtn = actionsEl.createEl('button', {
+        type: 'button',
+        cls: 'clickable-icon sortable-move-btn',
+        attr: {
+          'aria-label': t('settings.display.moveDown'),
+          title: t('settings.display.moveDown'),
+        },
+      });
+      setIcon(moveDownBtn, 'arrow-down');
+      moveDownBtn.disabled = index === tabOrder.length - 1;
+      moveDownBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (index < tabOrder.length - 1) {
+          void this.moveTab(index, index + 2);
+        }
+      });
+
       listItem.createSpan({
         cls: 'position-indicator',
         text: (index + 1).toString(),
@@ -193,7 +229,7 @@ class SortableTabOrder extends Component {
 
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/html', listItem.outerHTML);
+          e.dataTransfer.setData('text/plain', String(this.draggedIndex));
         }
       }
     });
@@ -212,6 +248,9 @@ class SortableTabOrder extends Component {
 
     this.registerDomEvent(this.listEl, 'dragover', (e: DragEvent) => {
       e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'move';
+      }
 
       const target = e.target as HTMLElement;
       const listItem = target.closest<HTMLElement>('.sortable-tab-item');
@@ -235,7 +274,14 @@ class SortableTabOrder extends Component {
     this.registerDomEvent(this.listEl, 'drop', async (e: DragEvent) => {
       e.preventDefault();
 
-      if (!this.draggedItem) return;
+      const fromIdxStr = e.dataTransfer?.getData('text/plain');
+      const fromIndex =
+        this.draggedIndex >= 0
+          ? this.draggedIndex
+          : fromIdxStr != null && fromIdxStr !== ''
+            ? parseInt(fromIdxStr, 10)
+            : -1;
+      if (fromIndex < 0 || Number.isNaN(fromIndex)) return;
 
       const target = e.target as HTMLElement;
       const dropTarget = target.closest<HTMLElement>('.sortable-tab-item');
@@ -250,7 +296,7 @@ class SortableTabOrder extends Component {
           newIndex = dropIndex + 1;
         }
 
-        await this.moveTab(this.draggedIndex, newIndex);
+        await this.moveTab(fromIndex, newIndex);
       }
 
       this.listEl.querySelectorAll('.sortable-tab-item').forEach((item) => {
@@ -390,6 +436,18 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
     // Render active tab content
     this.renderActiveTab(tabContent);
+  }
+
+  /**
+   * Re-render settings while keeping the current scroll offset intact.
+   */
+  private displayPreservingScroll(): void {
+    const scroller = this.containerEl.closest<HTMLElement>('.vertical-tab-content');
+    const prevScroll = scroller ? scroller.scrollTop : 0;
+    this.display();
+    if (scroller) {
+      scroller.scrollTop = prevScroll;
+    }
   }
 
   /**
@@ -569,6 +627,32 @@ export class NutritionalSettingTab extends PluginSettingTab {
     // =======================================
     new Setting(containerEl).setName(`🎯 ${t('settings.targets.title')}`).setHeading();
 
+    let kcalInputRef: HTMLInputElement | null = null;
+    let kjInputRef: HTMLInputElement | null = null;
+    let proteinInputRef: HTMLInputElement | null = null;
+    let fatInputRef: HTMLInputElement | null = null;
+    let carbsInputRef: HTMLInputElement | null = null;
+
+    const syncTargetInputsFromSettings = () => {
+      if (kcalInputRef) {
+        kcalInputRef.value = this.plugin.settings.dailyCaloriesTarget.toString();
+      }
+      if (kjInputRef) {
+        kjInputRef.value = Math.round(
+          convertEnergyUnit(this.plugin.settings.dailyCaloriesTarget, 'kcal', 'kJ')
+        ).toString();
+      }
+      if (proteinInputRef) {
+        proteinInputRef.value = this.plugin.settings.dailyProteinTarget.toString();
+      }
+      if (fatInputRef) {
+        fatInputRef.value = this.plugin.settings.dailyFatTarget.toString();
+      }
+      if (carbsInputRef) {
+        carbsInputRef.value = this.plugin.settings.dailyCarbsTarget.toString();
+      }
+    };
+
     // Macro Templates Dropdown
     new Setting(containerEl)
       .setName(t('settings.targets.templates.title'))
@@ -591,9 +675,8 @@ export class NutritionalSettingTab extends PluginSettingTab {
           .onChange(async (value: string) => {
             if (value !== 'custom') {
               await this.applyMacroTemplate(value);
+              syncTargetInputsFromSettings();
               this.plugin.refreshMacrosTables?.();
-              // Refresh the display to show updated values
-              window.setTimeout(() => this.display(), 100);
             }
           });
       });
@@ -634,6 +717,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           },
         });
         kcalInput.value = this.plugin.settings.dailyCaloriesTarget.toString();
+        kcalInputRef = kcalInput;
 
         // kJ input
         const kjContainer = controlContainer.createDiv({ cls: 'energy-input-group' });
@@ -657,6 +741,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           'kJ'
         );
         kjInput.value = Math.round(initialKjValue).toString();
+        kjInputRef = kjInput;
 
         // Set up bidirectional conversion
         const setupEnergyConversion = () => {
@@ -700,12 +785,13 @@ export class NutritionalSettingTab extends PluginSettingTab {
       .setName(t('settings.targets.protein'))
       .setDesc(t('settings.targets.proteinDesc'))
       .addText((text) => {
+        proteinInputRef = text.inputEl;
         text
           .setValue(this.plugin.settings.dailyProteinTarget.toString())
           .onChange(async (value) => {
-            const numValue = parseInt(value);
-            if (!isNaN(numValue) && numValue > 0) {
-              this.plugin.settings.dailyProteinTarget = numValue;
+            const numValue = parseFloat(value);
+            if (!isNaN(numValue) && numValue >= 0) {
+              this.plugin.settings.dailyProteinTarget = Math.round(numValue);
               await this.plugin.saveSettings();
               this.plugin.refreshMacrosTables?.();
             }
@@ -716,10 +802,11 @@ export class NutritionalSettingTab extends PluginSettingTab {
       .setName(t('settings.targets.fat'))
       .setDesc(t('settings.targets.fatDesc'))
       .addText((text) => {
+        fatInputRef = text.inputEl;
         text.setValue(this.plugin.settings.dailyFatTarget.toString()).onChange(async (value) => {
-          const numValue = parseInt(value);
-          if (!isNaN(numValue) && numValue > 0) {
-            this.plugin.settings.dailyFatTarget = numValue;
+          const numValue = parseFloat(value);
+          if (!isNaN(numValue) && numValue >= 0) {
+            this.plugin.settings.dailyFatTarget = Math.round(numValue);
             await this.plugin.saveSettings();
             this.plugin.refreshMacrosTables?.();
           }
@@ -730,10 +817,11 @@ export class NutritionalSettingTab extends PluginSettingTab {
       .setName(t('settings.targets.carbs'))
       .setDesc(t('settings.targets.carbsDesc'))
       .addText((text) => {
+        carbsInputRef = text.inputEl;
         text.setValue(this.plugin.settings.dailyCarbsTarget.toString()).onChange(async (value) => {
-          const numValue = parseInt(value);
-          if (!isNaN(numValue) && numValue > 0) {
-            this.plugin.settings.dailyCarbsTarget = numValue;
+          const numValue = parseFloat(value);
+          if (!isNaN(numValue) && numValue >= 0) {
+            this.plugin.settings.dailyCarbsTarget = Math.round(numValue);
             await this.plugin.saveSettings();
             this.plugin.refreshMacrosTables?.();
           }
@@ -1115,7 +1203,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
       );
 
     // Updated Add to Macros Tab Order Setting with Sortable Component
-    const tabOrderSetting = new Setting(containerEl)
+    new Setting(containerEl)
       .setName(t('settings.display.addToMacrosTabOrder'))
       .setDesc(t('settings.display.addToMacrosTabOrderDesc'));
 
@@ -1124,8 +1212,9 @@ export class NutritionalSettingTab extends PluginSettingTab {
       this.sortableTabOrder.unload();
     }
 
-    // Create and initialize the sortable component (call load() so unload() cleans up DOM events)
-    this.sortableTabOrder = new SortableTabOrder(this.plugin, tabOrderSetting.settingEl);
+    // Mount below the setting header so it spans full width instead of crushing into a flex column
+    const sortableHost = containerEl.createDiv({ cls: 'sortable-tab-order-host' });
+    this.sortableTabOrder = new SortableTabOrder(this.plugin, sortableHost);
     this.sortableTabOrder.load();
     this.sortableTabOrder.create();
 
@@ -1452,24 +1541,28 @@ export class NutritionalSettingTab extends PluginSettingTab {
       attr: { href: 'https://world.openfoodfacts.org', target: '_blank' },
     });
 
-    // Connection status indicator
+    // Connection status indicator (updated in place without scroll jump)
     const statusContainer = containerEl.createDiv({ cls: 'off-status-container' });
 
-    if (this.plugin.settings.openFoodFactsEnabled) {
-      const successDiv = statusContainer.createDiv({
-        cls: 'setting-item-description api-credentials-success',
-      });
-      successDiv.createEl('p', {
-        text: t('settings.api.openFoodFactsEnabled'),
-      });
-    } else {
-      const disabledDiv = statusContainer.createDiv({
-        cls: 'setting-item-description api-credentials-warning',
-      });
-      disabledDiv.createEl('p', {
-        text: t('settings.api.openFoodFactsDisabled'),
-      });
-    }
+    const updateOffStatusBanner = () => {
+      statusContainer.empty();
+      if (this.plugin.settings.openFoodFactsEnabled) {
+        const successDiv = statusContainer.createDiv({
+          cls: 'setting-item-description api-credentials-success',
+        });
+        successDiv.createEl('p', {
+          text: t('settings.api.openFoodFactsEnabled'),
+        });
+      } else {
+        const disabledDiv = statusContainer.createDiv({
+          cls: 'setting-item-description api-credentials-warning',
+        });
+        disabledDiv.createEl('p', {
+          text: t('settings.api.openFoodFactsDisabled'),
+        });
+      }
+    };
+    updateOffStatusBanner();
 
     // Open Food Facts Enable Toggle with better description
     new Setting(containerEl)
@@ -1479,7 +1572,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
         toggle.setValue(this.plugin.settings.openFoodFactsEnabled).onChange(async (value) => {
           this.plugin.settings.openFoodFactsEnabled = value;
           await this.plugin.saveSettings();
-          window.setTimeout(() => this.display(), 100);
+          updateOffStatusBanner();
         })
       );
 
@@ -1656,7 +1749,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
                   (m) => m.name !== meal.name
                 );
                 await this.plugin.saveSettings();
-                window.setTimeout(() => this.display(), 300);
+                this.displayPreservingScroll();
               });
           });
       });
@@ -1669,6 +1762,50 @@ export class NutritionalSettingTab extends PluginSettingTab {
     containerEl.createEl('p', {
       text: t('settings.tolerances.description'),
       cls: 'setting-item-description',
+    });
+
+    // Add a new food tolerance directly from settings
+    let newToleranceFoodName = '';
+    const addToleranceSetting = new Setting(containerEl)
+      .setName(t('settings.tolerances.addTitle'))
+      .setDesc(t('settings.tolerances.addDesc'));
+
+    addToleranceSetting.addText((text) => {
+      text.setPlaceholder(t('settings.tolerances.foodNamePlaceholder')).onChange((value) => {
+        newToleranceFoodName = value.trim();
+      });
+    });
+
+    addToleranceSetting.addButton((btn) => {
+      btn
+        .setButtonText(t('settings.tolerances.addButton'))
+        .setCta()
+        .onClick(() => {
+          const foodName = newToleranceFoodName.trim();
+          if (!foodName) {
+            new Notice(t('settings.tolerances.foodNameRequired'));
+            return;
+          }
+          const key = foodName.toLowerCase();
+          const existing = this.plugin.settings.foodTolerances[key] || null;
+          new ToleranceModal(
+            this.app,
+            this.plugin,
+            existing,
+            'food-item',
+            foodName,
+            async (toleranceData) => {
+              if (toleranceData === null) {
+                delete this.plugin.settings.foodTolerances[key];
+              } else {
+                this.plugin.settings.foodTolerances[key] = toleranceData;
+              }
+              await this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
+              this.displayPreservingScroll();
+            }
+          ).open();
+        });
     });
 
     // Display existing tolerances
@@ -1700,9 +1837,9 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
         const toleranceActions = toleranceHeader.createDiv({ cls: 'tolerance-actions' });
 
-        const viewBtn = toleranceActions.createEl('button', {
-          text: t('general.view'),
-          cls: 'mod-button mod-muted',
+        const editBtn = toleranceActions.createEl('button', {
+          text: t('general.edit'),
+          cls: 'mod-button mod-cta',
         });
 
         const removeBtn = toleranceActions.createEl('button', {
@@ -1726,9 +1863,25 @@ export class NutritionalSettingTab extends PluginSettingTab {
           }),
         });
 
-        // View button handler
-        viewBtn.addEventListener('click', () => {
-          new Notice(`${toleranceData.severity} ${foodName}: ${toleranceData.symptoms}`);
+        // Edit button handler
+        editBtn.addEventListener('click', () => {
+          new ToleranceModal(
+            this.app,
+            this.plugin,
+            toleranceData,
+            'food-item',
+            foodName,
+            async (updated) => {
+              if (updated === null) {
+                delete this.plugin.settings.foodTolerances[foodName];
+              } else {
+                this.plugin.settings.foodTolerances[foodName] = updated;
+              }
+              await this.plugin.saveSettings();
+              this.plugin.refreshMacrosTables?.();
+              this.displayPreservingScroll();
+            }
+          ).open();
         });
 
         // Remove button handler
@@ -1736,7 +1889,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
           delete this.plugin.settings.foodTolerances[foodName];
           void this.plugin.saveSettings();
           this.plugin.refreshMacrosTables?.();
-          this.display(); // Refresh the settings page
+          this.displayPreservingScroll();
           new Notice(t('settings.tolerances.toleranceRemoved', { foodName }));
         });
       });
@@ -1826,7 +1979,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
               }
               await this.plugin.saveSettings();
               this.plugin.refreshMacrosTables?.();
-              this.display();
+              this.displayPreservingScroll();
             }
           });
       });
@@ -1865,7 +2018,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
                 profile.lifeStage = value;
                 await this.plugin.saveSettings();
                 this.plugin.refreshMacrosTables?.();
-                this.display();
+                this.displayPreservingScroll();
               }
             });
         });
@@ -1898,6 +2051,8 @@ export class NutritionalSettingTab extends PluginSettingTab {
       t('settings.micronutrients.pinnedCurrent')
     );
 
+    let unpinAllBtnRef: import('obsidian').ButtonComponent | null = null;
+
     const updatePinnedSummary = () => {
       const pinned = getPinnedMicronutrientKeys(this.plugin.settings.pinnedMicronutrients);
       pinnedSummary.setDesc(
@@ -1905,10 +2060,11 @@ export class NutritionalSettingTab extends PluginSettingTab {
           ? pinned.map((key) => MICRONUTRIENT_MAP[key].label).join(', ')
           : t('settings.micronutrients.pinnedNone')
       );
-      pinnedSummary.setDisabled(pinned.length === 0);
+      unpinAllBtnRef?.setDisabled(pinned.length === 0);
     };
 
     pinnedSummary.addButton((btn) => {
+      unpinAllBtnRef = btn;
       btn.setButtonText(t('settings.micronutrients.unpinAll')).onClick(async () => {
         this.plugin.settings.pinnedMicronutrients = [];
         await this.plugin.saveSettings();
@@ -1982,7 +2138,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
         setting.settingEl.dataset.microKey = def.key;
 
+        let rowTextInput: HTMLInputElement | null = null;
+
         setting.addText((text) => {
+          rowTextInput = text.inputEl;
           text
             .setPlaceholder(recommended != null ? recommended.toString() : '')
             .setValue(effective != null && hasOverride ? effective.toString() : '')
@@ -2008,16 +2167,19 @@ export class NutritionalSettingTab extends PluginSettingTab {
           }
         });
 
-        // Per-row reset to recommended (only meaningful when overridden)
+        // Per-row reset to recommended (updates in place without jumping scroll)
         setting.addExtraButton((btn) => {
           btn
             .setIcon('rotate-ccw')
             .setTooltip(t('settings.micronutrients.resetToRecommended'))
             .onClick(async () => {
               delete this.plugin.settings.micronutrientTargets[def.key];
+              if (rowTextInput) {
+                rowTextInput.value = '';
+                rowTextInput.classList.toggle('micronutrient-input-default', recommended != null);
+              }
               await this.plugin.saveSettings();
               this.plugin.refreshMacrosTables?.();
-              this.display();
             });
         });
 
@@ -2211,21 +2373,20 @@ export class NutritionalSettingTab extends PluginSettingTab {
       cls: 'setting-item-description',
     });
 
-    // Buy me a coffee section
+    // Buy me a coffee section (direct link instead of blocked blank iframe)
     const coffeeContainer = containerEl.createDiv({ cls: 'buy-me-coffee-container' });
 
     coffeeContainer.createEl('p', {
       text: t('settings.support.coffeeText'),
     });
 
-    // Create the buy me a coffee button using an iframe
-    coffeeContainer.createEl('iframe', {
+    coffeeContainer.createEl('a', {
+      text: '☕ Buy Me a Coffee',
+      cls: 'buy-me-coffee-link',
       attr: {
-        src: 'https://www.buymeacoffee.com/widget/page/jamescliffordspratt?description=Support%20the%20Macros%20Plugin&color=%23FFDD00',
-        width: '100%',
-        height: '400',
-        frameborder: '0',
-        scrolling: 'no',
+        href: 'https://www.buymeacoffee.com/jamescliffordspratt',
+        target: '_blank',
+        rel: 'noopener noreferrer',
       },
     });
 

@@ -155,8 +155,10 @@ export const esTranslations: LocaleData = {
       addToMacrosTabOrderDesc:
         'Personaliza el orden de las pestañas en el modal de Agregar a Macros arrastrando y soltando los elementos a continuación.',
       tabOrderInstructions:
-        'Arrastra y suelta los elementos a continuación para cambiar el orden de las pestañas. El primer elemento será la pestaña activa por defecto.',
+        'Arrastra y suelta los elementos o usa los botones de flecha para cambiar el orden de las pestañas. El primer elemento será la pestaña activa por defecto.',
       dragToReorder: 'Arrastra para reordenar',
+      moveUp: 'Subir',
+      moveDown: 'Bajar',
     },
     charts: {
       title: 'Personalización de gráfico circular',
@@ -184,6 +186,11 @@ export const esTranslations: LocaleData = {
         'Rastrea alimentos que causan reacciones adversas o intolerancias. Estos se resaltarán en tus tablas de macros con indicadores visuales.',
       noTolerances:
         'No hay tolerancias alimentarias configuradas. Añade tolerancias para rastrear alimentos que causan reacciones adversas.',
+      addTitle: 'Añadir tolerancia alimentaria',
+      addDesc: 'Registra un alimento que cause reacciones adversas o intolerancias',
+      addButton: '+ Añadir tolerancia',
+      foodNamePlaceholder: 'Nombre del alimento (p. ej. leche, cacahuetes)',
+      foodNameRequired: 'Introduce primero el nombre de un alimento',
       dateAdded: 'Añadido el {date}',
       toleranceRemoved: 'Tolerancia para "{foodName}" eliminada exitosamente',
       clearAll: 'Limpiar Todas las Tolerancias',

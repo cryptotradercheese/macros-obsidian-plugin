@@ -152,8 +152,10 @@ export const enTranslations: LocaleData = {
       addToMacrosTabOrderDesc:
         'Customize the order of tabs in the add to Macros modal by dragging and dropping them below.',
       tabOrderInstructions:
-        'Drag and drop the items below to change the tab order. The first item will be the default active tab.',
+        'Drag and drop items or use the arrow buttons to change tab order. The first item is the default active tab.',
       dragToReorder: 'Drag to reorder',
+      moveUp: 'Move up',
+      moveDown: 'Move down',
     },
     charts: {
       title: 'Pie chart customization',
@@ -181,6 +183,11 @@ export const enTranslations: LocaleData = {
         'Track foods that cause adverse reactions or intolerances. These will be highlighted in your macro tables with visual indicators.',
       noTolerances:
         'No food tolerances configured. Add tolerances to track foods that cause adverse reactions.',
+      addTitle: 'Add food tolerance',
+      addDesc: 'Record a food that causes adverse reactions or intolerances',
+      addButton: '+ Add food tolerance',
+      foodNamePlaceholder: 'Food name (e.g. milk, peanuts)',
+      foodNameRequired: 'Please enter a food name first',
       dateAdded: 'Added on {date}',
       toleranceRemoved: 'Tolerance for "{foodName}" removed successfully',
       clearAll: 'Clear all tolerances',

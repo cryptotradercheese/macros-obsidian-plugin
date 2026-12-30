@@ -666,7 +666,7 @@ export class BarcodeScannerModal extends Modal {
     }
 
     if (!diagnostics.hasCamera) {
-      const errorDiv = this.controlsContainer.createDiv({
+      const errorDiv = this.contentEl.createDiv({
         cls: 'camera-error-message',
       });
       errorDiv.createEl('p', {

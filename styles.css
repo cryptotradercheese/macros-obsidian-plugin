@@ -1468,15 +1468,6 @@ tr[data-macro-line]:hover {
   margin-bottom: 2rem;
 }
 
-.setting-item {
-  border-top: 1px solid var(--background-modifier-border);
-  padding: 12px 0;
-}
-
-.setting-item:first-of-type {
-  border-top: none;
-}
-
 .NutritionalSettingTab h3 {
   margin-top: 1.5rem;
   margin-bottom: 0.8rem;
@@ -1485,7 +1476,7 @@ tr[data-macro-line]:hover {
   color: var(--text-accent);
 }
 
-.setting-item-description {
+.macros-settings-content > .setting-item-description {
   color: var(--text-muted);
   margin-bottom: 1rem;
   font-style: italic;
@@ -2540,7 +2531,7 @@ tr[data-macro-line]:hover {
 
 .food-entry-options {
   display: flex;
-  gap: 2rem;
+  gap: 1.25rem;
   justify-content: center;
   flex-wrap: wrap;
   width: 100%;
@@ -2549,10 +2540,10 @@ tr[data-macro-line]:hover {
 }
 
 .food-entry-option {
-  flex: 1;
-  min-width: 250px;
-  max-width: 280px;
-  padding: 2rem 1.5rem;
+  flex: 1 1 200px;
+  min-width: 200px;
+  max-width: 270px;
+  padding: 1.5rem 1.25rem;
   border: 2px solid var(--background-modifier-border);
   border-radius: 12px;
   background-color: var(--background-primary);
@@ -2563,7 +2554,7 @@ tr[data-macro-line]:hover {
   align-items: center;
   text-align: center;
   position: relative;
-  margin: 0 auto;
+  margin: 0;
 }
 
 .food-entry-option:hover:not(.option-disabled) {
@@ -6328,10 +6319,10 @@ body:not(.theme-obsidian) .api-credentials-success {
   margin-bottom: 16px;
 }
 
-/* Improve readability of highlighted search terms */
+/* Improve readability of highlighted search terms without breaking word spacing */
 .food-result-name strong {
   background: rgba(var(--interactive-accent-rgb), 0.2);
-  padding: 1px 2px;
+  padding: 1px 0;
   border-radius: 2px;
 }
 
@@ -8332,29 +8323,31 @@ body:not(.theme-obsidian) .api-credentials-success {
    MACROS PLUGIN - TABBED SETTINGS STYLES
    =========================================== */
 
-/* Tab Navigation */
+/* Tab Navigation (horizontal top bar so settings content gets full width) */
 .macros-settings-nav {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 20px;
-  border-right: 1px solid var(--background-modifier-border);
-  padding-right: 16px;
-  min-width: 200px;
-  float: left;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 18px;
+  padding: 0 0 12px 0;
+  border-right: none;
+  border-bottom: 1px solid var(--background-modifier-border);
+  min-width: 0;
+  float: none;
 }
 
 /* Individual Tab Button */
 .macros-settings-tab {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 6px;
+  padding: 7px 12px;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s ease;
-  background: transparent;
-  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
   color: var(--text-muted);
 }
 
@@ -8371,8 +8364,8 @@ body:not(.theme-obsidian) .api-credentials-success {
 
 /* Tab Icon */
 .macros-settings-tab-icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8380,40 +8373,53 @@ body:not(.theme-obsidian) .api-credentials-success {
 }
 
 .macros-settings-tab-icon svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 /* Tab Label */
 .macros-settings-tab-label {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
 }
 
 /* Tab Content Area */
 .macros-settings-content {
-  margin-left: 220px;
+  margin-left: 0;
   min-height: 400px;
-  padding: 0 16px;
+  padding: 0;
 }
 
 /* Support Tab Specific Styles */
 .buy-me-coffee-container {
   text-align: center;
-  margin: 20px 0;
+  margin: 16px 0;
   padding: 20px;
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   background: var(--background-secondary);
 }
 
-.buy-me-coffee-container iframe {
-  border: none;
-  width: 100%;
-  max-width: 400px;
-  height: 400px;
+.buy-me-coffee-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 20px;
   border-radius: 8px;
+  background-color: #ffdd00;
+  color: #111111 !important;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.buy-me-coffee-link:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
+  text-decoration: none;
 }
 
 .support-links-container {
@@ -9694,4 +9700,48 @@ body:not(.theme-obsidian) .api-credentials-success {
 .macros-property-alias-clear.is-empty {
   opacity: 0.3;
   cursor: default;
+}
+
+/* Sortable tab order: full-width list + Move Up/Down buttons */
+.sortable-tab-order-host {
+  margin-bottom: 1.25rem;
+}
+
+.sortable-tab-order-host .sortable-tab-list {
+  max-width: 100%;
+}
+
+.sortable-tab-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sortable-move-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Keep micronutrient target inputs compact so labels have generous room */
+.micronutrient-targets-container .setting-item-control input[type='text'] {
+  width: 100px;
+  max-width: 110px;
+}
+
+/* Clean spacing for CustomServingSizeModal */
+.custom-serving-input-container {
+  margin: 0.75rem 0 1rem;
+}
+
+.custom-serving-input {
+  width: 100%;
+}
+
+.custom-serving-button-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 0.5rem;
 }
