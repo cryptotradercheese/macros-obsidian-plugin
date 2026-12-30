@@ -578,10 +578,11 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
               : additionalMetadata.source === 'fatsecret' && fsUrl
                 ? fsUrl
                 : '');
-        const concreteSource = resolvedSourceUrl || additionalMetadata.source;
-
         // Add source-specific metadata
-        frontmatter += `\nsource: ${concreteSource}`;
+        frontmatter += `\nsource: ${additionalMetadata.source}`;
+        if (resolvedSourceUrl) {
+          frontmatter += `\nsource_url: ${resolvedSourceUrl}`;
+        }
 
         if (additionalMetadata.source === 'openfoodfacts') {
           // Add Open Food Facts specific fields (YAML-escaped)
@@ -741,9 +742,8 @@ ${additionalMetadata.ingredients}`;
               title: foodName.trim(),
               name: foodName,
               description: unified?.description ?? legacyItem?.food_description ?? '',
-              source: concreteSource,
+              source: additionalMetadata.source,
               sourceUrl: resolvedSourceUrl || undefined,
-              sourceProvider: additionalMetadata.source,
               calories: parseOptNum(nutritionalData.calories),
               protein: parseOptNum(nutritionalData.protein),
               fat: parseOptNum(nutritionalData.fat),

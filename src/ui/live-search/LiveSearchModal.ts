@@ -1541,7 +1541,6 @@ export class LiveFoodSearchModal extends Modal {
               'food_url' in food.raw
             ? String((food.raw as Record<string, string>).food_url || '')
             : '');
-    const concreteSource = resolvedSourceUrl || food.source;
 
     // Sanitize filename for actual file creation
     const safeFileName = this.sanitizeFileName(fileName);
@@ -1556,7 +1555,7 @@ calories:${formatYamlMacro(calories)}
 protein:${formatYamlMacro(protein)}
 fat:${formatYamlMacro(fat)}
 carbs:${formatYamlMacro(carbs)}${defaultServing && defaultServing !== servingSize ? `\ndefault_serving_size: ${defaultServing}g` : ''}
-source: ${concreteSource}`;
+source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${resolvedSourceUrl}` : ''}`;
 
     // Track emitted frontmatter keys to prevent duplicate YAML keys
     const emittedKeys = new Set<string>([
@@ -1566,6 +1565,7 @@ source: ${concreteSource}`;
       'carbs',
       'default_serving_size',
       'source',
+      'source_url',
     ]);
 
     // Add source-specific metadata (YAML-escaped)
@@ -1664,9 +1664,8 @@ ${food.description}
           title: fileName.trim(),
           name: food.name,
           description: food.description || '',
-          source: concreteSource,
+          source: food.source,
           sourceUrl: resolvedSourceUrl || undefined,
-          sourceProvider: food.source,
           calories,
           protein,
           fat,
