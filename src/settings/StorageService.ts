@@ -814,6 +814,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
       groupEl: HTMLElement;
       searchText: string;
       inputEl: HTMLInputElement;
+      clearBtn: HTMLButtonElement;
       key: string;
     }> = [];
     const groupEls: HTMLElement[] = [];
@@ -839,57 +840,83 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
       const groupEl = listEl.createDiv({ cls: 'macros-property-aliases-group' });
       groupEls.push(groupEl);
-      new Setting(groupEl).setName(t(group.labelKey)).setHeading();
+      groupEl.createDiv({
+        cls: 'macros-property-aliases-group-title',
+        text: t(group.labelKey),
+      });
+
+      const rowsContainer = groupEl.createDiv({ cls: 'macros-property-aliases-rows' });
 
       for (const def of defs) {
         const currentAliases = this.plugin.settings.propertyAliases[def.key] || [];
-        let rowInputEl: HTMLInputElement | null = null;
+        const rowEl = rowsContainer.createDiv({ cls: 'macros-property-alias-row' });
+        rowEl.dataset.aliasKey = def.key;
 
-        const setting = new Setting(groupEl)
-          .setName(def.label)
-          .setDesc(t('settings.propertyAliases.canonicalKey', { key: def.key }));
-
-        setting.settingEl.dataset.aliasKey = def.key;
-
-        setting.addText((text) => {
-          rowInputEl = text.inputEl;
-          text.inputEl.addClass('macros-property-aliases-input');
-          text
-            .setPlaceholder(t('settings.propertyAliases.inputPlaceholder'))
-            .setValue(formatAliasInput(currentAliases))
-            .onChange(async (value) => {
-              const parsed = parseAliasInput(value);
-              if (parsed.length > 0) {
-                this.plugin.settings.propertyAliases[def.key] = parsed;
-              } else {
-                delete this.plugin.settings.propertyAliases[def.key];
-              }
-              await persistAliases();
-            });
+        const headerEl = rowEl.createDiv({ cls: 'macros-property-alias-header' });
+        headerEl.createSpan({
+          cls: 'macros-property-alias-label',
+          text: def.label,
+        });
+        headerEl.createEl('code', {
+          cls: 'macros-property-alias-canonical',
+          text: def.key,
+          attr: { title: t('settings.propertyAliases.canonicalKey', { key: def.key }) },
         });
 
-        setting.addExtraButton((btn) => {
-          btn
-            .setIcon('rotate-ccw')
-            .setTooltip(t('settings.propertyAliases.clearRow'))
-            .onClick(async () => {
-              delete this.plugin.settings.propertyAliases[def.key];
-              if (rowInputEl) {
-                rowInputEl.value = '';
-              }
-              await persistAliases();
-            });
+        const controlEl = rowEl.createDiv({ cls: 'macros-property-alias-control' });
+        const inputEl = controlEl.createEl('input', {
+          type: 'text',
+          cls: 'macros-property-aliases-input',
+          value: formatAliasInput(currentAliases),
+          attr: {
+            placeholder: t('settings.propertyAliases.inputPlaceholder'),
+            'aria-label': def.label,
+          },
         });
 
-        if (rowInputEl) {
-          rowEntries.push({
-            rowEl: setting.settingEl,
-            groupEl,
-            searchText: `${def.label} ${def.key}`.toLowerCase(),
-            inputEl: rowInputEl,
-            key: def.key,
-          });
-        }
+        const clearBtn = controlEl.createEl('button', {
+          type: 'button',
+          cls: 'clickable-icon macros-property-alias-clear',
+          attr: {
+            'aria-label': t('settings.propertyAliases.clearRow'),
+            title: t('settings.propertyAliases.clearRow'),
+          },
+        });
+        setIcon(clearBtn, 'x');
+
+        const syncClearState = () => {
+          const hasValue = inputEl.value.trim().length > 0;
+          clearBtn.disabled = !hasValue;
+          clearBtn.toggleClass('is-empty', !hasValue);
+        };
+        syncClearState();
+
+        inputEl.addEventListener('input', () => {
+          const parsed = parseAliasInput(inputEl.value);
+          if (parsed.length > 0) {
+            this.plugin.settings.propertyAliases[def.key] = parsed;
+          } else {
+            delete this.plugin.settings.propertyAliases[def.key];
+          }
+          syncClearState();
+          void persistAliases();
+        });
+
+        clearBtn.addEventListener('click', () => {
+          delete this.plugin.settings.propertyAliases[def.key];
+          inputEl.value = '';
+          syncClearState();
+          void persistAliases();
+        });
+
+        rowEntries.push({
+          rowEl,
+          groupEl,
+          searchText: `${def.label} ${def.key}`.toLowerCase(),
+          inputEl,
+          clearBtn,
+          key: def.key,
+        });
       }
     }
 
@@ -914,6 +941,8 @@ export class NutritionalSettingTab extends PluginSettingTab {
       this.plugin.settings.propertyAliases = {};
       for (const entry of rowEntries) {
         entry.inputEl.value = '';
+        entry.clearBtn.disabled = true;
+        entry.clearBtn.addClass('is-empty');
       }
       void persistAliases();
       new Notice(t('settings.propertyAliases.resetAllDone'));

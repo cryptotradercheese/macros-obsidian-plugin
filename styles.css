@@ -9579,7 +9579,7 @@ body:not(.theme-obsidian) .api-credentials-success {
 .macros-property-aliases-details {
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);
-  padding: 0.5rem 0.75rem;
+  padding: 0.65rem 0.9rem;
   margin-bottom: 1.25rem;
   background-color: var(--background-secondary);
 }
@@ -9587,29 +9587,111 @@ body:not(.theme-obsidian) .api-credentials-success {
 .macros-property-aliases-summary {
   cursor: pointer;
   font-weight: 600;
-  padding: 0.25rem 0;
+  padding: 0.2rem 0;
   user-select: none;
+  color: var(--text-normal);
 }
 
 .macros-property-aliases-body {
-  margin-top: 0.75rem;
+  margin-top: 0.85rem;
 }
 
 .macros-property-aliases-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.9rem;
 }
 
 .macros-property-aliases-search {
-  flex: 1 1 auto;
+  flex: 1 1 180px;
+  min-width: 0;
 }
 
-.macros-property-aliases-input {
-  min-width: 240px;
+.macros-property-aliases-reset-all {
+  flex: 0 0 auto;
 }
 
 .macros-property-aliases-group {
-  margin-top: 0.5rem;
+  margin-top: 1rem;
+}
+
+.macros-property-aliases-group:first-child {
+  margin-top: 0.25rem;
+}
+
+.macros-property-aliases-group-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding-bottom: 0.35rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.macros-property-aliases-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.macros-property-alias-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.macros-property-alias-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0.2rem;
+}
+
+.macros-property-alias-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.macros-property-alias-label {
+  font-weight: 500;
+  color: var(--text-normal);
+  font-size: 0.92rem;
+}
+
+.macros-property-alias-canonical {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  padding: 0.05rem 0.4rem;
+}
+
+.macros-property-alias-control {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.macros-property-aliases-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.macros-property-alias-clear {
+  flex: 0 0 auto;
+  padding: 4px;
+}
+
+.macros-property-alias-clear.is-empty {
+  opacity: 0.3;
+  cursor: default;
 }

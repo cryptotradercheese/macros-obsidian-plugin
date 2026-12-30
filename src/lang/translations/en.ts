@@ -65,11 +65,11 @@ export const enTranslations: LocaleData = {
     propertyAliases: {
       title: 'Frontmatter property aliases',
       description:
-        'Map custom frontmatter property names (for example from a Templater template) to the properties Macros reads. Separate multiple aliases with semicolons (;). Commas are allowed inside names (e.g. vitamin A, retinol).',
+        'Map custom frontmatter property names (for example from a Templater template, such as vitaminB1 or saturatedFat) to the properties Macros reads. Separate multiple aliases with semicolons (;).',
       summaryNone: 'Configure property aliases (none set)',
       summaryCount: 'Configure property aliases ({count} set)',
-      searchPlaceholder: 'Filter properties (e.g. vitamin, saturated, calories)...',
-      inputPlaceholder: 'e.g. vitamin A, retinol; vitA',
+      searchPlaceholder: 'Filter properties...',
+      inputPlaceholder: 'Add alias (separate multiple with ;)',
       canonicalKey: 'Default key: {key}',
       clearRow: 'Clear aliases for this property',
       resetAll: 'Reset all aliases',

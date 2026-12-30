@@ -65,11 +65,11 @@ export const esTranslations: LocaleData = {
     propertyAliases: {
       title: 'Alias de propiedades de frontmatter',
       description:
-        'Asigna nombres personalizados de propiedades de frontmatter (por ejemplo, de una plantilla de Templater) a las propiedades que lee Macros. Separa varios alias con punto y coma (;). Se permiten comas dentro de los nombres (p. ej. vitamin A, retinol).',
+        'Asigna nombres personalizados de propiedades de frontmatter (por ejemplo, de una plantilla de Templater como vitaminB1 o saturatedFat) a las propiedades que lee Macros. Separa varios alias con punto y coma (;).',
       summaryNone: 'Configurar alias de propiedades (ninguno)',
       summaryCount: 'Configurar alias de propiedades ({count} definidos)',
-      searchPlaceholder: 'Filtrar propiedades (p. ej. vitamin, saturated, calories)...',
-      inputPlaceholder: 'p. ej. vitamin A, retinol; vitA',
+      searchPlaceholder: 'Filtrar propiedades...',
+      inputPlaceholder: 'Añadir alias (separa varios con ;)',
       canonicalKey: 'Clave predeterminada: {key}',
       clearRow: 'Borrar alias de esta propiedad',
       resetAll: 'Restablecer todos los alias',

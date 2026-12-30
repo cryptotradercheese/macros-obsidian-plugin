@@ -65,11 +65,11 @@ export const ruTranslations: LocaleData = {
     propertyAliases: {
       title: 'Псевдонимы свойств frontmatter',
       description:
-        'Сопоставьте пользовательские имена свойств frontmatter (например, из шаблона Templater) со свойствами, которые читает Macros. Разделяйте несколько псевдонимов точкой с запятой (;). Запятые внутри имён допускаются (например, vitamin A, retinol).',
+        'Сопоставьте пользовательские имена свойств frontmatter (например, из шаблона Templater, такие как vitaminB1 или saturatedFat) со свойствами, которые читает Macros. Разделяйте несколько псевдонимов точкой с запятой (;).',
       summaryNone: 'Настроить псевдонимы свойств (не заданы)',
       summaryCount: 'Настроить псевдонимы свойств (задано: {count})',
-      searchPlaceholder: 'Фильтр свойств (например, vitamin, saturated, calories)...',
-      inputPlaceholder: 'например, vitamin A, retinol; vitA',
+      searchPlaceholder: 'Фильтр свойств...',
+      inputPlaceholder: 'Добавить псевдоним (разделяйте через ;)',
       canonicalKey: 'Ключ по умолчанию: {key}',
       clearRow: 'Очистить псевдонимы этого свойства',
       resetAll: 'Сбросить все псевдонимы',

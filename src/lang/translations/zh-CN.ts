@@ -64,11 +64,11 @@ export const zhCNTranslations: LocaleData = {
     propertyAliases: {
       title: 'Frontmatter 属性别名',
       description:
-        '将自定义 frontmatter 属性名（例如来自 Templater 模板）映射到 Macros 读取的属性。多个别名请用分号（;）分隔，名称内允许包含逗号（例如 vitamin A, retinol）。',
+        '将自定义 frontmatter 属性名（例如来自 Templater 模板的 vitaminB1 或 saturatedFat）映射到 Macros 读取的属性。多个别名请用分号（;）分隔。',
       summaryNone: '配置属性别名（未设置）',
       summaryCount: '配置属性别名（已设置 {count} 个）',
-      searchPlaceholder: '筛选属性（例如 vitamin、saturated、calories）...',
-      inputPlaceholder: '例如 vitamin A, retinol; vitA',
+      searchPlaceholder: '筛选属性...',
+      inputPlaceholder: '添加别名（多个用 ; 分隔）',
       canonicalKey: '默认键名：{key}',
       clearRow: '清除此属性的别名',
       resetAll: '重置所有别名',
