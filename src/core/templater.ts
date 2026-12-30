@@ -95,6 +95,9 @@ export interface FoodTemplateContext {
   saturatedFat?: number;
   cholesterol?: number;
   salt?: number;
+  water?: number;
+  ash?: number;
+  alcohol?: number;
 
   /** Optional source-specific metadata (both snake_case & camelCase; undefined when absent). */
   brand?: string;

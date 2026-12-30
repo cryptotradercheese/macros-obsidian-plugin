@@ -790,6 +790,28 @@ export const MICRONUTRIENTS: MicronutrientDef[] = [
       ...symmetric(5, 5, { teen: [5, 5] }),
     },
   },
+  {
+    key: 'water',
+    label: 'Water',
+    unit: 'g',
+    category: 'other',
+    dri: {},
+  },
+  {
+    key: 'ash',
+    label: 'Ash',
+    unit: 'g',
+    category: 'other',
+    dri: {},
+  },
+  {
+    key: 'alcohol',
+    label: 'Alcohol',
+    unit: 'g',
+    category: 'other',
+    isLimit: true,
+    dri: {},
+  },
 ];
 
 /** Fast lookup by key. */

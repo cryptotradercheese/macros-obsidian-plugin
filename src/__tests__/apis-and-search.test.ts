@@ -234,6 +234,27 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
                 unitName: 'UG',
                 value: 3.1,
               },
+              {
+                nutrientId: 1051,
+                nutrientName: 'Water',
+                nutrientNumber: '255',
+                unitName: 'G',
+                value: 86.5,
+              },
+              {
+                nutrientId: 1007,
+                nutrientName: 'Ash',
+                nutrientNumber: '207',
+                unitName: 'G',
+                value: 0.28,
+              },
+              {
+                nutrientId: 1018,
+                nutrientName: 'Alcohol, ethyl',
+                nutrientNumber: '221',
+                unitName: 'G',
+                value: 10.6,
+              },
             ],
           },
         ],
@@ -261,6 +282,9 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
     expect(results[0].micronutrients?.vitamin_d).toBeCloseTo(10, 2); // 400 IU * 0.025
     expect(results[0].micronutrients?.vitamin_e).toBeCloseTo(0.3, 2);
     expect(results[0].micronutrients?.vitamin_k).toBeCloseTo(3.1, 2);
+    expect(results[0].micronutrients?.water).toBeCloseTo(86.5, 2);
+    expect(results[0].micronutrients?.ash).toBeCloseTo(0.28, 2);
+    expect(results[0].micronutrients?.alcohol).toBeCloseTo(10.6, 2);
   });
 
   test('supports Survey (FNDDS) with explicit 0 carbs and Experimental foods with empty nutrients', async () => {

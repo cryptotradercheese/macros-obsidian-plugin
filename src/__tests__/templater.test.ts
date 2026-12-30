@@ -135,6 +135,9 @@ const sampleFood: FoodTemplateContext = buildFoodTemplateContext({
     potassium: 107,
     saturated_fat: 0.03,
     added_sugar: 0,
+    water: 83.6,
+    ash: 0.428,
+    alcohol: 0,
   },
   fdcId: '1750340',
   dataType: 'Foundation',
@@ -189,6 +192,9 @@ describe('Templater integration (src/core/templater.ts)', () => {
     expect(sampleFood.saturatedFat).toBe(0.03);
     expect(sampleFood.added_sugar).toBe(0);
     expect(sampleFood.addedSugar).toBe(0);
+    expect(sampleFood.water).toBe(83.6);
+    expect(sampleFood.ash).toBe(0.428);
+    expect(sampleFood.alcohol).toBe(0);
     expect(sampleFood.vitamin_d).toBeUndefined();
     expect(sampleFood.vitaminD).toBeUndefined();
   });

@@ -52,6 +52,9 @@ const USDA_NUTRIENT_NUMBER_TO_KEY: Record<string, string> = {
   '539': 'added_sugar', // Added sugars (g)
   '606': 'saturated_fat', // Fatty acids, total saturated (g)
   '601': 'cholesterol', // Cholesterol (mg)
+  '255': 'water', // Water (g)
+  '207': 'ash', // Ash (g)
+  '221': 'alcohol', // Alcohol, ethyl (g)
 };
 
 /**
