@@ -491,10 +491,9 @@ export class DataManager {
         // Create safe filename for file operations
         const safeFileName = this.createSafeFileName(foodName);
 
-        // Emit empty YAML properties (e.g. `calories:`) when the source API reported no data
-        const formatYamlVal = (v: string): string => (v !== '' && v !== 'N/A' ? ` ${v}` : '');
-        const formatBodyVal = (v: string, unit: string): string =>
-          v !== '' && v !== 'N/A' ? `${v}${unit}` : 'N/A';
+        // Emit empty properties (e.g. `calories:`) when the source API reported no data
+        const formatYamlVal = (v: string): string => (v !== '' ? ` ${v}` : '');
+        const formatBodyVal = (v: string, unit: string): string => (v !== '' ? ` ${v}${unit}` : '');
 
         // Enhanced frontmatter with Open Food Facts support
         let frontmatter = `---
@@ -609,10 +608,10 @@ serving_size: ${servingSize}`;
         frontmatter += `
 
 ## Nutritional Information (per ${servingSize})
-- **Calories:** ${formatBodyVal(nutritionalData.calories, ' kcal')}
-- **Protein:** ${formatBodyVal(nutritionalData.protein, 'g')}
-- **Fat:** ${formatBodyVal(nutritionalData.fat, 'g')}
-- **Carbohydrates:** ${formatBodyVal(nutritionalData.carbs, 'g')}`;
+- **Calories:**${formatBodyVal(nutritionalData.calories, ' kcal')}
+- **Protein:**${formatBodyVal(nutritionalData.protein, 'g')}
+- **Fat:**${formatBodyVal(nutritionalData.fat, 'g')}
+- **Carbohydrates:**${formatBodyVal(nutritionalData.carbs, 'g')}`;
 
         // Add a readable micronutrient breakdown if any were resolved (includes fiber, sugar, salt).
         const microKeysPresent = MICRONUTRIENT_KEYS.filter(

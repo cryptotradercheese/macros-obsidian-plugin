@@ -250,10 +250,11 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
     expect(results[0].calories).toBeUndefined();
     expect(results[0].protein).toBeUndefined();
     expect(results[0].carbs).toBeUndefined();
-    expect(results[0].displayDescription).toContain('Calories: N/A');
-    expect(results[0].displayDescription).toContain('Fat: 92.94g');
-    expect(results[0].displayDescription).toContain('Carbs: N/A');
-    expect(results[0].displayDescription).toContain('Protein: N/A');
+    expect(results[0].displayDescription).toBe('Per 100g - Fat: 92.94g [Foundation]');
+    expect(results[0].displayDescription).not.toContain('N/A');
+    expect(results[0].displayDescription).not.toContain('Calories:');
+    expect(results[0].displayDescription).not.toContain('Carbs:');
+    expect(results[0].displayDescription).not.toContain('Protein:');
     expect(results[0].micronutrients?.sugar).toBeCloseTo(15.8, 2);
     expect(results[0].micronutrients?.fiber).toBeCloseTo(2.02, 2);
     expect(results[0].micronutrients?.molybdenum).toBeCloseTo(36.13, 2);
@@ -343,8 +344,8 @@ describe('USDA FoodData Central API (src/core/usda.ts)', () => {
     expect(exp[0].protein).toBeUndefined();
     expect(exp[0].fat).toBeUndefined();
     expect(exp[0].carbs).toBeUndefined();
-    expect(exp[0].displayDescription).toContain('Calories: N/A');
-    expect(exp[0].displayDescription).toContain('[Experimental]');
+    expect(exp[0].displayDescription).toBe('Per 100g [Experimental]');
+    expect(exp[0].displayDescription).not.toContain('N/A');
   });
 });
 
@@ -423,7 +424,8 @@ describe('Open Food Facts API (src/core/openFoodFacts.ts)', () => {
     expect(partial?.calories).toBeUndefined();
     expect(partial?.protein).toBeUndefined();
     expect(partial?.carbs).toBeUndefined();
-    expect(partial?.displayDescription).toContain('Calories: N/A');
+    expect(partial?.displayDescription).toBe('Per 100g - Fat: 12.5g [Open Food Facts]');
+    expect(partial?.displayDescription).not.toContain('N/A');
   });
 });
 

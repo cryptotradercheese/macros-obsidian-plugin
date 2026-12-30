@@ -108,14 +108,14 @@ export function extractNutritionalData(description: string): {
     const carbsMatch = description.match(/Carbs:\s*(\d+(\.\d+)?)g/i);
     const proteinMatch = description.match(/Protein:\s*(\d+(\.\d+)?)g/i);
     return {
-      calories: caloriesMatch ? caloriesMatch[1] : 'N/A',
-      fat: fatMatch ? fatMatch[1] : 'N/A',
-      carbs: carbsMatch ? carbsMatch[1] : 'N/A',
-      protein: proteinMatch ? proteinMatch[1] : 'N/A',
+      calories: caloriesMatch ? caloriesMatch[1] : '',
+      fat: fatMatch ? fatMatch[1] : '',
+      carbs: carbsMatch ? carbsMatch[1] : '',
+      protein: proteinMatch ? proteinMatch[1] : '',
     };
   } catch (error) {
     console.error('Error extracting nutritional data:', error);
-    return { calories: 'N/A', fat: 'N/A', carbs: 'N/A', protein: 'N/A' };
+    return { calories: '', fat: '', carbs: '', protein: '' };
   }
 }
 

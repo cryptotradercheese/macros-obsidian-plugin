@@ -409,11 +409,12 @@ function createOffDisplayDescription(
   brands?: string,
   nutritionGrade?: string
 ): string {
-  const calStr = calories !== undefined ? `${Math.round(calories)}kcal` : 'N/A';
-  const fatStr = fat !== undefined ? `${fat.toFixed(1)}g` : 'N/A';
-  const carbsStr = carbs !== undefined ? `${carbs.toFixed(1)}g` : 'N/A';
-  const proteinStr = protein !== undefined ? `${protein.toFixed(1)}g` : 'N/A';
-  let description = `Per 100g - Calories: ${calStr} | Fat: ${fatStr} | Carbs: ${carbsStr} | Protein: ${proteinStr}`;
+  const parts: string[] = [];
+  if (calories !== undefined) parts.push(`Calories: ${Math.round(calories)}kcal`);
+  if (fat !== undefined) parts.push(`Fat: ${fat.toFixed(1)}g`);
+  if (carbs !== undefined) parts.push(`Carbs: ${carbs.toFixed(1)}g`);
+  if (protein !== undefined) parts.push(`Protein: ${protein.toFixed(1)}g`);
+  let description = parts.length > 0 ? `Per 100g - ${parts.join(' | ')}` : 'Per 100g';
 
   // Add brand information
   if (brands && brands.trim().length > 0) {

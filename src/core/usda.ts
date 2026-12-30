@@ -478,10 +478,27 @@ function createDisplayDescription(
   try {
     const standardGrams = 100;
 
-    const formatCal = (v: number | undefined): string =>
-      v !== undefined ? `${Number.isInteger(v) ? v : Math.round(v * 10) / 10}kcal` : 'N/A';
-    const formatGram = (v: number | undefined): string =>
-      v !== undefined ? `${Number.isInteger(v) ? v : Math.round(v * 100) / 100}g` : 'N/A';
+    const parts: string[] = [];
+    if (macros.calories !== undefined) {
+      parts.push(
+        `Calories: ${Number.isInteger(macros.calories) ? macros.calories : Math.round(macros.calories * 10) / 10}kcal`
+      );
+    }
+    if (macros.fat !== undefined) {
+      parts.push(
+        `Fat: ${Number.isInteger(macros.fat) ? macros.fat : Math.round(macros.fat * 100) / 100}g`
+      );
+    }
+    if (macros.carbs !== undefined) {
+      parts.push(
+        `Carbs: ${Number.isInteger(macros.carbs) ? macros.carbs : Math.round(macros.carbs * 100) / 100}g`
+      );
+    }
+    if (macros.protein !== undefined) {
+      parts.push(
+        `Protein: ${Number.isInteger(macros.protein) ? macros.protein : Math.round(macros.protein * 100) / 100}g`
+      );
+    }
 
     // Enhanced description format with data type indicator
     let typeIndicator = '';
@@ -499,7 +516,9 @@ function createDisplayDescription(
       typeIndicator = ' [Branded]';
     }
 
-    return `Per ${standardGrams}g - Calories: ${formatCal(macros.calories)} | Fat: ${formatGram(macros.fat)} | Carbs: ${formatGram(macros.carbs)} | Protein: ${formatGram(macros.protein)}${typeIndicator}`;
+    return parts.length > 0
+      ? `Per ${standardGrams}g - ${parts.join(' | ')}${typeIndicator}`
+      : `Per ${standardGrams}g${typeIndicator}`;
   } catch {
     return `Per 100g${food.dataType === 'Foundation' ? ' [Foundation]' : ''}`;
   }

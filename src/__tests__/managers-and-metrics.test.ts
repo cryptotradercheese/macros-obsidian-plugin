@@ -156,7 +156,7 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     await handler({
       id: 'usda_1750351',
       name: 'Oil, olive, extra light',
-      description: 'Per 100g - Calories: N/A | Fat: 92.9g | Carbs: N/A | Protein: N/A [Foundation]',
+      description: 'Per 100g - Fat: 92.9g [Foundation]',
       gramsServing: 100,
       source: 'usda',
       isFoundation: true,
@@ -170,7 +170,10 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(partialNote).toMatch(/^protein:$/m);
     expect(partialNote).toMatch(/^fat: 92\.9$/m);
     expect(partialNote).toMatch(/^carbs:$/m);
-    expect(partialNote).toContain('- **Calories:** N/A');
+    expect(partialNote).toMatch(/^- \*\*Calories:\*\*$/m);
+    expect(partialNote).toMatch(/^- \*\*Protein:\*\*$/m);
+    expect(partialNote).toMatch(/^- \*\*Carbohydrates:\*\*$/m);
+    expect(partialNote).not.toContain('N/A');
     expect(partialNote).toContain('- **Fat:** 92.9g');
 
     await handler({

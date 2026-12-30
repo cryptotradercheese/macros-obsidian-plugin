@@ -1427,7 +1427,7 @@ export class LiveFoodSearchModal extends Modal {
       fat = readNum(food.fat);
       carbs = readNum(food.carbs);
 
-      // Fallback: parse reported numbers from description (missing / N/A stay undefined)
+      // Fallback: parse reported numbers from description (missing values stay undefined)
       if (
         calories === undefined &&
         protein === undefined &&
@@ -1513,7 +1513,7 @@ export class LiveFoodSearchModal extends Modal {
     const formatYamlMacro = (val: number | undefined): string =>
       val !== undefined && Number.isFinite(val) ? ` ${val}` : '';
     const formatBodyMacro = (val: number | undefined, unit: string): string =>
-      val !== undefined && Number.isFinite(val) ? `${val}${unit}` : 'N/A';
+      val !== undefined && Number.isFinite(val) ? ` ${val}${unit}` : '';
 
     let frontmatter = `---
 calories:${formatYamlMacro(calories)}
@@ -1568,10 +1568,10 @@ source: ${food.source}`;
 ${food.description}
 
 ## Nutritional Information (per ${servingSize}g)
-- **Calories:** ${formatBodyMacro(calories, ' kcal')}
-- **Protein:** ${formatBodyMacro(protein, 'g')}
-- **Fat:** ${formatBodyMacro(fat, 'g')}
-- **Carbohydrates:** ${formatBodyMacro(carbs, 'g')}`;
+- **Calories:**${formatBodyMacro(calories, ' kcal')}
+- **Protein:**${formatBodyMacro(protein, 'g')}
+- **Fat:**${formatBodyMacro(fat, 'g')}
+- **Carbohydrates:**${formatBodyMacro(carbs, 'g')}`;
 
     // Readable micronutrient breakdown for any nutrients that were resolved (includes fiber, sugar, salt).
     const microKeysPresent = MICRONUTRIENT_KEYS.filter(
