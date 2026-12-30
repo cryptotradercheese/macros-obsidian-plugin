@@ -189,6 +189,7 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
       protein: 28.04,
       fat: 3.57,
       carbs: 0,
+      micronutrients: { fiber: 0, sugar: 0, niacin: 0.009634, vitamin_b12: 2.7e-7 },
       raw: { fdcId: 2705964, calories: 144, protein: 28.04, fat: 3.57, carbs: 0 },
     });
 
@@ -197,9 +198,14 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(zeroCarbNote).toMatch(/^protein: 28\.04$/m);
     expect(zeroCarbNote).toMatch(/^fat: 3\.57$/m);
     expect(zeroCarbNote).toMatch(/^carbs: 0$/m);
-    expect(zeroCarbNote).toMatch(/^serving_size: 100g$/m);
+    expect(zeroCarbNote).toMatch(/^fiber: 0$/m);
+    expect(zeroCarbNote).toMatch(/^sugar: 0$/m);
+    expect(zeroCarbNote).toMatch(/^niacin: 0\.009634$/m);
+    expect(zeroCarbNote).toMatch(/^vitamin_b12: 0\.00000027$/m);
+    expect(zeroCarbNote).not.toMatch(/^serving_size:/m);
+    expect(zeroCarbNote).not.toMatch(/^vitamin_c:/m);
 
-    // Non-100g legacy FatSecret FoodItem is normalized to per 100g
+    // Non-100g legacy FatSecret FoodItem is normalized to per 100g (no redundant serving_size)
     await handler({
       food_id: '555',
       food_name: 'Peanut Butter Spoon',
@@ -207,7 +213,7 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     });
 
     const normalizedNote = getSavedContent();
-    expect(normalizedNote).toMatch(/^serving_size: 100g$/m);
+    expect(normalizedNote).not.toMatch(/^serving_size:/m);
     expect(normalizedNote).toMatch(/^calories: 588$/m);
     expect(normalizedNote).toMatch(/^fat: 50$/m);
     expect(normalizedNote).toMatch(/^carbs: 20$/m);

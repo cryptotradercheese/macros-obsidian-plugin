@@ -791,8 +791,7 @@ calories: ${calories}
 kj: ${kj}
 protein: ${protein}
 fat: ${fat}
-carbs: ${carbs}
-serving_size: ${servingSize}g`;
+carbs: ${carbs}`;
 
     // Collect optional micronutrient values, normalize to per 100g, and convert to grams (`g`)
     const micronutrients = this.collectMicronutrients().map((micro) => {

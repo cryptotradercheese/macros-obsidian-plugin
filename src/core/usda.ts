@@ -539,16 +539,18 @@ function createDisplayDescription(
 function convertToGrams(value: number, unit: string): number | null {
   const unitLower = unit.toLowerCase().trim();
 
-  // Enhanced conversions mapping
+  // Only convert true mass units; never guess gram weights for volume or count units.
   const conversions: Record<string, number> = {
-    // Weight units
     g: 1,
     grm: 1,
     gram: 1,
     grams: 1,
-    oz: 28.35,
-    ounce: 28.35,
-    ounces: 28.35,
+    mg: 0.001,
+    milligram: 0.001,
+    milligrams: 0.001,
+    oz: 28.3495,
+    ounce: 28.3495,
+    ounces: 28.3495,
     lb: 453.592,
     lbs: 453.592,
     pound: 453.592,
@@ -556,46 +558,6 @@ function convertToGrams(value: number, unit: string): number | null {
     kg: 1000,
     kilogram: 1000,
     kilograms: 1000,
-
-    // Volume units (approximate for water-like density)
-    ml: 1,
-    mlt: 1,
-    milliliter: 1,
-    milliliters: 1,
-    l: 1000,
-    liter: 1000,
-    liters: 1000,
-    'fl oz': 29.5735, // US fluid ounce
-    'fl. oz': 29.5735,
-    'fluid ounce': 29.5735,
-    'fluid ounces': 29.5735,
-
-    // Common kitchen measurements
-    cup: 240,
-    cups: 240,
-    c: 240,
-    tbsp: 15,
-    tablespoon: 15,
-    tablespoons: 15,
-    tsp: 5,
-    teaspoon: 5,
-    teaspoons: 5,
-    t: 5,
-
-    // Common serving sizes
-    serving: 100, // Default assumption
-    portion: 100,
-    piece: 100,
-    slice: 30,
-    medium: 150,
-    large: 200,
-    small: 75,
-
-    // Package sizes
-    container: 150,
-    package: 100,
-    can: 200,
-    bottle: 300,
   };
 
   const multiplier = conversions[unitLower];

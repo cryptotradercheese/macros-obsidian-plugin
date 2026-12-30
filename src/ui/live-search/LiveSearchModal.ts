@@ -1087,7 +1087,7 @@ export class LiveFoodSearchModal extends Modal {
     if (!micros) return;
 
     const presentKeys = MICRONUTRIENT_KEYS.filter(
-      (key) => micros[key] != null && Number.isFinite(micros[key]) && micros[key] !== 0
+      (key) => micros[key] != null && Number.isFinite(micros[key])
     );
     if (presentKeys.length === 0) return;
 
@@ -1530,8 +1530,7 @@ export class LiveFoodSearchModal extends Modal {
 calories:${formatYamlMacro(calories)}
 protein:${formatYamlMacro(protein)}
 fat:${formatYamlMacro(fat)}
-carbs:${formatYamlMacro(carbs)}
-serving_size: ${servingSize}g${defaultServing ? `\ndefault_serving_size: ${defaultServing}g` : ''}
+carbs:${formatYamlMacro(carbs)}${defaultServing && defaultServing !== servingSize ? `\ndefault_serving_size: ${defaultServing}g` : ''}
 source: ${food.source}`;
 
     // Track emitted frontmatter keys to prevent duplicate YAML keys
@@ -1540,7 +1539,6 @@ source: ${food.source}`;
       'protein',
       'fat',
       'carbs',
-      'serving_size',
       'default_serving_size',
       'source',
     ]);
@@ -1563,10 +1561,11 @@ source: ${food.source}`;
     if (food.dataQuality) frontmatter += `\ndata_quality: ${JSON.stringify(food.dataQuality)}`;
 
     // Add micronutrient keys in grams (read back by extractMicronutrients()).
+    // Preserve explicit 0 reported by the API; only skip absent/non-finite keys.
     for (const microKey of MICRONUTRIENT_KEYS) {
       if (emittedKeys.has(microKey)) continue;
       const microValue = micronutrients[microKey];
-      if (microValue == null || !Number.isFinite(microValue) || microValue === 0) continue;
+      if (microValue == null || !Number.isFinite(microValue)) continue;
       frontmatter += `\n${microKey}: ${formatGramAmount(microValue)}`;
       emittedKeys.add(microKey);
     }
@@ -1584,10 +1583,9 @@ ${food.description}
 - **Fat:**${formatBodyMacro(fat, 'g')}
 - **Carbohydrates:**${formatBodyMacro(carbs, 'g')}`;
 
-    // Readable micronutrient breakdown for any nutrients that were resolved (includes fiber, sugar, salt).
+    // Readable micronutrient breakdown for any nutrients reported by the source (including explicit 0).
     const microKeysPresent = MICRONUTRIENT_KEYS.filter(
-      (k) =>
-        micronutrients[k] != null && Number.isFinite(micronutrients[k]) && micronutrients[k] !== 0
+      (k) => micronutrients[k] != null && Number.isFinite(micronutrients[k])
     );
     if (microKeysPresent.length > 0) {
       frontmatter += `\n\n## Micronutrients (per ${servingSize}g)`;

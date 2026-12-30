@@ -96,17 +96,23 @@ export function processNutritionalData(
   if (!cache || !cache.frontmatter) return null;
 
   const fm = cache.frontmatter as Record<string, unknown>;
-  // Coerce to string: YAML may parse `serving_size: 100` as a number.
-  // Accept gram strings ("100g") and plain numeric values (grams), rejecting non-gram units.
+  // All nutrients are standardized per 100g, so `serving_size` is optional.
+  // When absent, require at least one macro property to confirm this is a food note
+  // and default to 100g. When explicitly present (legacy notes), validate grams > 0.
   const sv = fm['serving_size'];
   const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
-  if (!storedServing) return null;
-  const isPlainNumber = /^\d+(?:\.\d+)?$/.test(storedServing);
-  const isGramString = /\d+(?:\.\d+)?\s*g\b/i.test(storedServing);
-  if (!isPlainNumber && !isGramString) return null;
-
-  const storedServingGrams = parseGrams(storedServing);
-  if (isNaN(storedServingGrams) || storedServingGrams <= 0) return null;
+  let storedServingGrams: number;
+  if (!storedServing) {
+    const hasFoodKey = 'calories' in fm || 'protein' in fm || 'fat' in fm || 'carbs' in fm;
+    if (!hasFoodKey) return null;
+    storedServingGrams = 100;
+  } else {
+    const isPlainNumber = /^\d+(?:\.\d+)?$/.test(storedServing);
+    const isGramString = /\d+(?:\.\d+)?\s*g\b/i.test(storedServing);
+    if (!isPlainNumber && !isGramString) return null;
+    storedServingGrams = parseGrams(storedServing);
+    if (isNaN(storedServingGrams) || storedServingGrams <= 0) return null;
+  }
 
   const quantity =
     specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;

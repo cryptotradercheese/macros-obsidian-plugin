@@ -4,6 +4,7 @@ import {
   buildFoodTemplateContext,
   createFoodNoteWithTemplater,
   isTemplaterAvailable,
+  normalizeScientificNotation,
   resolveTemplateFile,
   shouldUseTemplater,
 } from '../core/templater';
@@ -197,6 +198,18 @@ describe('Templater integration (src/core/templater.ts)', () => {
     expect(sampleFood.alcohol).toBe(0);
     expect(sampleFood.vitamin_d).toBeUndefined();
     expect(sampleFood.vitaminD).toBeUndefined();
+  });
+
+  test('normalizeScientificNotation converts negative-exponent scientific notation to plain decimals', () => {
+    const input =
+      '---\nvitamin_b12: 2.7e-7\nvitamin_d: 1e-5\nniacin: 0.009634\n---\n- B12: 2.7e-7g\ncreated: 2026-12-30T09:51:44.796Z\n';
+    const out = normalizeScientificNotation(input);
+    expect(out).toContain('vitamin_b12: 0.00000027');
+    expect(out).toContain('vitamin_d: 0.00001');
+    expect(out).toContain('niacin: 0.009634');
+    expect(out).toContain('- B12: 0.00000027g');
+    expect(out).toContain('created: 2026-12-30T09:51:44.796Z');
+    expect(out).not.toMatch(/\de-\d/i);
   });
 
   test('binds `food` and `tp.food`, supports `let properties = { title: food.title }`, and guards task lifecycle', async () => {

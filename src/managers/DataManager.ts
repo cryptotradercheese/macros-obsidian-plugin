@@ -538,28 +538,22 @@ export class DataManager {
         const formatYamlVal = (v: string): string => (v !== '' ? ` ${v}` : '');
         const formatBodyVal = (v: string, unit: string): string => (v !== '' ? ` ${v}${unit}` : '');
 
-        // Enhanced frontmatter with Open Food Facts support
+        // Enhanced frontmatter (all nutrients stored per 100g; serving_size omitted as redundant)
         let frontmatter = `---
 calories:${formatYamlVal(nutritionalData.calories)}
 protein:${formatYamlVal(nutritionalData.protein)}
 fat:${formatYamlVal(nutritionalData.fat)}
-carbs:${formatYamlVal(nutritionalData.carbs)}
-serving_size: ${servingSize}`;
+carbs:${formatYamlVal(nutritionalData.carbs)}`;
 
         // Track emitted optional keys to prevent duplicate YAML keys
-        const emittedFrontmatterKeys = new Set<string>([
-          'calories',
-          'protein',
-          'fat',
-          'carbs',
-          'serving_size',
-        ]);
+        const emittedFrontmatterKeys = new Set<string>(['calories', 'protein', 'fat', 'carbs']);
 
         // Add micronutrient keys in grams (read back by extractMicronutrients()).
+        // Preserve explicit 0 reported by the API; only skip absent/non-finite keys.
         for (const key of MICRONUTRIENT_KEYS) {
           if (emittedFrontmatterKeys.has(key)) continue;
           const value = micronutrients[key];
-          if (value == null || !Number.isFinite(value) || value === 0) continue;
+          if (value == null || !Number.isFinite(value)) continue;
           frontmatter += `\n${key}: ${formatGramAmount(value)}`;
           emittedFrontmatterKeys.add(key);
         }
@@ -655,12 +649,9 @@ serving_size: ${servingSize}`;
 - **Fat:**${formatBodyVal(nutritionalData.fat, 'g')}
 - **Carbohydrates:**${formatBodyVal(nutritionalData.carbs, 'g')}`;
 
-        // Add a readable micronutrient breakdown if any were resolved (includes fiber, sugar, salt).
+        // Add a readable micronutrient breakdown for any nutrients reported by the source (including explicit 0).
         const microKeysPresent = MICRONUTRIENT_KEYS.filter(
-          (k) =>
-            micronutrients[k] != null &&
-            Number.isFinite(micronutrients[k]) &&
-            micronutrients[k] !== 0
+          (k) => micronutrients[k] != null && Number.isFinite(micronutrients[k])
         );
         if (microKeysPresent.length > 0) {
           frontmatter += `

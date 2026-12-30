@@ -954,9 +954,14 @@ export function extractMicronutrients(
   const fm = cache.frontmatter as Record<string, unknown>;
 
   const sv = fm['serving_size'];
-  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv) : '';
-  const storedServingGrams = parseGrams(storedServing);
-  if (isNaN(storedServingGrams) || storedServingGrams <= 0) return result;
+  const storedServing = typeof sv === 'string' || typeof sv === 'number' ? String(sv).trim() : '';
+  let storedServingGrams: number;
+  if (!storedServing) {
+    storedServingGrams = 100;
+  } else {
+    storedServingGrams = parseGrams(storedServing);
+    if (isNaN(storedServingGrams) || storedServingGrams <= 0) return result;
+  }
 
   const quantity =
     specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;

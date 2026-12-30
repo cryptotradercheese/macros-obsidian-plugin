@@ -141,6 +141,26 @@ describe('processNutritionalData', () => {
     });
     expect(processNutritionalData(app, file, 100)).toBeNull();
   });
+
+  test('defaults to 100g when serving_size is omitted from food frontmatter', () => {
+    const file = makeTFile('Nutrition/Chicken.md');
+    const app = makeMockApp({
+      calories: 144,
+      protein: 28.04,
+      fat: 3.57,
+      carbs: 0,
+    });
+    const res = processNutritionalData(app, file, 50);
+    expect(res).not.toBeNull();
+    expect(res?.calories).toBeCloseTo(72, 1);
+    expect(res?.protein).toBeCloseTo(14.0, 1);
+
+    const nonFoodFile = makeTFile('Notes/Journal.md');
+    const nonFoodApp = makeMockApp({
+      tags: ['journal'],
+    });
+    expect(processNutritionalData(nonFoodApp, nonFoodFile, 100)).toBeNull();
+  });
 });
 
 describe('micronutrients teen DRI & unit conversion', () => {

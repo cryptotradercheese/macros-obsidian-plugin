@@ -1,5 +1,5 @@
 import { App, TFile, normalizePath } from 'obsidian';
-import { MICRONUTRIENT_KEYS } from '../utils/nutrition/micronutrients';
+import { MICRONUTRIENT_KEYS, formatGramAmount } from '../utils/nutrition/micronutrients';
 
 /**
  * Structured nutrition & metadata object exposed to Templater templates as both
@@ -362,6 +362,21 @@ async function ensureParentFolder(app: App, filePath: string): Promise<void> {
 }
 
 /**
+ * Convert negative-exponent scientific-notation numbers (e.g. `2.7e-7`, `1e-6`)
+ * produced by JS number stringification / YAML serialization into normal plain
+ * decimal numbers (`0.00000027`, `0.000001`).
+ */
+export function normalizeScientificNotation(text: string): string {
+  return text.replace(
+    /(^|[^A-Za-z0-9_])(-?\d+(?:\.\d+)?[eE]-\d+)(?![0-9])/g,
+    (match, prefix: string, numStr: string) => {
+      const num = Number(numStr);
+      return Number.isFinite(num) ? `${prefix}${formatGramAmount(num)}` : match;
+    }
+  );
+}
+
+/**
  * Create a new food note at `targetPath` by executing the configured Templater
  * template with `food` (and `tp.food`) bound to `foodContext`.
  */
@@ -429,6 +444,8 @@ export async function createFoodNoteWithTemplater(
       const trimmedBody = rendered.replace(/^\n+/, '');
       finalContent = trimmedBody ? `${currentOnDisk.trimEnd()}\n\n${trimmedBody}` : currentOnDisk;
     }
+
+    finalContent = normalizeScientificNotation(finalContent);
 
     await app.vault.modify(targetFile, finalContent);
 

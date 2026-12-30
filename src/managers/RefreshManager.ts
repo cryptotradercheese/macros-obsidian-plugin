@@ -151,7 +151,15 @@ export class RefreshManager {
     if (!path.endsWith('.md')) return false;
     const folder = normalizePath(this.plugin.settings.storageFolder || '/');
     if (folder === '/') {
-      return cache?.frontmatter?.serving_size != null;
+      const fm = cache?.frontmatter as Record<string, unknown> | undefined;
+      if (!fm) return false;
+      return (
+        'calories' in fm ||
+        'protein' in fm ||
+        'fat' in fm ||
+        'carbs' in fm ||
+        fm['serving_size'] != null
+      );
     }
     return path.startsWith(`${folder}/`);
   }
