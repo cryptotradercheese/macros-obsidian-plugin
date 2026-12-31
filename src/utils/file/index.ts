@@ -1,5 +1,23 @@
 import { App, TFile, TFolder, normalizePath } from 'obsidian';
 
+export type OpenCreatedFoodNoteMode = 'none' | 'current-tab' | 'new-tab';
+
+/**
+ * Open a newly created food note according to the user's configured preference.
+ */
+export async function openCreatedFoodNote(
+  app: App,
+  file: TFile | null | undefined,
+  mode: OpenCreatedFoodNoteMode | undefined,
+  active = true
+): Promise<void> {
+  if (!file || !mode || mode === 'none') return;
+  const workspace = app.workspace;
+  if (!workspace?.getLeaf) return;
+  const leaf = mode === 'new-tab' ? workspace.getLeaf('tab') : workspace.getLeaf(false);
+  await leaf.openFile(file, { active });
+}
+
 /**
  * Gets all folders in the vault
  * @param app The Obsidian App instance

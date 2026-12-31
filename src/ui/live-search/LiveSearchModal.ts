@@ -26,6 +26,7 @@ import {
   createFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../../core/templater';
+import { openCreatedFoodNote } from '../../utils/file';
 
 type SearchTab =
   | 'all'
@@ -1341,9 +1342,17 @@ export class LiveFoodSearchModal extends Modal {
         // File name is unique, proceed with saving
         try {
           // Pass the ORIGINAL filename and default serving to saveFoodFile
-          await this.saveFoodFile(food, fileName, defaultServing);
+          const createdFile = await this.saveFoodFile(food, fileName, defaultServing);
           // Don't call this.onSelect(food) here - saveFoodFile already shows success notice
           this.close();
+          if (createdFile && this.plugin) {
+            await openCreatedFoodNote(
+              this.app,
+              createdFile,
+              this.plugin.settings.openCreatedFoodNote,
+              true
+            );
+          }
           return true; // Close modal
         } catch (error) {
           this.plugin?.logger.error('Error saving food file:', error);
@@ -1397,8 +1406,8 @@ export class LiveFoodSearchModal extends Modal {
     food: UnifiedFoodResult,
     fileName: string,
     defaultServing?: number
-  ): Promise<void> {
-    if (!this.plugin) return;
+  ): Promise<TFile | null> {
+    if (!this.plugin) return null;
 
     // Extract nutrition data from the food result; keep undefined when not reported
     // by the source API (never fabricate values or default missing fields to 0).
@@ -1661,6 +1670,7 @@ ${food.description}
     const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
 
     try {
+      let createdFile: TFile;
       if (shouldUseTemplater(this.plugin.settings)) {
         const foodContext = buildFoodTemplateContext({
           title: apiFoodTitle,
@@ -1689,7 +1699,7 @@ ${food.description}
           imageUrl: food.imageUrl,
           raw: food.raw,
         });
-        await createFoodNoteWithTemplater(
+        createdFile = await createFoodNoteWithTemplater(
           this.app,
           this.plugin.settings.templaterTemplatePath,
           filePath,
@@ -1703,7 +1713,7 @@ ${food.description}
         }
 
         // Use proper Obsidian API for file creation
-        await this.app.vault.create(filePath, frontmatter);
+        createdFile = await this.app.vault.create(filePath, frontmatter);
       }
 
       let successMessage = `Food item "${fileName}" saved successfully!`;
@@ -1717,6 +1727,7 @@ ${food.description}
 
       // Invalidate cache to make new file immediately available
       this.plugin.dataManager.invalidateFileCache();
+      return createdFile;
     } catch (error) {
       if ((error as Error).message?.includes('already exists')) {
         throw new Error('File already exists. Please choose a different name.');

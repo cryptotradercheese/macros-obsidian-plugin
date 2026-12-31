@@ -48,6 +48,11 @@ export const enTranslations: LocaleData = {
       title: 'Storage',
       folder: 'Storage folder',
       folderDesc: 'Where to save food .md files with nutrition data',
+      openCreatedFoodNote: 'Open newly created food notes',
+      openCreatedFoodNoteDesc: 'Choose whether to open a food note automatically after creating it',
+      openCreatedFoodNoteNone: 'Do not open',
+      openCreatedFoodNoteCurrentTab: 'Open in current tab',
+      openCreatedFoodNoteNewTab: 'Open in new tab',
     },
     templater: {
       title: 'Templater integration',

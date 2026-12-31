@@ -15,6 +15,7 @@ import {
   MICRONUTRIENT_MAP,
   formatGramAmount,
 } from '../utils/nutrition/micronutrients';
+import { openCreatedFoodNote } from '../utils/file';
 
 // Constant used for interactive lines in macros blocks.
 const INTERACTIVE_PREFIX = 'interactive:';
@@ -730,6 +731,7 @@ ${additionalMetadata.ingredients}`;
         const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
 
         try {
+          let createdFile: TFile;
           if (shouldUseTemplater(this.plugin.settings)) {
             const parseOptNum = (s: string): number | undefined => {
               if (!s) return undefined;
@@ -761,7 +763,7 @@ ${additionalMetadata.ingredients}`;
               imageUrl: additionalMetadata.imageUrl,
               raw: unified?.raw ?? legacyItem,
             });
-            await createFoodNoteWithTemplater(
+            createdFile = await createFoodNoteWithTemplater(
               this.plugin.app,
               this.plugin.settings.templaterTemplatePath,
               filePath,
@@ -772,9 +774,15 @@ ${additionalMetadata.ingredients}`;
             if (!folder) {
               await this.plugin.app.vault.createFolder(folderPath);
             }
-            await this.plugin.app.vault.create(filePath, frontmatter);
+            createdFile = await this.plugin.app.vault.create(filePath, frontmatter);
           }
           this.invalidateFileCache();
+          await openCreatedFoodNote(
+            this.plugin.app,
+            createdFile,
+            this.plugin.settings.openCreatedFoodNote,
+            true
+          );
         } catch (createError) {
           if (createError instanceof Error && createError.message.includes('already exists')) {
             throw new Error(

@@ -48,6 +48,12 @@ export const ruTranslations: LocaleData = {
       title: 'Хранилище',
       folder: 'Папка хранения',
       folderDesc: 'Где сохранять .md-файлы продуктов с данными о питании',
+      openCreatedFoodNote: 'Открывать созданные заметки о продуктах',
+      openCreatedFoodNoteDesc:
+        'Выберите, нужно ли автоматически открывать заметку о продукте после создания',
+      openCreatedFoodNoteNone: 'Не открывать',
+      openCreatedFoodNoteCurrentTab: 'Открывать в текущей вкладке',
+      openCreatedFoodNoteNewTab: 'Открывать в новой вкладке',
     },
     templater: {
       title: 'Интеграция с Templater',

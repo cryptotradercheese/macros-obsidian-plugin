@@ -1,6 +1,7 @@
-import { App, Modal, Notice, Component, normalizePath } from 'obsidian';
+import { App, Modal, Notice, Component, TFile, normalizePath } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { convertEnergyUnit } from '../../utils/energyUtils';
+import { openCreatedFoodNote } from '../../utils/file';
 import { t } from '../../lang/I18nManager';
 import {
   MICRONUTRIENTS,
@@ -699,7 +700,7 @@ export class ManualFoodEntryModal extends Modal {
         return;
       }
 
-      await this.saveCurrentItem();
+      const createdFile = await this.saveCurrentItem();
 
       if (this.addedItems.length === 1) {
         new Notice(t('notifications.foodSaved', { fileName: this.addedItems[0] }));
@@ -708,6 +709,13 @@ export class ManualFoodEntryModal extends Modal {
         new Notice(t('food.manual.allItemsSaved', { count: this.addedItems.length.toString() }));
         this.close();
       }
+
+      await openCreatedFoodNote(
+        this.plugin.app,
+        createdFile,
+        this.plugin.settings.openCreatedFoodNote,
+        true
+      );
     } catch (error) {
       this.plugin.logger.error('Error saving food item:', error);
       new Notice(
@@ -726,7 +734,13 @@ export class ManualFoodEntryModal extends Modal {
         return;
       }
 
-      await this.saveCurrentItem();
+      const createdFile = await this.saveCurrentItem();
+      await openCreatedFoodNote(
+        this.plugin.app,
+        createdFile,
+        this.plugin.settings.openCreatedFoodNote,
+        false
+      );
       this.clearForm();
       this.updateButtonText();
       this.updateStatusSection();
@@ -754,7 +768,7 @@ export class ManualFoodEntryModal extends Modal {
     );
   }
 
-  private async saveCurrentItem(): Promise<void> {
+  private async saveCurrentItem(): Promise<TFile> {
     const foodName = this.foodNameInput.value.trim();
     const safeFileName = this.sanitizeFileName(foodName);
     const enteredServingSize = parseFloat(this.servingSizeInput.value);
@@ -846,6 +860,7 @@ created: ${new Date().toISOString()}
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
     const filePath = normalizePath(`${folderPath}/${fileName}`);
 
+    let createdFile: TFile;
     if (shouldUseTemplater(this.plugin.settings)) {
       const microMap: Record<string, number> = {};
       for (const micro of micronutrients) {
@@ -864,7 +879,7 @@ created: ${new Date().toISOString()}
           defaultServing && defaultServing !== servingSize ? defaultServing : undefined,
         micronutrients: microMap,
       });
-      await createFoodNoteWithTemplater(
+      createdFile = await createFoodNoteWithTemplater(
         this.plugin.app,
         this.plugin.settings.templaterTemplatePath,
         filePath,
@@ -875,11 +890,12 @@ created: ${new Date().toISOString()}
       if (!folder) {
         await this.plugin.app.vault.createFolder(folderPath);
       }
-      await this.plugin.app.vault.create(filePath, frontmatter);
+      createdFile = await this.plugin.app.vault.create(filePath, frontmatter);
     }
 
     this.addedItems.push(foodName);
     this.plugin.dataManager.invalidateFileCache();
+    return createdFile;
   }
 
   private clearForm(): void {

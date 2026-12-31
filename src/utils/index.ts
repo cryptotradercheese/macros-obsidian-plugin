@@ -1,4 +1,4 @@
-import { findMatchingFoodFile } from './file';
+import { findMatchingFoodFile, openCreatedFoodNote, type OpenCreatedFoodNoteMode } from './file';
 import {
   parseGrams,
   parseMacroFoodLine,
@@ -46,7 +46,8 @@ export { ensureChartJsLoaded } from './ChartLoader';
 
 // Explicitly re-export the functions that had ambiguity issues
 // File utils
-export { findMatchingFoodFile };
+export { findMatchingFoodFile, openCreatedFoodNote };
+export type { OpenCreatedFoodNoteMode };
 
 // From parsing
 export {

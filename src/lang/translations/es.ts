@@ -48,6 +48,12 @@ export const esTranslations: LocaleData = {
       title: 'Almacenamiento',
       folder: 'Carpeta de almacenamiento',
       folderDesc: 'Dónde guardar los archivos .md de alimentos con datos nutricionales',
+      openCreatedFoodNote: 'Abrir notas de alimentos recién creadas',
+      openCreatedFoodNoteDesc:
+        'Elige si deseas abrir automáticamente una nota de alimento después de crearla',
+      openCreatedFoodNoteNone: 'No abrir',
+      openCreatedFoodNoteCurrentTab: 'Abrir en la pestaña actual',
+      openCreatedFoodNoteNewTab: 'Abrir en una nueva pestaña',
     },
     templater: {
       title: 'Integración con Templater',

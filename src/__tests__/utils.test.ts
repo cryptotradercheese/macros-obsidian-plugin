@@ -4,6 +4,7 @@ import {
   extractServingSize,
   processNutritionalData,
   findMatchingFoodFile,
+  openCreatedFoodNote,
   ProgressBarFactory,
   formatServing,
   formatCalorieTooltip,
@@ -379,5 +380,29 @@ describe('configurable frontmatter property aliases', () => {
     expect(micros.vitamin_a).toBeCloseTo(225, 4);
     expect(micros.biotin).toBeCloseTo(7.5, 4);
     expect(micros.vitamin_c).toBeCloseTo(20, 4);
+  });
+});
+
+describe('openCreatedFoodNote', () => {
+  test('respects none, current-tab, and new-tab modes and active flag', async () => {
+    const file = makeTFile('Nutrition/Avocado.md');
+    const currentLeaf = { openFile: jest.fn().mockResolvedValue(undefined) };
+    const newLeaf = { openFile: jest.fn().mockResolvedValue(undefined) };
+    const getLeaf = jest.fn((arg: unknown) => (arg === 'tab' ? newLeaf : currentLeaf));
+    const app = { workspace: { getLeaf } } as unknown as App;
+
+    // Mode 'none' -> does not touch workspace
+    await openCreatedFoodNote(app, file, 'none');
+    expect(getLeaf).not.toHaveBeenCalled();
+
+    // Mode 'current-tab' -> workspace.getLeaf(false) + openFile(file, { active: true })
+    await openCreatedFoodNote(app, file, 'current-tab');
+    expect(getLeaf).toHaveBeenCalledWith(false);
+    expect(currentLeaf.openFile).toHaveBeenCalledWith(file, { active: true });
+
+    // Mode 'new-tab' with active=false -> workspace.getLeaf('tab') + openFile(file, { active: false })
+    await openCreatedFoodNote(app, file, 'new-tab', false);
+    expect(getLeaf).toHaveBeenCalledWith('tab');
+    expect(newLeaf.openFile).toHaveBeenCalledWith(file, { active: false });
   });
 });

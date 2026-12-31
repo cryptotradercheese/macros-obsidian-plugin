@@ -233,6 +233,49 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(normalizedNote).toMatch(/^carbs: 20$/m);
     expect(normalizedNote).toMatch(/^protein: 25$/m);
   });
+
+  test('createFoodItemCallback honors openCreatedFoodNote setting (none / current-tab / new-tab)', async () => {
+    const { plugin } = createMockPlugin();
+    const currentLeaf = { openFile: jest.fn().mockResolvedValue(undefined) };
+    const newLeaf = { openFile: jest.fn().mockResolvedValue(undefined) };
+    const getLeaf = jest.fn((arg: unknown) => (arg === 'tab' ? newLeaf : currentLeaf));
+    (plugin.app.workspace as unknown as { getLeaf: typeof getLeaf }).getLeaf = getLeaf;
+
+    const dm = new DataManager(plugin);
+    const handler = dm.createFoodItemCallback();
+
+    plugin.settings.openCreatedFoodNote = 'none';
+    await handler({
+      food_id: '101',
+      food_name: 'Food None',
+      food_description: 'Per 100g - Calories: 100kcal | Fat: 1g | Carbs: 10g | Protein: 5g',
+    });
+    expect(getLeaf).not.toHaveBeenCalled();
+
+    plugin.settings.openCreatedFoodNote = 'current-tab';
+    await handler({
+      food_id: '102',
+      food_name: 'Food Current',
+      food_description: 'Per 100g - Calories: 100kcal | Fat: 1g | Carbs: 10g | Protein: 5g',
+    });
+    expect(getLeaf).toHaveBeenCalledWith(false);
+    expect(currentLeaf.openFile).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'Nutrition/Food Current.md' }),
+      { active: true }
+    );
+
+    plugin.settings.openCreatedFoodNote = 'new-tab';
+    await handler({
+      food_id: '103',
+      food_name: 'Food New Tab',
+      food_description: 'Per 100g - Calories: 100kcal | Fat: 1g | Carbs: 10g | Protein: 5g',
+    });
+    expect(getLeaf).toHaveBeenCalledWith('tab');
+    expect(newLeaf.openFile).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'Nutrition/Food New Tab.md' }),
+      { active: true }
+    );
+  });
 });
 
 describe('MacroService calculations with meal: and group: blocks', () => {

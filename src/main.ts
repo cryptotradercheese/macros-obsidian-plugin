@@ -113,6 +113,15 @@ export default class MacrosPlugin extends Plugin {
       this.settings.energyUnit = 'kcal';
     }
 
+    // Ensure openCreatedFoodNote is a valid mode
+    if (
+      this.settings.openCreatedFoodNote !== 'none' &&
+      this.settings.openCreatedFoodNote !== 'current-tab' &&
+      this.settings.openCreatedFoodNote !== 'new-tab'
+    ) {
+      this.settings.openCreatedFoodNote = 'none';
+    }
+
     // Ensure new USDA settings exist with defaults
     if (this.settings.usdaEnabled === undefined) {
       this.settings.usdaEnabled = false;

@@ -36,7 +36,9 @@ import {
   formatAliasInput,
   parseAliasInput,
 } from '../utils/nutrition';
+import type { OpenCreatedFoodNoteMode } from '../utils/file';
 export { DEFAULT_SETTINGS };
+export type { OpenCreatedFoodNoteMode };
 
 // Export interfaces and default settings
 export interface MealTemplate {
@@ -52,6 +54,7 @@ export interface MetricConfig {
 
 export interface PluginSettings {
   storageFolder: string;
+  openCreatedFoodNote: OpenCreatedFoodNoteMode;
   templaterEnabled: boolean;
   templaterTemplatePath: string;
   proteinColor: string;
@@ -534,6 +537,24 @@ export class NutritionalSettingTab extends PluginSettingTab {
     folderInputEl.addEventListener('input', saveFolderSetting);
     folderInputEl.addEventListener('change', saveFolderSetting);
     folderInputEl.addEventListener('blur', saveFolderSetting);
+
+    // Open newly created food note behavior
+    new Setting(containerEl)
+      .setName(t('settings.storage.openCreatedFoodNote'))
+      .setDesc(t('settings.storage.openCreatedFoodNoteDesc'))
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption('none', t('settings.storage.openCreatedFoodNoteNone'))
+          .addOption('current-tab', t('settings.storage.openCreatedFoodNoteCurrentTab'))
+          .addOption('new-tab', t('settings.storage.openCreatedFoodNoteNewTab'))
+          .setValue(this.plugin.settings.openCreatedFoodNote || 'none')
+          .onChange(async (value: string) => {
+            if (value === 'none' || value === 'current-tab' || value === 'new-tab') {
+              this.plugin.settings.openCreatedFoodNote = value;
+              await this.plugin.saveSettings();
+            }
+          });
+      });
 
     // =======================================
     // TEMPLATER INTEGRATION

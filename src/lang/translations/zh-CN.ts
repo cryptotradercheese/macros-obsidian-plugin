@@ -48,6 +48,11 @@ export const zhCNTranslations: LocaleData = {
       title: '存储',
       folder: '存储文件夹',
       folderDesc: '用于保存带有食物营养数据的 .md 文件的位置',
+      openCreatedFoodNote: '打开新建的食物笔记',
+      openCreatedFoodNoteDesc: '选择在创建食物笔记后是否自动打开',
+      openCreatedFoodNoteNone: '不打开',
+      openCreatedFoodNoteCurrentTab: '在当前标签页打开',
+      openCreatedFoodNoteNewTab: '在新标签页打开',
     },
     templater: {
       title: 'Templater 集成',
