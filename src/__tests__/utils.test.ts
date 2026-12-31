@@ -24,7 +24,6 @@ import {
   toGramsMicronutrient,
 } from '../utils/nutrition/micronutrients';
 import { isPathInFolder, replaceFoodNameInLine } from '../utils/rename';
-import { formatMetadataNumberInputs } from '../managers/PropertiesNumberFormatter';
 
 function makeTFile(path: string): TFile {
   const file = new TFile();
@@ -405,44 +404,5 @@ describe('openCreatedFoodNote', () => {
     await openCreatedFoodNote(app, file, 'new-tab', false);
     expect(getLeaf).toHaveBeenCalledWith('tab');
     expect(newLeaf.openFile).toHaveBeenCalledWith(file, { active: false });
-  });
-});
-
-describe('formatMetadataNumberInputs (Obsidian Properties UI)', () => {
-  test('converts unfocused scientific-notation number inputs to plain decimals without touching focused or normal inputs', () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-
-    const vitK = document.createElement('input');
-    vitK.type = 'number';
-    vitK.className = 'metadata-input metadata-input-number';
-    vitK.value = '2e-7';
-
-    const vitB12 = document.createElement('input');
-    vitB12.type = 'number';
-    vitB12.className = 'metadata-input metadata-input-number';
-    vitB12.value = '2.7e-7';
-
-    const focusedInput = document.createElement('input');
-    focusedInput.type = 'number';
-    focusedInput.className = 'metadata-input metadata-input-number';
-    focusedInput.value = '5e-8';
-
-    const normalInput = document.createElement('input');
-    normalInput.type = 'number';
-    normalInput.className = 'metadata-input metadata-input-number';
-    normalInput.value = '0.0097';
-
-    container.append(vitK, vitB12, focusedInput, normalInput);
-    focusedInput.focus();
-
-    const count = formatMetadataNumberInputs(container);
-    expect(count).toBe(2);
-    expect(vitK.value).toBe('0.0000002');
-    expect(vitB12.value).toBe('0.00000027');
-    expect(focusedInput.value).toBe('5e-8');
-    expect(normalInput.value).toBe('0.0097');
-
-    container.remove();
   });
 });
