@@ -30,7 +30,6 @@ export const CORE_PROPERTY_DEFS: PropertyAliasDef[] = [
   { key: 'fat', label: 'Fat', group: 'macro' },
   { key: 'carbs', label: 'Carbs', group: 'macro' },
   { key: 'default_serving_size', label: 'Default serving size', group: 'serving' },
-  { key: 'serving_size', label: 'Serving size (legacy)', group: 'serving' },
 ];
 
 /**
