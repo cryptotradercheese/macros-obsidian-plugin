@@ -18,6 +18,7 @@ import {
 } from './managers';
 import { I18nManager } from './lang/I18nManager';
 import { RenameWatcher } from './managers/RenameWatcher';
+import { PropertiesNumberFormatter } from './managers/PropertiesNumberFormatter';
 
 /**
  * Macros Plugin
@@ -38,6 +39,7 @@ export default class MacrosPlugin extends Plugin {
   apiService!: APIService;
   i18nManager!: I18nManager;
   renameWatcher!: RenameWatcher;
+  propertiesNumberFormatter!: PropertiesNumberFormatter;
 
   // Track DOM event listeners separately
   private domEventListeners: Array<{ unbind: () => void }> = [];

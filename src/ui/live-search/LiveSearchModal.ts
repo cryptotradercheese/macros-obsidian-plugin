@@ -1557,9 +1557,9 @@ export class LiveFoodSearchModal extends Modal {
     const safeFileName = this.sanitizeFileName(fileName);
 
     const formatYamlMacro = (val: number | undefined): string =>
-      val !== undefined && Number.isFinite(val) ? ` ${val}` : '';
+      val !== undefined && Number.isFinite(val) ? ` ${formatGramAmount(val)}` : '';
     const formatBodyMacro = (val: number | undefined, unit: string): string =>
-      val !== undefined && Number.isFinite(val) ? ` ${val}${unit}` : '';
+      val !== undefined && Number.isFinite(val) ? ` ${formatGramAmount(val)}${unit}` : '';
 
     let frontmatter = `---
 calories:${formatYamlMacro(calories)}

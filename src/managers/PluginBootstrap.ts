@@ -5,6 +5,7 @@ import { registerCommands } from '../commands/CommandRegistrar';
 import { setupRibbon } from './RibbonManager';
 import { ManagerRegistry } from './ManagerRegistry';
 import { RenameWatcher } from './RenameWatcher';
+import { PropertiesNumberFormatter } from './PropertiesNumberFormatter';
 
 /**
  * Handles the complete initialization sequence for the plugin.
@@ -24,6 +25,10 @@ export async function initializePlugin(plugin: MacrosPlugin): Promise<void> {
   plugin.renameWatcher = new RenameWatcher(plugin);
   plugin.renameWatcher.init();
 
+  // Format scientific-notation nutrient numbers in Obsidian Properties UI as plain decimals
+  plugin.propertiesNumberFormatter = new PropertiesNumberFormatter(plugin);
+  plugin.propertiesNumberFormatter.init();
+
   // Setup components in dependency order
   setupSettings(plugin);
   setupRibbon(plugin);
@@ -39,8 +44,9 @@ export async function initializePlugin(plugin: MacrosPlugin): Promise<void> {
  * This centralizes cleanup logic outside of the main plugin class.
  */
 export function shutdownPlugin(plugin: MacrosPlugin): void {
-  // Clean up rename watcher
+  // Clean up rename watcher and properties formatter
   plugin.renameWatcher?.cleanup();
+  plugin.propertiesNumberFormatter?.cleanup();
 
   // Clean up all managers through registry
   ManagerRegistry.unloadAll(plugin);
