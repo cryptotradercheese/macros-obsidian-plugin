@@ -461,6 +461,18 @@ export const zhCNTranslations: LocaleData = {
       required: '请输入文件名。',
       duplicateError: '你的营养文件夹中已存在同名食物。请选择不同的名称以避免冲突。',
     },
+    conflict: {
+      title: '食物笔记已存在',
+      description: '“{name}”已存在于你的存储文件夹中。你希望如何处理？',
+      fillMissing: '仅填充缺失项',
+      fillMissingDesc: '仅将原笔记中为空或缺失、而新笔记中存在的属性写入原笔记。',
+      updateExisting: '更新已有项',
+      updateExistingDesc: '将新笔记中所有存在的属性写入原笔记，同时保留原笔记中的其他所有属性。',
+      propertyCount: '{count} 项属性',
+      filledNotice: '已在“{name}”中填充 {count} 项缺失属性',
+      nothingToFillNotice: '“{name}”中没有可填充的缺失属性',
+      updatedNotice: '已在“{name}”中更新 {count} 项属性',
+    },
   },
   meals: {
     create: {

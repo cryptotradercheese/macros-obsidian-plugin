@@ -503,6 +503,20 @@ export const esTranslations: LocaleData = {
       duplicateError:
         'Ya existe un alimento con este nombre en tu carpeta de Nutrición. Por favor elige un nombre diferente para evitar conflictos.',
     },
+    conflict: {
+      title: 'La nota de alimento ya existe',
+      description: '"{name}" ya existe en tu carpeta de almacenamiento. ¿Cómo deseas proceder?',
+      fillMissing: 'Rellenar faltantes',
+      fillMissingDesc:
+        'Escribir solo las propiedades vacías o ausentes en la nota existente que estén presentes en la nueva nota.',
+      updateExisting: 'Actualizar existentes',
+      updateExistingDesc:
+        'Escribir todas las propiedades presentes de la nueva nota en la nota existente, conservando todas las demás propiedades existentes.',
+      propertyCount: '{count} propiedades',
+      filledNotice: 'Se rellenaron {count} propiedades faltantes en "{name}"',
+      nothingToFillNotice: 'No hay propiedades faltantes para rellenar en "{name}"',
+      updatedNotice: 'Se actualizaron {count} propiedades en "{name}"',
+    },
   },
   meals: {
     create: {

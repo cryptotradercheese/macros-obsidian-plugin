@@ -22,11 +22,15 @@ import {
 } from '../../utils/nutrition/micronutrients';
 import { fetchFatSecretMicronutrients } from '../../core/api';
 import {
+  FoodTemplateContext,
   buildFoodTemplateContext,
   createFoodNoteWithTemplater,
+  renderFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../../core/templater';
 import { openCreatedFoodNote } from '../../utils/file';
+import { mergeFoodNoteFile, previewFoodMergeCounts } from '../../utils/nutrition/foodNoteMerge';
+import { promptFoodConflictAction } from '../modals/FoodConflictModal';
 
 type SearchTab =
   | 'all'
@@ -1332,11 +1336,74 @@ export class LiveFoodSearchModal extends Modal {
 
         // Check existence using the sanitized filename
         const existsResult = await this.checkFileExists(safeFileName);
-        if (existsResult.exists) {
-          new Notice(
-            `A food item with the name "${safeFileName}" already exists in your Nutrition folder. Please choose a different name to avoid conflicts.`
-          );
-          return false; // Keep modal open
+        if (existsResult.exists && existsResult.file && this.plugin) {
+          try {
+            const payload = await this.buildFoodNotePayload(food, fileName, defaultServing);
+            if (!payload) return false;
+
+            const incomingMarkdown = shouldUseTemplater(this.plugin.settings)
+              ? await renderFoodNoteWithTemplater(
+                  this.app,
+                  this.plugin.settings.templaterTemplatePath,
+                  existsResult.file,
+                  payload.foodContext
+                )
+              : payload.frontmatter;
+
+            const existingContent = await this.app.vault.read(existsResult.file);
+            const previewCounts = previewFoodMergeCounts(
+              existingContent,
+              incomingMarkdown,
+              this.plugin.settings.propertyAliases
+            );
+
+            const action = await promptFoodConflictAction(this.app, safeFileName, previewCounts);
+            if (action === 'cancel') {
+              return false; // Keep FileNameModal open
+            }
+
+            const mergeRes = await mergeFoodNoteFile(
+              this.app,
+              existsResult.file,
+              incomingMarkdown,
+              action,
+              this.plugin.settings.propertyAliases
+            );
+
+            if (action === 'fill-missing') {
+              new Notice(
+                mergeRes.writtenKeys.length > 0
+                  ? t('food.conflict.filledNotice', {
+                      count: String(mergeRes.writtenKeys.length),
+                      name: safeFileName,
+                    })
+                  : t('food.conflict.nothingToFillNotice', { name: safeFileName })
+              );
+            } else {
+              new Notice(
+                t('food.conflict.updatedNotice', {
+                  count: String(mergeRes.writtenKeys.length),
+                  name: safeFileName,
+                })
+              );
+            }
+
+            food.name = fileName;
+            this.plugin.dataManager.invalidateFileCache();
+            this.plugin.refreshMacrosTables?.();
+            this.close();
+            await openCreatedFoodNote(
+              this.app,
+              mergeRes.file,
+              this.plugin.settings.openCreatedFoodNote,
+              true
+            );
+            return true;
+          } catch (error) {
+            this.plugin?.logger.error('Error updating existing food file:', error);
+            new Notice(`Error updating food item: ${(error as Error).message}`);
+            return false;
+          }
         }
 
         // File name is unique, proceed with saving
@@ -1367,7 +1434,9 @@ export class LiveFoodSearchModal extends Modal {
   }
 
   // Proper file existence check with normalization
-  private async checkFileExists(fileName: string): Promise<{ exists: boolean; path?: string }> {
+  private async checkFileExists(
+    fileName: string
+  ): Promise<{ exists: boolean; file?: TFile; path?: string }> {
     if (!this.plugin) return { exists: false };
 
     try {
@@ -1385,7 +1454,7 @@ export class LiveFoodSearchModal extends Modal {
 
       this.plugin.logger.debug(`File existence check: ${safeFileName}.md -> ${exists}`);
 
-      return { exists, path: filePath };
+      return { exists, file: exists ? existingFile : undefined, path: filePath };
     } catch (error) {
       this.plugin.logger.error('Error checking file existence:', error);
       return { exists: false };
@@ -1402,11 +1471,18 @@ export class LiveFoodSearchModal extends Modal {
       .replace(/\.$/, ''); // Remove trailing period if present
   }
 
-  private async saveFoodFile(
+  private async buildFoodNotePayload(
     food: UnifiedFoodResult,
     fileName: string,
     defaultServing?: number
-  ): Promise<TFile | null> {
+  ): Promise<{
+    folderPath: string;
+    filePath: string;
+    safeFileName: string;
+    servingSize: number;
+    frontmatter: string;
+    foodContext: FoodTemplateContext;
+  } | null> {
     if (!this.plugin) return null;
 
     // Extract nutrition data from the food result; keep undefined when not reported
@@ -1669,36 +1745,59 @@ ${food.description}
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
     const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
 
+    const foodContext = buildFoodTemplateContext({
+      title: apiFoodTitle,
+      description: food.description || '',
+      source: food.source,
+      sourceUrl: resolvedSourceUrl || undefined,
+      calories,
+      protein,
+      fat,
+      carbs,
+      defaultServingSizeGrams:
+        defaultServing && defaultServing !== 100 ? defaultServing : undefined,
+      micronutrients,
+      brand: food.brandName,
+      fdcId: fdcId || undefined,
+      dataType: food.dataType,
+      foundationFood: food.isFoundation ? true : undefined,
+      offCode: offCode || undefined,
+      categories: food.categories,
+      ingredients: food.ingredients,
+      nutritionGrade: food.nutritionGrade,
+      novaGroup: food.novaGroup,
+      ecoscore: food.ecoscore,
+      dataQuality: food.dataQuality,
+      completeness: food.completeness,
+      imageUrl: food.imageUrl,
+      raw: food.raw,
+    });
+
+    return {
+      folderPath,
+      filePath,
+      safeFileName,
+      servingSize,
+      frontmatter,
+      foodContext,
+    };
+  }
+
+  private async saveFoodFile(
+    food: UnifiedFoodResult,
+    fileName: string,
+    defaultServing?: number
+  ): Promise<TFile | null> {
+    if (!this.plugin) return null;
+
+    const payload = await this.buildFoodNotePayload(food, fileName, defaultServing);
+    if (!payload) return null;
+
+    const { folderPath, filePath, servingSize, frontmatter, foodContext } = payload;
+
     try {
       let createdFile: TFile;
       if (shouldUseTemplater(this.plugin.settings)) {
-        const foodContext = buildFoodTemplateContext({
-          title: apiFoodTitle,
-          description: food.description || '',
-          source: food.source,
-          sourceUrl: resolvedSourceUrl || undefined,
-          calories,
-          protein,
-          fat,
-          carbs,
-          defaultServingSizeGrams:
-            defaultServing && defaultServing !== 100 ? defaultServing : undefined,
-          micronutrients,
-          brand: food.brandName,
-          fdcId: fdcId || undefined,
-          dataType: food.dataType,
-          foundationFood: food.isFoundation ? true : undefined,
-          offCode: offCode || undefined,
-          categories: food.categories,
-          ingredients: food.ingredients,
-          nutritionGrade: food.nutritionGrade,
-          novaGroup: food.novaGroup,
-          ecoscore: food.ecoscore,
-          dataQuality: food.dataQuality,
-          completeness: food.completeness,
-          imageUrl: food.imageUrl,
-          raw: food.raw,
-        });
         createdFile = await createFoodNoteWithTemplater(
           this.app,
           this.plugin.settings.templaterTemplatePath,

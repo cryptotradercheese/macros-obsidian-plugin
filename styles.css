@@ -7717,7 +7717,7 @@ body:not(.theme-obsidian) .api-credentials-success {
 /* Responsive Design */
 @media (max-width: 768px) {
   .timestamp-modal.modal-content,
-.timestamp-modal .modal-content {
+  .timestamp-modal .modal-content {
     padding: 16px;
   }
 
@@ -8195,7 +8195,7 @@ body:not(.theme-obsidian) .api-credentials-success {
 /* Responsive Design */
 @media (max-width: 768px) {
   .tolerance-modal.modal-content,
-.tolerance-modal .modal-content {
+  .tolerance-modal .modal-content {
     padding: 16px;
   }
 
@@ -8413,7 +8413,9 @@ body:not(.theme-obsidian) .api-credentials-success {
   font-weight: 600;
   text-decoration: none;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .buy-me-coffee-link:hover {
@@ -9009,19 +9011,19 @@ body:not(.theme-obsidian) .api-credentials-success {
     --search-container-height: 32px;
     --barcode-button-width: 32px;
   }
-  
+
   .live-search-input {
     font-size: 16px; /* Prevents zoom on iOS */
     padding: 8px 12px;
     padding-right: 36px; /* Adjusted for mobile button */
   }
-  
+
   .barcode-scanner-button {
     right: 4px;
     width: 25px;
     height: 25px;
   }
-  
+
   .barcode-scanner-button svg {
     width: 16px;
     height: 16px;
@@ -9033,7 +9035,7 @@ body:not(.theme-obsidian) .api-credentials-success {
   .barcode-scanner-button {
     border: 1px solid var(--text-normal);
   }
-  
+
   .barcode-scanner-button:hover {
     background: var(--interactive-accent);
     color: var(--text-on-accent);
@@ -9045,11 +9047,11 @@ body:not(.theme-obsidian) .api-credentials-success {
   .barcode-scanner-button {
     transition: none;
   }
-  
+
   .barcode-scanner-button:hover {
     transform: none;
   }
-  
+
   .barcode-scanner-button:active {
     transform: none;
   }
@@ -9423,7 +9425,9 @@ body:not(.theme-obsidian) .api-credentials-success {
   text-decoration: underline;
 }
 
-.macros-u-hidden { display: none; }
+.macros-u-hidden {
+  display: none;
+}
 
 /* === Food name cell layout (scoped strictly to .macros-table so LiveSearchModal isn't affected) === */
 .macros-table td:first-child {
@@ -9744,4 +9748,42 @@ body:not(.theme-obsidian) .api-credentials-success {
   gap: 0.5rem;
   justify-content: flex-end;
   margin-top: 0.5rem;
+}
+
+/* Duplicate food note conflict modal */
+.macros-food-conflict-modal .macros-food-conflict-desc {
+  color: var(--text-muted);
+  margin: 0.4rem 0 1rem;
+}
+
+.macros-food-conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 1.25rem;
+}
+
+.macros-food-conflict-option {
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-m);
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-secondary);
+}
+
+.macros-food-conflict-option-title {
+  font-weight: 600;
+  color: var(--text-normal);
+  margin-bottom: 0.2rem;
+}
+
+.macros-food-conflict-option-desc {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.macros-food-conflict-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }

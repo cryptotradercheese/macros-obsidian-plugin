@@ -5,6 +5,7 @@ import {
   createFoodNoteWithTemplater,
   isTemplaterAvailable,
   normalizeScientificNotation,
+  renderFoodNoteWithTemplater,
   resolveTemplateFile,
   shouldUseTemplater,
 } from '../core/templater';
@@ -324,5 +325,61 @@ describe('Templater integration (src/core/templater.ts)', () => {
     await expect(
       createFoodNoteWithTemplater(missingFile, 'Templates/Nope.md', 'Nutrition/X.md', sampleFood)
     ).rejects.toThrow(/Templater template file not found/i);
+  });
+
+  test('renderFoodNoteWithTemplater renders in-memory without altering referenceFile and restores if mutated', async () => {
+    const originalDiskContent = '---\ncalories: 50\ncustomKey: keep\n---\nOriginal body\n';
+    const refFile = makeTFile('Nutrition/Existing.md');
+
+    const { mockApp, files, events } = makeMockApp({
+      withTemplater: true,
+      templatePath: 'Templates/Food.md',
+      templateContent: '<%* tR = `---\\ncalories: ${food.calories}\\nvitaminK: 2e-7\\n---\\n`; %>',
+      parseImpl: async (_wrapped, fnObj) => {
+        const tp = fnObj as { food: FoodTemplateContext };
+        return `---\ncalories: ${tp.food.calories}\nvitaminK: 2e-7\n---\n`;
+      },
+    });
+    files.set(refFile.path, { file: refFile, content: originalDiskContent });
+
+    const rendered = await renderFoodNoteWithTemplater(
+      mockApp,
+      'Templates/Food.md',
+      refFile,
+      sampleFood
+    );
+
+    expect(rendered).toContain('calories: 64.7');
+    expect(rendered).toContain('vitaminK: 0.0000002');
+    expect(rendered).not.toMatch(/2e-7/i);
+    expect(files.get(refFile.path)?.content).toBe(originalDiskContent);
+    expect(events).not.toContain(`modify:${refFile.path}`);
+    expect(events).toContain(`start:${refFile.path}`);
+    expect(events).toContain(`end:${refFile.path}`);
+
+    // If a template directly modifies referenceFile on disk (e.g. via processFrontMatter),
+    // renderFoodNoteWithTemplater captures the frontmatter and restores original disk content.
+    const { mockApp: mutApp, files: mutFiles } = makeMockApp({
+      withTemplater: true,
+      templatePath: 'Templates/Mutator.md',
+      templateContent: '<%* /* calls processFrontMatter */ %>',
+      parseImpl: async () => {
+        const entry = mutFiles.get(refFile.path);
+        if (entry) {
+          entry.content = '---\ncalories: 99\n---\n';
+        }
+        return '';
+      },
+    });
+    mutFiles.set(refFile.path, { file: refFile, content: originalDiskContent });
+
+    const captured = await renderFoodNoteWithTemplater(
+      mutApp,
+      'Templates/Mutator.md',
+      refFile,
+      sampleFood
+    );
+    expect(captured).toContain('calories: 99');
+    expect(mutFiles.get(refFile.path)?.content).toBe(originalDiskContent);
   });
 });

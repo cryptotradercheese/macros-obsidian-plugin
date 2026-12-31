@@ -96,6 +96,13 @@ export {
   countConfiguredAliases,
   resolveFrontmatterValue,
   hasFrontmatterProperty,
+  isPropertyValuePresent,
+  splitFrontmatter,
+  parseFrontmatterRecord,
+  mergeFrontmatterProperties,
+  serializeMergedMarkdown,
+  previewFoodMergeCounts,
+  mergeFoodNoteFile,
 } from './nutrition';
 export type {
   MicronutrientCategory,
@@ -107,6 +114,10 @@ export type {
   PropertyAliasGroup,
   PropertyAliasDef,
   PropertyAliasesMap,
+  FoodMergeMode,
+  FoodConflictAction,
+  MergeFrontmatterResult,
+  MergeFoodNoteResult,
 } from './nutrition';
 
 // Re-export types to maintain backward compatibility

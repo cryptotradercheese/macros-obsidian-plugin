@@ -364,6 +364,71 @@ export function normalizeScientificNotation(text: string): string {
 }
 
 /**
+ * Render a Templater template for `foodContext` without permanently altering
+ * `referenceFile`, returning the rendered Markdown (with scientific notation
+ * normalized). Used when merging new API/manual food data into an existing note.
+ */
+export async function renderFoodNoteWithTemplater(
+  app: App,
+  templatePath: string,
+  referenceFile: TFile,
+  foodContext: FoodTemplateContext
+): Promise<string> {
+  const templater = getTemplaterEngine(app);
+  if (!templater) {
+    throw new Error(
+      'Templater plugin is not installed or enabled. Enable Templater or disable Templater integration in Macros settings.'
+    );
+  }
+
+  const templateFile = resolveTemplateFile(app, templatePath);
+  if (!templateFile) {
+    throw new Error(`Templater template file not found: "${templatePath}"`);
+  }
+
+  const beforeOnDisk = await app.vault.read(referenceFile);
+  templater.start_templater_task?.(referenceFile.path);
+
+  try {
+    const runningConfig = templater.create_running_config(templateFile, referenceFile, 0);
+    const rawTemplate = (await app.vault.read(templateFile)).replace(/^\uFEFF/, '');
+
+    let rendered: string;
+    if (templater.functions_generator?.generate_object && templater.parser?.parse_commands) {
+      const functionsObject = await templater.functions_generator.generate_object(runningConfig, 1);
+      functionsObject.food = foodContext;
+      templater.current_functions_object = functionsObject;
+      const wrappedTemplate = `<%* const food = tp.food; %>${rawTemplate}`;
+      rendered = await templater.parser.parse_commands(wrappedTemplate, functionsObject);
+    } else {
+      const serializedFood = JSON.stringify(foodContext);
+      const wrappedTemplate = `<%* const food = ${serializedFood}; %>${rawTemplate}`;
+      rendered = await templater.parse_template(runningConfig, wrappedTemplate);
+    }
+
+    // If the template mutated `referenceFile` directly via processFrontMatter(),
+    // capture the written frontmatter and restore the untouched original content
+    // so the merge engine controls what gets written.
+    const afterOnDisk = await app.vault.read(referenceFile);
+    let finalContent = rendered;
+    if (afterOnDisk !== beforeOnDisk) {
+      await app.vault.modify(referenceFile, beforeOnDisk);
+      if (afterOnDisk.startsWith('---') && !rendered.trimStart().startsWith('---')) {
+        finalContent = afterOnDisk;
+      }
+    }
+
+    return normalizeScientificNotation(finalContent);
+  } finally {
+    try {
+      await templater.end_templater_task?.(referenceFile.path);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+/**
  * Create a new food note at `targetPath` by executing the configured Templater
  * template with `food` (and `tp.food`) bound to `foodContext`.
  */

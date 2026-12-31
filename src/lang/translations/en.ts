@@ -488,6 +488,20 @@ export const enTranslations: LocaleData = {
       duplicateError:
         'A food item with this name already exists in your nutrition folder. Please choose a different name to avoid conflicts.',
     },
+    conflict: {
+      title: 'Food note already exists',
+      description: '"{name}" already exists in your storage folder. How would you like to proceed?',
+      fillMissing: 'Fill missing',
+      fillMissingDesc:
+        'Write only properties that are empty or absent in the existing note and present in the new note.',
+      updateExisting: 'Update existing',
+      updateExistingDesc:
+        'Write all present properties from the new note to the existing note, preserving all other existing properties.',
+      propertyCount: '{count} properties',
+      filledNotice: 'Filled {count} missing properties in "{name}"',
+      nothingToFillNotice: 'No missing properties to fill in "{name}"',
+      updatedNotice: 'Updated {count} properties in "{name}"',
+    },
   },
   meals: {
     create: {

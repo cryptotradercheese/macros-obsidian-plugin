@@ -1,4 +1,4 @@
-import { TFolder, TFile, normalizePath } from 'obsidian';
+import { Notice, TFolder, TFile, normalizePath } from 'obsidian';
 import MacrosPlugin from '../main';
 import { processNutritionalData } from '../utils/nutritionUtils';
 import { parseMacroFoodLine } from '../utils/parsing';
@@ -8,6 +8,7 @@ import { OffFoodResult } from '../core/openFoodFacts';
 import {
   buildFoodTemplateContext,
   createFoodNoteWithTemplater,
+  renderFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../core/templater';
 import {
@@ -16,6 +17,9 @@ import {
   formatGramAmount,
 } from '../utils/nutrition/micronutrients';
 import { openCreatedFoodNote } from '../utils/file';
+import { mergeFoodNoteFile, previewFoodMergeCounts } from '../utils/nutrition/foodNoteMerge';
+import { promptFoodConflictAction } from '../ui/modals/FoodConflictModal';
+import { t } from '../lang/I18nManager';
 
 // Constant used for interactive lines in macros blocks.
 const INTERACTIVE_PREFIX = 'interactive:';
@@ -726,48 +730,110 @@ ${additionalMetadata.ingredients}`;
 > **Note:** This data comes from the Open Food Facts community database. Please verify nutrition information if accuracy is critical for your needs.`;
         }
 
-        // File creation logic (existing code + Templater integration)
+        // File creation / duplicate merge logic (existing code + Templater integration)
         const folderPath = normalizePath(this.plugin.settings.storageFolder);
         const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
+
+        const buildFoodContext = () => {
+          const parseOptNum = (s: string): number | undefined => {
+            if (!s) return undefined;
+            const n = parseFloat(s);
+            return Number.isFinite(n) ? n : undefined;
+          };
+          return buildFoodTemplateContext({
+            title: foodName.trim(),
+            description: unified?.description ?? legacyItem?.food_description ?? '',
+            source: additionalMetadata.source,
+            sourceUrl: resolvedSourceUrl || undefined,
+            calories: parseOptNum(nutritionalData.calories),
+            protein: parseOptNum(nutritionalData.protein),
+            fat: parseOptNum(nutritionalData.fat),
+            carbs: parseOptNum(nutritionalData.carbs),
+            micronutrients,
+            brand: additionalMetadata.brands,
+            fdcId,
+            dataType: unified?.dataType,
+            foundationFood: unified?.isFoundation ? true : undefined,
+            offCode,
+            categories: additionalMetadata.categories,
+            ingredients: additionalMetadata.ingredients,
+            nutritionGrade: additionalMetadata.nutritionGrade,
+            novaGroup: additionalMetadata.novaGroup,
+            ecoscore: additionalMetadata.ecoscore,
+            dataQuality: additionalMetadata.dataQuality,
+            completeness: additionalMetadata.completeness,
+            imageUrl: additionalMetadata.imageUrl,
+            raw: unified?.raw ?? legacyItem,
+          });
+        };
+
+        const existingAbstract = this.plugin.app.vault.getAbstractFileByPath?.(filePath);
+        if (existingAbstract instanceof TFile) {
+          const incomingMarkdown = shouldUseTemplater(this.plugin.settings)
+            ? await renderFoodNoteWithTemplater(
+                this.plugin.app,
+                this.plugin.settings.templaterTemplatePath,
+                existingAbstract,
+                buildFoodContext()
+              )
+            : frontmatter;
+          const existingContent = await this.plugin.app.vault.read(existingAbstract);
+          const previewCounts = previewFoodMergeCounts(
+            existingContent,
+            incomingMarkdown,
+            this.plugin.settings.propertyAliases
+          );
+          const action = await promptFoodConflictAction(
+            this.plugin.app,
+            safeFileName,
+            previewCounts
+          );
+          if (action === 'cancel') {
+            return;
+          }
+          const mergeRes = await mergeFoodNoteFile(
+            this.plugin.app,
+            existingAbstract,
+            incomingMarkdown,
+            action,
+            this.plugin.settings.propertyAliases
+          );
+          if (action === 'fill-missing') {
+            new Notice(
+              mergeRes.writtenKeys.length > 0
+                ? t('food.conflict.filledNotice', {
+                    count: String(mergeRes.writtenKeys.length),
+                    name: safeFileName,
+                  })
+                : t('food.conflict.nothingToFillNotice', { name: safeFileName })
+            );
+          } else {
+            new Notice(
+              t('food.conflict.updatedNotice', {
+                count: String(mergeRes.writtenKeys.length),
+                name: safeFileName,
+              })
+            );
+          }
+          this.invalidateFileCache();
+          this.plugin.refreshMacrosTables?.();
+          await openCreatedFoodNote(
+            this.plugin.app,
+            mergeRes.file,
+            this.plugin.settings.openCreatedFoodNote,
+            true
+          );
+          return;
+        }
 
         try {
           let createdFile: TFile;
           if (shouldUseTemplater(this.plugin.settings)) {
-            const parseOptNum = (s: string): number | undefined => {
-              if (!s) return undefined;
-              const n = parseFloat(s);
-              return Number.isFinite(n) ? n : undefined;
-            };
-            const foodContext = buildFoodTemplateContext({
-              title: foodName.trim(),
-              description: unified?.description ?? legacyItem?.food_description ?? '',
-              source: additionalMetadata.source,
-              sourceUrl: resolvedSourceUrl || undefined,
-              calories: parseOptNum(nutritionalData.calories),
-              protein: parseOptNum(nutritionalData.protein),
-              fat: parseOptNum(nutritionalData.fat),
-              carbs: parseOptNum(nutritionalData.carbs),
-              micronutrients,
-              brand: additionalMetadata.brands,
-              fdcId,
-              dataType: unified?.dataType,
-              foundationFood: unified?.isFoundation ? true : undefined,
-              offCode,
-              categories: additionalMetadata.categories,
-              ingredients: additionalMetadata.ingredients,
-              nutritionGrade: additionalMetadata.nutritionGrade,
-              novaGroup: additionalMetadata.novaGroup,
-              ecoscore: additionalMetadata.ecoscore,
-              dataQuality: additionalMetadata.dataQuality,
-              completeness: additionalMetadata.completeness,
-              imageUrl: additionalMetadata.imageUrl,
-              raw: unified?.raw ?? legacyItem,
-            });
             createdFile = await createFoodNoteWithTemplater(
               this.plugin.app,
               this.plugin.settings.templaterTemplatePath,
               filePath,
-              foodContext
+              buildFoodContext()
             );
           } else {
             const folder = this.plugin.app.vault.getFolderByPath(folderPath);

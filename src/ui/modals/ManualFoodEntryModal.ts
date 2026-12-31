@@ -13,10 +13,18 @@ import {
   getPinnedMicronutrientKeys,
 } from '../../utils/nutrition/micronutrients';
 import {
+  FoodTemplateContext,
   buildFoodTemplateContext,
   createFoodNoteWithTemplater,
+  renderFoodNoteWithTemplater,
   shouldUseTemplater,
 } from '../../core/templater';
+import {
+  FoodMergeMode,
+  mergeFoodNoteFile,
+  previewFoodMergeCounts,
+} from '../../utils/nutrition/foodNoteMerge';
+import { promptFoodConflictAction } from './FoodConflictModal';
 
 /**
  * Modal for manually entering food nutritional data with "Add More" functionality
@@ -629,7 +637,11 @@ export class ManualFoodEntryModal extends Modal {
     });
   }
 
-  private async validateForm(): Promise<{ isValid: boolean; errors: string[] }> {
+  private async validateForm(): Promise<{
+    isValid: boolean;
+    errors: string[];
+    existingFile: TFile | null;
+  }> {
     const errors: string[] = [];
 
     if (!this.foodNameInput.value.trim()) {
@@ -670,25 +682,27 @@ export class ManualFoodEntryModal extends Modal {
       errors.push(t('validation.invalidNumber'));
     }
 
-    // Check if food name already exists
+    // Check if a food note with this name already exists (will prompt merge/update options)
+    let existingFile: TFile | null = null;
     const foodName = this.foodNameInput.value.trim();
-    const safeFileName = this.sanitizeFileName(foodName);
-    const folderPath = normalizePath(this.plugin.settings.storageFolder);
-    const fileName = `${safeFileName}.md`;
-    const filePath = normalizePath(`${folderPath}/${fileName}`);
-
-    try {
-      const existingFile = this.plugin.app.vault.getAbstractFileByPath(filePath);
-      if (existingFile) {
-        errors.push(t('validation.duplicateName', { name: foodName }));
+    if (foodName) {
+      const safeFileName = this.sanitizeFileName(foodName);
+      const folderPath = normalizePath(this.plugin.settings.storageFolder);
+      const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
+      try {
+        const found = this.plugin.app.vault.getAbstractFileByPath(filePath);
+        if (found instanceof TFile) {
+          existingFile = found;
+        }
+      } catch {
+        // File doesn't exist
       }
-    } catch {
-      // File doesn't exist, which is expected
     }
 
     return {
       isValid: errors.length === 0,
       errors,
+      existingFile,
     };
   }
 
@@ -700,19 +714,21 @@ export class ManualFoodEntryModal extends Modal {
         return;
       }
 
-      const createdFile = await this.saveCurrentItem();
+      const result = await this.saveOrMergeCurrentItem(validation.existingFile);
+      if (!result) return; // User cancelled conflict prompt
 
-      if (this.addedItems.length === 1) {
-        new Notice(t('notifications.foodSaved', { fileName: this.addedItems[0] }));
-        this.close();
-      } else {
-        new Notice(t('food.manual.allItemsSaved', { count: this.addedItems.length.toString() }));
-        this.close();
+      if (!result.merged) {
+        if (this.addedItems.length === 1) {
+          new Notice(t('notifications.foodSaved', { fileName: this.addedItems[0] }));
+        } else {
+          new Notice(t('food.manual.allItemsSaved', { count: this.addedItems.length.toString() }));
+        }
       }
+      this.close();
 
       await openCreatedFoodNote(
         this.plugin.app,
-        createdFile,
+        result.file,
         this.plugin.settings.openCreatedFoodNote,
         true
       );
@@ -734,10 +750,12 @@ export class ManualFoodEntryModal extends Modal {
         return;
       }
 
-      const createdFile = await this.saveCurrentItem();
+      const result = await this.saveOrMergeCurrentItem(validation.existingFile);
+      if (!result) return; // User cancelled conflict prompt
+
       await openCreatedFoodNote(
         this.plugin.app,
-        createdFile,
+        result.file,
         this.plugin.settings.openCreatedFoodNote,
         false
       );
@@ -746,7 +764,9 @@ export class ManualFoodEntryModal extends Modal {
       this.updateStatusSection();
 
       this.foodNameInput.focus();
-      new Notice(t('food.manual.itemSavedReadyForNext'));
+      if (!result.merged) {
+        new Notice(t('food.manual.itemSavedReadyForNext'));
+      }
     } catch (error) {
       this.plugin.logger.error('Error saving food item:', error);
       new Notice(
@@ -768,7 +788,14 @@ export class ManualFoodEntryModal extends Modal {
     );
   }
 
-  private async saveCurrentItem(): Promise<TFile> {
+  private buildCurrentItemPayload(): {
+    foodName: string;
+    safeFileName: string;
+    folderPath: string;
+    filePath: string;
+    frontmatter: string;
+    foodContext: FoodTemplateContext;
+  } {
     const foodName = this.foodNameInput.value.trim();
     const safeFileName = this.sanitizeFileName(foodName);
     const enteredServingSize = parseFloat(this.servingSizeInput.value);
@@ -860,25 +887,91 @@ created: ${new Date().toISOString()}
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
     const filePath = normalizePath(`${folderPath}/${fileName}`);
 
+    const microMap: Record<string, number> = {};
+    for (const micro of micronutrients) {
+      microMap[micro.key] = micro.value;
+    }
+
+    const foodContext = buildFoodTemplateContext({
+      title: foodName,
+      description: `Per ${servingSize}g - Calories: ${calories}kcal | Fat: ${fat}g | Carbs: ${carbs}g | Protein: ${protein}g`,
+      source: 'manual_entry',
+      calories,
+      kj,
+      protein,
+      fat,
+      carbs,
+      defaultServingSizeGrams:
+        defaultServing && defaultServing !== servingSize ? defaultServing : undefined,
+      micronutrients: microMap,
+    });
+
+    return { foodName, safeFileName, folderPath, filePath, frontmatter, foodContext };
+  }
+
+  private async saveOrMergeCurrentItem(
+    existingFile: TFile | null
+  ): Promise<{ file: TFile; merged: boolean } | null> {
+    const { foodName, safeFileName, folderPath, filePath, frontmatter, foodContext } =
+      this.buildCurrentItemPayload();
+
+    if (existingFile) {
+      const incomingMarkdown = shouldUseTemplater(this.plugin.settings)
+        ? await renderFoodNoteWithTemplater(
+            this.plugin.app,
+            this.plugin.settings.templaterTemplatePath,
+            existingFile,
+            foodContext
+          )
+        : frontmatter;
+
+      const existingContent = await this.plugin.app.vault.read(existingFile);
+      const previewCounts = previewFoodMergeCounts(
+        existingContent,
+        incomingMarkdown,
+        this.plugin.settings.propertyAliases
+      );
+
+      const action = await promptFoodConflictAction(this.plugin.app, safeFileName, previewCounts);
+      if (action === 'cancel') {
+        return null;
+      }
+
+      const mode: FoodMergeMode = action;
+      const mergeRes = await mergeFoodNoteFile(
+        this.plugin.app,
+        existingFile,
+        incomingMarkdown,
+        mode,
+        this.plugin.settings.propertyAliases
+      );
+
+      if (mode === 'fill-missing') {
+        new Notice(
+          mergeRes.writtenKeys.length > 0
+            ? t('food.conflict.filledNotice', {
+                count: String(mergeRes.writtenKeys.length),
+                name: safeFileName,
+              })
+            : t('food.conflict.nothingToFillNotice', { name: safeFileName })
+        );
+      } else {
+        new Notice(
+          t('food.conflict.updatedNotice', {
+            count: String(mergeRes.writtenKeys.length),
+            name: safeFileName,
+          })
+        );
+      }
+
+      this.addedItems.push(foodName);
+      this.plugin.dataManager.invalidateFileCache();
+      this.plugin.refreshMacrosTables?.();
+      return { file: mergeRes.file, merged: true };
+    }
+
     let createdFile: TFile;
     if (shouldUseTemplater(this.plugin.settings)) {
-      const microMap: Record<string, number> = {};
-      for (const micro of micronutrients) {
-        microMap[micro.key] = micro.value;
-      }
-      const foodContext = buildFoodTemplateContext({
-        title: foodName,
-        description: `Per ${servingSize}g - Calories: ${calories}kcal | Fat: ${fat}g | Carbs: ${carbs}g | Protein: ${protein}g`,
-        source: 'manual_entry',
-        calories,
-        kj,
-        protein,
-        fat,
-        carbs,
-        defaultServingSizeGrams:
-          defaultServing && defaultServing !== servingSize ? defaultServing : undefined,
-        micronutrients: microMap,
-      });
       createdFile = await createFoodNoteWithTemplater(
         this.plugin.app,
         this.plugin.settings.templaterTemplatePath,
@@ -895,7 +988,7 @@ created: ${new Date().toISOString()}
 
     this.addedItems.push(foodName);
     this.plugin.dataManager.invalidateFileCache();
-    return createdFile;
+    return { file: createdFile, merged: false };
   }
 
   private clearForm(): void {

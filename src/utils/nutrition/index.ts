@@ -193,3 +193,4 @@ export function calculateConsistentCalories(data: NutritionData): number {
 // Re-export micronutrient definitions and helpers
 export * from './micronutrients';
 export * from './propertyAliases';
+export * from './foodNoteMerge';
