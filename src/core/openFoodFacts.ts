@@ -256,8 +256,19 @@ function getLocalizedField(
     fieldPrefix,
   ];
 
+  const record = product as unknown as Record<string, unknown>;
   for (const fieldName of fallbackChain) {
-    const value = (product as unknown as Record<string, unknown>)[fieldName];
+    const value = record[fieldName];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+
+  // Final fallback: scan any other 2-3 letter language field (e.g. ingredients_text_it,
+  // ingredients_text_ru, ingredients_text_nl) while skipping OCR/debug/allergen-markup keys.
+  const langKeyPattern = new RegExp(`^${fieldPrefix}_[a-z]{2,3}$`);
+  for (const [key, value] of Object.entries(record)) {
+    if (!langKeyPattern.test(key)) continue;
     if (typeof value === 'string' && value.trim().length > 0) {
       return value.trim();
     }
@@ -712,6 +723,9 @@ export async function searchOffByCategory(
           'product_name_pt',
           `product_name_${languageCode}`,
           `generic_name_${languageCode}`,
+          'ingredients_text',
+          'ingredients_text_en',
+          'ingredients_text_fr',
           `ingredients_text_${languageCode}`,
         ])
       ).join(','),

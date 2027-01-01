@@ -91,6 +91,7 @@ export interface UsdaFoodResult {
   gramsServing: number;
   displayDescription: string;
   dataType: string;
+  foodCategory?: string;
   ingredients?: string;
   isFoundation: boolean;
   isBranded: boolean;
@@ -115,6 +116,28 @@ interface UsdaApiResponse {
   totalPages: number;
 }
 
+interface UsdaInputFood {
+  foodDescription?: string;
+  ingredientDescription?: string;
+  rank?: number;
+}
+
+interface UsdaDetailNutrient {
+  nutrient?: {
+    id?: number;
+    name?: string;
+    number?: string;
+    unitName?: string;
+  };
+  amount?: number;
+  // Flat search fields may also be present
+  nutrientId?: number;
+  nutrientName?: string;
+  nutrientNumber?: string;
+  unitName?: string;
+  value?: number;
+}
+
 interface UsdaFood {
   fdcId: number;
   description: string;
@@ -135,7 +158,11 @@ interface UsdaFood {
   };
   publicationDate?: string;
   scientificName?: string;
-  foodCategory?: string;
+  foodCategory?: string | { id?: number; code?: string; description?: string };
+  brandedFoodCategory?: string;
+  wweiaFoodCategory?: { wweiaFoodCategoryDescription?: string; wweiaFoodCategoryCode?: number };
+  finalFoodInputFoods?: UsdaInputFood[];
+  inputFoods?: UsdaInputFood[];
   ndbNumber?: string;
 }
 
@@ -233,6 +260,158 @@ export async function searchFoods(
 }
 
 /**
+ * Normalize a USDA `/fdc/v1/food/{fdcId}` detail payload (which wraps each
+ * nutrient as `{ nutrient: { id, name, number, unitName }, amount }`) into
+ * the flat `UsdaFood` shape expected by `processFoodItem`.
+ */
+function normalizeUsdaDetailFood(
+  raw: Omit<UsdaFood, 'foodNutrients'> & {
+    foodNutrients?: UsdaDetailNutrient[];
+  }
+): UsdaFood {
+  const flatNutrients: UsdaNutrient[] = [];
+  if (Array.isArray(raw.foodNutrients)) {
+    for (const entry of raw.foodNutrients) {
+      if (!entry) continue;
+      if (entry.nutrient) {
+        if (entry.amount == null || !Number.isFinite(entry.amount)) continue;
+        flatNutrients.push({
+          nutrientId: entry.nutrient.id ?? 0,
+          nutrientName: entry.nutrient.name ?? '',
+          nutrientNumber: String(entry.nutrient.number ?? ''),
+          unitName: entry.nutrient.unitName ?? '',
+          value: entry.amount,
+        });
+      } else if (entry.value != null && Number.isFinite(entry.value)) {
+        flatNutrients.push({
+          nutrientId: entry.nutrientId ?? 0,
+          nutrientName: entry.nutrientName ?? '',
+          nutrientNumber: String(entry.nutrientNumber ?? ''),
+          unitName: entry.unitName ?? '',
+          value: entry.value,
+        });
+      }
+    }
+  }
+  return {
+    ...raw,
+    foodNutrients: flatNutrients,
+  };
+}
+
+/**
+ * Fetch a single USDA FoodData Central entry directly by its numeric FDC ID
+ * (`GET /fdc/v1/food/{fdcId}`). Supports all 5 USDA data types (Foundation,
+ * SR Legacy, Survey (FNDDS), Branded, Experimental).
+ */
+export async function getUsdaFoodById(
+  _app: App,
+  fdcId: string | number,
+  apiKey: string
+): Promise<UsdaFoodResult | null> {
+  const cleanId = String(fdcId).trim();
+  if (!/^\d+$/.test(cleanId) || !apiKey) {
+    return null;
+  }
+
+  try {
+    const response = await requestUrl({
+      url: `https://api.nal.usda.gov/fdc/v1/food/${encodeURIComponent(cleanId)}?api_key=${apiKey}`,
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (response.status !== 200 || !response.json) {
+      return null;
+    }
+
+    const raw = response.json as Omit<UsdaFood, 'foodNutrients'> & {
+      foodNutrients?: UsdaDetailNutrient[];
+    };
+    if (!raw || typeof raw.fdcId !== 'number' || !raw.description) {
+      return null;
+    }
+
+    return processFoodItem(normalizeUsdaDetailFood(raw));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract ingredients string from a USDA food item:
+ * - Branded foods report `ingredients` directly.
+ * - Survey (FNDDS) foods report recipe components in `finalFoodInputFoods`
+ *   (from `/foods/search`) or `inputFoods` (from `/food/{fdcId}`).
+ *   Foundation `inputFoods` are analytical lab samples, not recipe ingredients,
+ *   so we never extract from them.
+ */
+function extractUsdaIngredients(food: UsdaFood): string | undefined {
+  if (typeof food.ingredients === 'string' && food.ingredients.trim().length > 0) {
+    return food.ingredients.trim();
+  }
+
+  if (food.dataType === 'Survey (FNDDS)') {
+    const sourceList =
+      Array.isArray(food.finalFoodInputFoods) && food.finalFoodInputFoods.length > 0
+        ? [...food.finalFoodInputFoods].sort(
+            (a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER)
+          )
+        : Array.isArray(food.inputFoods) && food.inputFoods.length > 0
+          ? food.inputFoods
+          : [];
+
+    if (sourceList.length > 0) {
+      const seen = new Set<string>();
+      const names: string[] = [];
+      for (const entry of sourceList) {
+        const label = (entry.ingredientDescription || entry.foodDescription || '').trim();
+        if (!label) continue;
+        const lower = label.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        names.push(label);
+      }
+      if (names.length > 0) {
+        return names.join('; ');
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Extract a human-readable category string from either `/foods/search`
+ * (`foodCategory: string`) or `/food/{fdcId}` (`foodCategory.description`,
+ * `brandedFoodCategory`, `wweiaFoodCategory.wweiaFoodCategoryDescription`).
+ */
+function extractUsdaCategory(food: UsdaFood): string | undefined {
+  if (typeof food.foodCategory === 'string' && food.foodCategory.trim().length > 0) {
+    return food.foodCategory.trim();
+  }
+  if (
+    food.foodCategory &&
+    typeof food.foodCategory === 'object' &&
+    typeof food.foodCategory.description === 'string' &&
+    food.foodCategory.description.trim().length > 0
+  ) {
+    return food.foodCategory.description.trim();
+  }
+  if (typeof food.brandedFoodCategory === 'string' && food.brandedFoodCategory.trim().length > 0) {
+    return food.brandedFoodCategory.trim();
+  }
+  if (
+    food.wweiaFoodCategory &&
+    typeof food.wweiaFoodCategory.wweiaFoodCategoryDescription === 'string' &&
+    food.wweiaFoodCategory.wweiaFoodCategoryDescription.trim().length > 0
+  ) {
+    return food.wweiaFoodCategory.wweiaFoodCategoryDescription.trim();
+  }
+  return undefined;
+}
+
+/**
  * Enhanced food item processor with better categorization
  * @param food Raw USDA food item
  * @returns UsdaFoodResult | null
@@ -262,7 +441,8 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
       gramsServing,
       displayDescription,
       dataType: food.dataType,
-      ingredients: food.ingredients,
+      foodCategory: extractUsdaCategory(food),
+      ingredients: extractUsdaIngredients(food),
       isFoundation,
       isBranded,
       isSrLegacy,

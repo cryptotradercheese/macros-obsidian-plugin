@@ -1,5 +1,5 @@
 import { App } from 'obsidian';
-import { UnifiedFoodResult } from './search';
+import { offResultToUnified, UnifiedFoodResult, usdaResultToUnified } from './search';
 import { getOffProductDetails, OffFoodResult } from './openFoodFacts';
 
 export interface BarcodeSearchOptions {
@@ -101,29 +101,7 @@ async function searchOpenFoodFactsByBarcode(
  * Convert OffFoodResult to UnifiedFoodResult
  */
 function convertToUnifiedResult(product: OffFoodResult): UnifiedFoodResult {
-  return {
-    id: `off_${product.code}`,
-    name: product.productName,
-    description: product.displayDescription,
-    gramsServing: product.gramsServing,
-    source: 'openfoodfacts' as const,
-    sourceUrl: product.sourceUrl,
-    brandName: product.brands,
-    calories: product.calories,
-    protein: product.protein,
-    fat: product.fat,
-    carbs: product.carbs,
-    nutritionGrade: product.nutritionGrade,
-    novaGroup: product.novaGroup,
-    dataQuality: product.dataQuality,
-    completeness: product.completeness,
-    ecoscore: product.ecoscore,
-    imageUrl: product.imageUrl,
-    categories: product.categories,
-    ingredients: product.ingredientsText,
-    micronutrients: product.micronutrients,
-    raw: product,
-  };
+  return offResultToUnified(product);
 }
 
 /**
@@ -184,27 +162,7 @@ async function searchUsdaByBarcode(
     });
 
     // Convert to UnifiedFoodResult format
-    return matchingResults.map((item) => ({
-      id: `usda_${item.fdcId}`,
-      name: item.description,
-      description: item.displayDescription,
-      gramsServing: item.gramsServing,
-      source: 'usda' as const,
-      sourceUrl: item.sourceUrl,
-      brandName: item.brandName,
-      isFoundation: item.isFoundation,
-      isBranded: item.isBranded,
-      isSrLegacy: item.isSrLegacy,
-      isSurvey: item.isSurvey,
-      isExperimental: item.isExperimental,
-      dataType: item.dataType,
-      calories: item.calories,
-      protein: item.protein,
-      fat: item.fat,
-      carbs: item.carbs,
-      micronutrients: item.micronutrients,
-      raw: item,
-    }));
+    return matchingResults.map(usdaResultToUnified);
   } catch {
     return [];
   }

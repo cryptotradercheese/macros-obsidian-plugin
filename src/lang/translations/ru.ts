@@ -410,7 +410,7 @@ export const ruTranslations: LocaleData = {
   food: {
     search: {
       title: 'Поиск продуктов',
-      placeholder: 'Начните вводить для поиска (например, яблоко)',
+      placeholder: 'Поиск по названию, ID или штрихкоду (например, яблоко, 1750340)',
       noResults: 'Ничего не найдено. Попробуйте другой поисковый запрос.',
       searching: 'Поиск...',
       results: 'Результаты по запросу «{searchTerm}» (страница {page})',

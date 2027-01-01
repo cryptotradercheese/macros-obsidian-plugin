@@ -390,3 +390,13 @@ A full live Playwright CDP + visual screenshot audit across all 8 Settings tabs,
   2. **Fill missing** — fills only properties that are empty/absent in the original note from present values in the new note (treating explicit `0` and `false` as present).
   3. **Update existing** — updates all properties present in the new note while preserving every other property (absent in the new note or custom) and preserving the original markdown body and key order.
 - Works seamlessly with both Templater templates (`renderFoodNoteWithTemplater`) and default notes, honors bidirectional `propertyAliases`, keeps empty properties as `property:`, and avoids scientific notation in raw YAML.
+
+## Fix: `ingredients` field across sources & Search by ID for all sources
+- **Before**:
+  - USDA `ingredients` (Branded `ingredients`, Survey (FNDDS) `finalFoodInputFoods`/`inputFoods`) and `foodCategory` were dropped in `searchUsda`, `searchFoundationFoodsOnly`, `searchUsdaByBarcode`, `LiveSearchModal` tab/pagination mappers, and `DataManager`.
+  - Default (non-Templater) frontmatter omitted `ingredients:` for all sources (only writing it in the Markdown body).
+  - Open Food Facts `getLocalizedField()` only checked `en`/`fr`/`de`/`es` + user locale, missing regional `ingredients_text_<lang>` fields (e.g. `it`, `ru`, `nl`), and category search omitted `ingredients_text`/`ingredients_text_en`.
+  - Searching by numeric ID did a text search for < 8-digit IDs (failing for USDA FDC IDs and FatSecret `food_id`s) and routed 8–14 digit numbers solely into barcode search.
+- **After**:
+  - All USDA, Open Food Facts, and FatSecret mappers preserve `ingredients`, `categories`, `brandName`, and `sourceUrl` consistently into both Templater `food.*` context and default YAML frontmatter.
+  - Direct ID search works for **all sources** (USDA `/fdc/v1/food/{fdcId}`, FatSecret `food.get.v4`, Open Food Facts `/api/v0|v2/product/{code}`) via plain numeric IDs, explicit prefixes (`usda:`, `fdc:`, `fs:`, `fatsecret:`, `off:`, `barcode:`), or pasted USDA/OFF URLs, with clickable result cards showing `FDC:` / `FS:` / `OFF:` ID chips.

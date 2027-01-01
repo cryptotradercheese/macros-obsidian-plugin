@@ -7,9 +7,9 @@
  */
 
 import { App } from 'obsidian';
-import { fetchFoodData, FoodItem } from './api';
-import { searchFoods, searchFoodsWithFallback, UsdaFoodResult } from './usda';
-import { searchOpenFoodFacts, OffFoodResult } from './openFoodFacts';
+import { fetchFatSecretFoodById, fetchFoodData, FoodItem } from './api';
+import { getUsdaFoodById, searchFoods, searchFoodsWithFallback, UsdaFoodResult } from './usda';
+import { getOffProductDetails, OffFoodResult, searchOpenFoodFacts } from './openFoodFacts';
 
 /**
  * Enhanced unified food result with Open Food Facts support
@@ -47,6 +47,133 @@ export interface UnifiedFoodResult {
 }
 
 /**
+ * Shared converter from `UsdaFoodResult` to `UnifiedFoodResult` so every USDA
+ * search/tab/barcode/ID lookup preserves `ingredients`, `categories`, `sourceUrl`, etc.
+ */
+export function usdaResultToUnified(item: UsdaFoodResult): UnifiedFoodResult {
+  return {
+    id: `usda_${item.fdcId}`,
+    name: item.description,
+    description: item.displayDescription,
+    gramsServing: item.gramsServing,
+    source: 'usda' as const,
+    sourceUrl: item.sourceUrl,
+    brandName: item.brandName,
+    categories: item.foodCategory,
+    ingredients: item.ingredients,
+    isFoundation: item.isFoundation,
+    isBranded: item.isBranded,
+    isSrLegacy: item.isSrLegacy,
+    isSurvey: item.isSurvey,
+    isExperimental: item.isExperimental,
+    dataType: item.dataType,
+    calories: item.calories,
+    protein: item.protein,
+    fat: item.fat,
+    carbs: item.carbs,
+    micronutrients: item.micronutrients,
+    raw: item,
+  };
+}
+
+/**
+ * Shared converter from `OffFoodResult` to `UnifiedFoodResult`.
+ */
+export function offResultToUnified(item: OffFoodResult): UnifiedFoodResult {
+  return {
+    id: `off_${item.code}`,
+    name: item.productName,
+    description: item.displayDescription,
+    gramsServing: item.gramsServing,
+    source: 'openfoodfacts' as const,
+    sourceUrl: item.sourceUrl,
+    brandName: item.brands,
+    calories: item.calories,
+    protein: item.protein,
+    fat: item.fat,
+    carbs: item.carbs,
+    nutritionGrade: item.nutritionGrade,
+    novaGroup: item.novaGroup,
+    dataQuality: item.dataQuality,
+    completeness: item.completeness,
+    ecoscore: item.ecoscore,
+    imageUrl: item.imageUrl,
+    categories: item.categories,
+    ingredients: item.ingredientsText,
+    micronutrients: item.micronutrients,
+    raw: item,
+  };
+}
+
+export interface ParsedFoodIdQuery {
+  kind: 'explicit' | 'numeric';
+  source?: 'usda' | 'fatsecret' | 'openfoodfacts';
+  id: string;
+}
+
+/**
+ * Parse a user search query to detect whether it is a food ID lookup for any
+ * supported source:
+ * - Direct URLs:
+ *     `https://fdc.nal.usda.gov/food-details/1750340/nutrients` -> USDA `1750340`
+ *     `https://world.openfoodfacts.org/product/3017620422003/...` -> OFF `3017620422003`
+ * - Prefixed IDs:
+ *     `usda:1750340`, `usda_1750340`, `fdc:1750340`, `fdc_1750340`, `fdcid:1750340`
+ *     `fs:4346687`, `fs_4346687`, `fatsecret:4346687`, `fatsecret_4346687`
+ *     `off:3017620422003`, `off_3017620422003`, `barcode:3017620422003`
+ * - Plain numeric IDs (1–18 digits, optionally separated by spaces/hyphens):
+ *     `1750340`, `4346687`, `3017620422003`
+ */
+export function parseFoodIdQuery(rawQuery: string): ParsedFoodIdQuery | null {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return null;
+
+  // 1. USDA FoodData Central URL
+  const usdaUrlMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?fdc\.nal\.usda\.gov\/food-details\/(\d+)(?:\/.*|\?.*)?$/i
+  );
+  if (usdaUrlMatch) {
+    return { kind: 'explicit', source: 'usda', id: usdaUrlMatch[1] };
+  }
+
+  // 2. Open Food Facts URL (world or regional subdomain)
+  const offUrlMatch = trimmed.match(
+    /^https?:\/\/[a-z0-9-]+\.openfoodfacts\.org\/product\/(\d+)(?:\/.*|\?.*)?$/i
+  );
+  if (offUrlMatch) {
+    return { kind: 'explicit', source: 'openfoodfacts', id: offUrlMatch[1] };
+  }
+
+  // 3. Explicit prefix (e.g. usda:1750340, fdc_1750340, fs:4346687, off_3017620422003)
+  const prefixMatch = trimmed.match(
+    /^(usda|fdc|fdcid|fs|fatsecret|off|barcode)[:_\s-]+(\d[\d\s-]{0,22})$/i
+  );
+  if (prefixMatch) {
+    const prefix = prefixMatch[1].toLowerCase();
+    const digits = prefixMatch[2].replace(/[\s-]/g, '');
+    if (/^\d{1,18}$/.test(digits)) {
+      if (prefix === 'usda' || prefix === 'fdc' || prefix === 'fdcid') {
+        return { kind: 'explicit', source: 'usda', id: digits };
+      }
+      if (prefix === 'fs' || prefix === 'fatsecret') {
+        return { kind: 'explicit', source: 'fatsecret', id: digits };
+      }
+      return { kind: 'explicit', source: 'openfoodfacts', id: digits };
+    }
+  }
+
+  // 4. Plain numeric ID (digits only, or digits with spaces/hyphens such as barcodes)
+  if (/^\d[\d\s-]*$/.test(trimmed)) {
+    const digits = trimmed.replace(/[\s-]/g, '');
+    if (/^\d{1,18}$/.test(digits)) {
+      return { kind: 'numeric', id: digits };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Search Open Food Facts and convert to unified format
  * @param app Obsidian App instance
  * @param query Search query
@@ -64,30 +191,7 @@ export async function searchOpenFoodFactsUnified(
 ): Promise<UnifiedFoodResult[]> {
   try {
     const results = await searchOpenFoodFacts(app, query, page, pageSize, userLocale);
-
-    return results.map((item: OffFoodResult) => ({
-      id: `off_${item.code}`,
-      name: item.productName,
-      description: item.displayDescription,
-      gramsServing: item.gramsServing,
-      source: 'openfoodfacts' as const,
-      sourceUrl: item.sourceUrl,
-      brandName: item.brands,
-      calories: item.calories,
-      protein: item.protein,
-      fat: item.fat,
-      carbs: item.carbs,
-      nutritionGrade: item.nutritionGrade,
-      novaGroup: item.novaGroup,
-      dataQuality: item.dataQuality,
-      completeness: item.completeness,
-      ecoscore: item.ecoscore,
-      imageUrl: item.imageUrl,
-      categories: item.categories,
-      ingredients: item.ingredientsText,
-      micronutrients: item.micronutrients,
-      raw: item,
-    }));
+    return results.map(offResultToUnified);
   } catch {
     return [];
   }
@@ -151,6 +255,7 @@ export async function searchFatSecret(
       return {
         id,
         name: item.food_name,
+        brandName: item.brand_name?.trim() || undefined,
         description: normalizedDescription,
         gramsServing: 100,
         source: 'fatsecret' as const,
@@ -187,31 +292,173 @@ export async function searchUsda(
   try {
     // Use the enhanced search function with fallback
     const results = await searchFoodsWithFallback(app, query, page, pageSize, apiKey, dataTypes);
-
-    return results.map((item: UsdaFoodResult) => ({
-      id: `usda_${item.fdcId}`,
-      name: item.description,
-      description: item.displayDescription,
-      gramsServing: item.gramsServing,
-      source: 'usda' as const,
-      sourceUrl: item.sourceUrl,
-      brandName: item.brandName,
-      isFoundation: item.isFoundation,
-      isBranded: item.isBranded,
-      isSrLegacy: item.isSrLegacy,
-      isSurvey: item.isSurvey,
-      isExperimental: item.isExperimental,
-      dataType: item.dataType,
-      calories: item.calories,
-      protein: item.protein,
-      fat: item.fat,
-      carbs: item.carbs,
-      micronutrients: item.micronutrients,
-      raw: item,
-    }));
+    return results.map(usdaResultToUnified);
   } catch {
     return [];
   }
+}
+
+/**
+ * Direct USDA lookup by FDC ID (with GTIN/UPC barcode fallback for 8–14 digit codes).
+ */
+export async function searchUsdaById(
+  app: App,
+  id: string,
+  apiKey: string
+): Promise<UnifiedFoodResult[]> {
+  try {
+    const direct = await getUsdaFoodById(app, id, apiKey);
+    if (direct) {
+      return [usdaResultToUnified(direct)];
+    }
+
+    // If not an FDC ID and looks like a barcode, try USDA Branded GTIN/UPC match
+    if (/^\d{8,14}$/.test(id)) {
+      const { searchByBarcode } = await import('./barcodeSearch');
+      return await searchByBarcode(app, id, {
+        openFoodFacts: { enabled: false },
+        usda: { enabled: true, apiKey },
+      });
+    }
+
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Direct FatSecret lookup by numeric `food_id` via `food.get.v4`.
+ */
+export async function searchFatSecretById(
+  app: App,
+  id: string,
+  apiKey: string,
+  apiSecret: string
+): Promise<UnifiedFoodResult[]> {
+  try {
+    const detail = await fetchFatSecretFoodById(app, id, apiKey, apiSecret);
+    if (!detail) return [];
+
+    return [
+      {
+        id: `fs_${detail.foodId}`,
+        name: detail.name,
+        description: detail.description,
+        gramsServing: detail.gramsServing,
+        source: 'fatsecret' as const,
+        sourceUrl: detail.foodUrl,
+        brandName: detail.brandName,
+        calories: detail.calories,
+        protein: detail.protein,
+        fat: detail.fat,
+        carbs: detail.carbs,
+        micronutrients: detail.micronutrients,
+        raw: detail.raw,
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Direct Open Food Facts lookup by product code / barcode (supports any digit length).
+ */
+export async function searchOpenFoodFactsById(
+  app: App,
+  id: string,
+  userLocale = 'en'
+): Promise<UnifiedFoodResult[]> {
+  try {
+    const direct = await getOffProductDetails(app, id, userLocale);
+    if (direct) {
+      return [offResultToUnified(direct)];
+    }
+
+    // Try UPC-A / EAN-13 leading-zero variants when 12–13 digits
+    const variants: string[] = [];
+    if (id.length === 12 && !id.startsWith('0')) variants.push(`0${id}`);
+    if (id.length === 13 && id.startsWith('0')) variants.push(id.slice(1));
+    for (const variant of variants) {
+      const alt = await getOffProductDetails(app, variant, userLocale);
+      if (alt) {
+        return [offResultToUnified(alt)];
+      }
+    }
+
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Look up a food by ID across one explicit source (e.g. `usda:1750340`, `fs:4346687`,
+ * `off:3017620422003`, or a USDA/OFF URL) or across all enabled sources in parallel
+ * when given a plain numeric ID.
+ */
+export async function searchById(
+  app: App,
+  parsed: ParsedFoodIdQuery,
+  sources: {
+    fatSecret?: { enabled: boolean; apiKey: string; apiSecret: string };
+    usda?: { enabled: boolean; apiKey: string };
+    openFoodFacts?: { enabled: boolean };
+  },
+  userLocale = 'en'
+): Promise<UnifiedFoodResult[]> {
+  const wantUsda =
+    (!parsed.source || parsed.source === 'usda') &&
+    Boolean(sources.usda?.enabled && sources.usda.apiKey);
+  const wantFatSecret =
+    (!parsed.source || parsed.source === 'fatsecret') &&
+    Boolean(sources.fatSecret?.enabled && sources.fatSecret.apiKey && sources.fatSecret.apiSecret);
+  const wantOff =
+    (!parsed.source || parsed.source === 'openfoodfacts') &&
+    sources.openFoodFacts?.enabled !== false;
+
+  const tasks: Promise<UnifiedFoodResult[]>[] = [];
+  if (wantUsda && sources.usda) {
+    tasks.push(searchUsdaById(app, parsed.id, sources.usda.apiKey));
+  }
+  if (wantOff) {
+    tasks.push(searchOpenFoodFactsById(app, parsed.id, userLocale));
+  }
+  if (wantFatSecret && sources.fatSecret) {
+    tasks.push(
+      searchFatSecretById(app, parsed.id, sources.fatSecret.apiKey, sources.fatSecret.apiSecret)
+    );
+  }
+
+  if (tasks.length === 0) return [];
+
+  const ID_TIMEOUT_MS = 8000;
+  const withTimeout = (p: Promise<UnifiedFoodResult[]>): Promise<UnifiedFoodResult[]> => {
+    let timerId: number | undefined;
+    const timeoutPromise = new Promise<UnifiedFoodResult[]>((resolve) => {
+      timerId = window.setTimeout(() => resolve([]), ID_TIMEOUT_MS);
+    });
+    return Promise.race([
+      p.finally(() => {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+      }),
+      timeoutPromise,
+    ]);
+  };
+
+  const settled = await Promise.allSettled(tasks.map(withTimeout));
+  const out: UnifiedFoodResult[] = [];
+  const seenIds = new Set<string>();
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') continue;
+    for (const item of res.value) {
+      if (seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 /**
@@ -433,28 +680,7 @@ export async function searchFoundationFoodsOnly(
     const results = await searchFoods(app, query, 0, pageSize, apiKey, ['Foundation']);
 
     // Filter to only Foundation Foods
-    const foundationResults = results
-      .filter((item) => item.isFoundation)
-      .map((item: UsdaFoodResult) => ({
-        id: `usda_${item.fdcId}`,
-        name: item.description,
-        description: item.displayDescription,
-        gramsServing: item.gramsServing,
-        source: 'usda' as const,
-        brandName: item.brandName,
-        isFoundation: item.isFoundation,
-        isBranded: item.isBranded,
-        isSrLegacy: item.isSrLegacy,
-        isSurvey: item.isSurvey,
-        isExperimental: item.isExperimental,
-        dataType: item.dataType,
-        calories: item.calories,
-        protein: item.protein,
-        fat: item.fat,
-        carbs: item.carbs,
-        micronutrients: item.micronutrients,
-        raw: item,
-      }));
+    const foundationResults = results.filter((item) => item.isFoundation).map(usdaResultToUnified);
 
     return foundationResults;
   } catch {
@@ -479,33 +705,9 @@ export async function searchOpenFoodFactsByCategory(
   userLocale = 'en'
 ): Promise<UnifiedFoodResult[]> {
   try {
-    // Import the category search function from openFoodFacts module
     const { searchOffByCategory } = await import('./openFoodFacts');
     const results = await searchOffByCategory(app, category, page, pageSize, userLocale);
-
-    return results.map((item) => ({
-      id: `off_${item.code}`,
-      name: item.productName,
-      description: item.displayDescription,
-      gramsServing: item.gramsServing,
-      source: 'openfoodfacts' as const,
-      sourceUrl: item.sourceUrl,
-      brandName: item.brands,
-      calories: item.calories,
-      protein: item.protein,
-      fat: item.fat,
-      carbs: item.carbs,
-      nutritionGrade: item.nutritionGrade,
-      novaGroup: item.novaGroup,
-      dataQuality: item.dataQuality,
-      completeness: item.completeness,
-      ecoscore: item.ecoscore,
-      imageUrl: item.imageUrl,
-      categories: item.categories,
-      ingredients: item.ingredientsText,
-      micronutrients: item.micronutrients,
-      raw: item,
-    }));
+    return results.map(offResultToUnified);
   } catch {
     return [];
   }

@@ -396,6 +396,8 @@ export class DataManager {
             additionalMetadata = {
               source: 'usda',
               ...(selectedFood.brandName && { brands: selectedFood.brandName }),
+              ...(selectedFood.categories && { categories: selectedFood.categories }),
+              ...(selectedFood.ingredients && { ingredients: selectedFood.ingredients }),
             };
           } else {
             // Handle FatSecret format (normalize to per 100g)
@@ -439,6 +441,7 @@ export class DataManager {
 
             additionalMetadata = {
               source: 'fatsecret',
+              ...(selectedFood.brandName && { brands: selectedFood.brandName }),
             };
           }
         } else {
@@ -448,6 +451,7 @@ export class DataManager {
           nutritionalData = this.extractNutritionalData(selectedFood.food_description);
           additionalMetadata = {
             source: 'fatsecret',
+            ...(selectedFood.brand_name && { brands: selectedFood.brand_name }),
           };
         }
 
@@ -599,6 +603,9 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
           if (additionalMetadata.categories) {
             frontmatter += `\ncategories: ${JSON.stringify(additionalMetadata.categories)}`;
           }
+          if (additionalMetadata.ingredients) {
+            frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
+          }
           if (additionalMetadata.nutritionGrade) {
             frontmatter += `\nnutrition_grade: ${JSON.stringify(additionalMetadata.nutritionGrade)}`;
           }
@@ -630,6 +637,19 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
           }
           if (unified?.brandName) {
             frontmatter += `\nbrand_name: ${JSON.stringify(unified.brandName)}`;
+          }
+          if (additionalMetadata.categories) {
+            frontmatter += `\ncategories: ${JSON.stringify(additionalMetadata.categories)}`;
+          }
+          if (additionalMetadata.ingredients) {
+            frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
+          }
+        } else if (additionalMetadata.source === 'fatsecret') {
+          if (additionalMetadata.brands) {
+            frontmatter += `\nbrand: ${JSON.stringify(additionalMetadata.brands)}`;
+          }
+          if (additionalMetadata.ingredients) {
+            frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
           }
         }
 

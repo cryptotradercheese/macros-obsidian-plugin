@@ -1,10 +1,17 @@
 import { TextEncoder } from 'util';
 import { webcrypto } from 'crypto';
 import { App, requestUrl } from 'obsidian';
-import { searchFoods } from '../core/usda';
+import { getUsdaFoodById, searchFoods } from '../core/usda';
 import { searchOpenFoodFacts, getOffProductDetails } from '../core/openFoodFacts';
-import { fetchFoodData } from '../core/api';
-import { searchFatSecret, searchFoundationFoodsOnly, searchAllSources } from '../core/search';
+import { fetchFatSecretFoodById, fetchFoodData } from '../core/api';
+import {
+  parseFoodIdQuery,
+  searchAllSources,
+  searchById,
+  searchFatSecret,
+  searchFoundationFoodsOnly,
+  searchUsda,
+} from '../core/search';
 import { searchByBarcode } from '../core/barcodeSearch';
 import {
   buildFuseIndex,
@@ -701,5 +708,319 @@ describe('Barcode search & Fuse.js search', () => {
     buildFuseIndex('all', [doc]);
     expect(fuseSearch('all', 'a')).toEqual([]);
     expect(fuseSearch('all', 'app')).toHaveLength(1);
+  });
+
+  test('extracts ingredients for USDA Branded, USDA Survey (FNDDS), and regional Open Food Facts products', async () => {
+    // 1. USDA Branded search -> ingredients & categories flow into UnifiedFoodResult
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        foods: [
+          {
+            fdcId: 2511625,
+            description: 'OREO CEREAL',
+            dataType: 'Branded',
+            brandOwner: 'Post Consumer Brands, LLC',
+            foodCategory: 'Cereal',
+            ingredients: 'CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR, COCOA.',
+            foodNutrients: [
+              {
+                nutrientId: 1008,
+                nutrientName: 'Energy',
+                nutrientNumber: '208',
+                unitName: 'KCAL',
+                value: 400,
+              },
+              {
+                nutrientId: 1003,
+                nutrientName: 'Protein',
+                nutrientNumber: '203',
+                unitName: 'G',
+                value: 5.5,
+              },
+              {
+                nutrientId: 1004,
+                nutrientName: 'Fat',
+                nutrientNumber: '204',
+                unitName: 'G',
+                value: 5,
+              },
+              {
+                nutrientId: 1005,
+                nutrientName: 'Carbs',
+                nutrientNumber: '205',
+                unitName: 'G',
+                value: 84,
+              },
+            ],
+          },
+        ],
+        totalHits: 1,
+        currentPage: 1,
+        totalPages: 1,
+      },
+    });
+
+    const usdaBranded = await searchUsda(mockApp, 'oreo', 0, 10, 'key', ['Branded']);
+    expect(usdaBranded).toHaveLength(1);
+    expect(usdaBranded[0].ingredients).toBe('CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR, COCOA.');
+    expect(usdaBranded[0].categories).toBe('Cereal');
+    expect(usdaBranded[0].sourceUrl).toBe(
+      'https://fdc.nal.usda.gov/food-details/2511625/nutrients'
+    );
+
+    // 2. USDA Survey (FNDDS) search -> finalFoodInputFoods ordered by rank
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        foods: [
+          {
+            fdcId: 2707850,
+            description: 'Bread, fruit',
+            dataType: 'Survey (FNDDS)',
+            foodCategory: 'Biscuits, muffins, quick breads',
+            finalFoodInputFoods: [
+              { foodDescription: 'Sugars, brown', rank: 2 },
+              { foodDescription: 'Bananas, ripe and slightly ripe, raw', rank: 1 },
+              { foodDescription: 'Sugars, brown', rank: 3 },
+            ],
+            foodNutrients: [
+              {
+                nutrientId: 1008,
+                nutrientName: 'Energy',
+                nutrientNumber: '208',
+                unitName: 'KCAL',
+                value: 320,
+              },
+            ],
+          },
+        ],
+        totalHits: 1,
+        currentPage: 1,
+        totalPages: 1,
+      },
+    });
+
+    const usdaSurvey = await searchUsda(mockApp, 'bread fruit', 0, 10, 'key', ['Survey (FNDDS)']);
+    expect(usdaSurvey).toHaveLength(1);
+    expect(usdaSurvey[0].ingredients).toBe('Bananas, ripe and slightly ripe, raw; Sugars, brown');
+    expect(usdaSurvey[0].categories).toBe('Biscuits, muffins, quick breads');
+
+    // 3. Open Food Facts product with only non-EN/FR/DE/ES localized ingredients (`ingredients_text_it`)
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        status: 1,
+        product: {
+          code: '8001234567890',
+          product_name: 'Pasta al pomodoro',
+          ingredients_text_it: 'Semola di grano duro, acqua, pomodoro',
+          nutriments: {
+            'energy-kcal_100g': 350,
+            proteins_100g: 12,
+            fat_100g: 1.5,
+            carbohydrates_100g: 70,
+          },
+        },
+      },
+    });
+
+    const offProduct = await getOffProductDetails(mockApp, '8001234567890', 'en');
+    expect(offProduct?.ingredientsText).toBe('Semola di grano duro, acqua, pomodoro');
+  });
+
+  test('getUsdaFoodById normalizes nested /fdc/v1/food/{id} nutrients, ingredients, and categories (and ignores Foundation sample inputFoods)', async () => {
+    // Branded detail response
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        fdcId: 2511625,
+        description: 'OREO CEREAL',
+        dataType: 'Branded',
+        brandOwner: 'Post Consumer Brands, LLC',
+        brandedFoodCategory: 'Cereal',
+        ingredients: 'CORN FLOUR, SUGAR',
+        foodNutrients: [
+          { nutrient: { id: 1008, number: '208', name: 'Energy', unitName: 'kcal' }, amount: 400 },
+          { nutrient: { id: 1003, number: '203', name: 'Protein', unitName: 'g' }, amount: 5.5 },
+          { nutrient: { id: 1079, number: '291', name: 'Fiber', unitName: 'g' }, amount: 3.3 },
+        ],
+      },
+    });
+
+    const branded = await getUsdaFoodById(mockApp, '2511625', 'test-key');
+    expect(branded).not.toBeNull();
+    expect(branded?.fdcId).toBe(2511625);
+    expect(branded?.calories).toBe(400);
+    expect(branded?.protein).toBe(5.5);
+    expect(branded?.micronutrients?.fiber).toBe(3.3);
+    expect(branded?.ingredients).toBe('CORN FLOUR, SUGAR');
+    expect(branded?.foodCategory).toBe('Cereal');
+    expect(branded?.sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/2511625/nutrients');
+
+    // Foundation detail response: inputFoods are lab samples, NOT recipe ingredients
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        fdcId: 1750340,
+        description: 'Apples, fuji, with skin, raw',
+        dataType: 'Foundation',
+        foodCategory: { id: 9, description: 'Fruits and Fruit Juices' },
+        inputFoods: [{ foodDescription: 'APPLES, FUJI, WITH SKIN, RAW' }],
+        foodNutrients: [
+          { nutrient: { id: 1008, number: '957', name: 'Energy', unitName: 'kcal' }, amount: 64.7 },
+          { nutrient: { id: 1051, number: '255', name: 'Water', unitName: 'g' }, amount: 83.6 },
+        ],
+      },
+    });
+
+    const foundation = await getUsdaFoodById(mockApp, 1750340, 'test-key');
+    expect(foundation?.calories).toBe(64.7);
+    expect(foundation?.micronutrients?.water).toBe(83.6);
+    expect(foundation?.foodCategory).toBe('Fruits and Fruit Juices');
+    expect(foundation?.ingredients).toBeUndefined();
+  });
+
+  test('fetchFatSecretFoodById normalizes food.get.v4 macros & micronutrients to per 100g', async () => {
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        food: {
+          food_id: '4346687',
+          food_name: 'Chocolate Sandwich Cookies',
+          brand_name: 'Oreo',
+          food_url:
+            'https://foods.fatsecret.com/calories-nutrition/oreo/chocolate-sandwich-cookies',
+          servings: {
+            serving: [
+              {
+                metric_serving_amount: '50',
+                metric_serving_unit: 'g',
+                calories: '235',
+                protein: '2.5',
+                fat: '10',
+                carbohydrate: '35',
+                fiber: '1.5',
+                sodium: '190',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const detail = await fetchFatSecretFoodById(mockApp, '4346687', 'k', 's');
+    expect(detail).not.toBeNull();
+    expect(detail?.foodId).toBe('4346687');
+    expect(detail?.name).toBe('Chocolate Sandwich Cookies');
+    expect(detail?.brandName).toBe('Oreo');
+    expect(detail?.calories).toBe(470);
+    expect(detail?.protein).toBe(5);
+    expect(detail?.fat).toBe(20);
+    expect(detail?.carbs).toBe(70);
+    expect(detail?.micronutrients?.fiber).toBe(3);
+    expect(detail?.micronutrients?.sodium).toBeCloseTo(0.38, 6);
+  });
+
+  test('parseFoodIdQuery and searchById support plain numeric IDs, explicit prefixes, and USDA/OFF URLs', async () => {
+    expect(parseFoodIdQuery('1750340')).toEqual({ kind: 'numeric', id: '1750340' });
+    expect(parseFoodIdQuery('usda:1750340')).toEqual({
+      kind: 'explicit',
+      source: 'usda',
+      id: '1750340',
+    });
+    expect(parseFoodIdQuery('fdc_2511625')).toEqual({
+      kind: 'explicit',
+      source: 'usda',
+      id: '2511625',
+    });
+    expect(parseFoodIdQuery('fs:4346687')).toEqual({
+      kind: 'explicit',
+      source: 'fatsecret',
+      id: '4346687',
+    });
+    expect(parseFoodIdQuery('fatsecret_35718')).toEqual({
+      kind: 'explicit',
+      source: 'fatsecret',
+      id: '35718',
+    });
+    expect(parseFoodIdQuery('off:3017620422003')).toEqual({
+      kind: 'explicit',
+      source: 'openfoodfacts',
+      id: '3017620422003',
+    });
+    expect(parseFoodIdQuery('https://fdc.nal.usda.gov/food-details/1750340/nutrients')).toEqual({
+      kind: 'explicit',
+      source: 'usda',
+      id: '1750340',
+    });
+    expect(
+      parseFoodIdQuery('https://world.openfoodfacts.org/product/3017620422003/nutella-ferrero')
+    ).toEqual({
+      kind: 'explicit',
+      source: 'openfoodfacts',
+      id: '3017620422003',
+    });
+    expect(parseFoodIdQuery('apple fuji')).toBeNull();
+
+    // Parallel numeric ID lookup across USDA + OFF + FatSecret preserves distinct source hits
+    mockRequestUrl.mockImplementation(async (req) => {
+      if (req.url.includes('api.nal.usda.gov/fdc/v1/food/4346687')) {
+        return {
+          status: 200,
+          json: {
+            fdcId: 4346687,
+            description: 'USDA Test Food',
+            dataType: 'Branded',
+            ingredients: 'OATS, WATER',
+            foodNutrients: [
+              {
+                nutrient: { id: 1008, number: '208', name: 'Energy', unitName: 'kcal' },
+                amount: 120,
+              },
+            ],
+          },
+        };
+      }
+      if (req.url.includes('platform.fatsecret.com')) {
+        return {
+          status: 200,
+          json: {
+            food: {
+              food_id: '4346687',
+              food_name: 'FatSecret Test Cookie',
+              brand_name: 'Oreo',
+              servings: {
+                serving: {
+                  metric_serving_amount: '100',
+                  metric_serving_unit: 'g',
+                  calories: '480',
+                  protein: '4',
+                  fat: '20',
+                  carbohydrate: '70',
+                },
+              },
+            },
+          },
+        };
+      }
+      return { status: 404, json: { status: 0 } };
+    });
+
+    const parsed = parseFoodIdQuery('4346687');
+    if (!parsed) throw new Error('Expected numeric ID query to parse');
+    const hits = await searchById(
+      mockApp,
+      parsed,
+      {
+        usda: { enabled: true, apiKey: 'u-key' },
+        fatSecret: { enabled: true, apiKey: 'f-key', apiSecret: 'f-sec' },
+        openFoodFacts: { enabled: true },
+      },
+      'en'
+    );
+    expect(hits.map((h) => h.id)).toEqual(['usda_4346687', 'fs_4346687']);
+    expect(hits[0].ingredients).toBe('OATS, WATER');
+    expect(hits[1].brandName).toBe('Oreo');
   });
 });

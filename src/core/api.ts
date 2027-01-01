@@ -15,6 +15,7 @@ import { toGramsMicronutrient } from '../utils/nutrition/micronutrients';
 export interface FoodItem {
   food_id?: string;
   food_name: string;
+  brand_name?: string;
   food_description: string;
   food_url?: string;
 }
@@ -48,6 +49,11 @@ interface FatSecretServing {
 interface FatSecretFoodGetResponse {
   error?: FatSecretError;
   food?: {
+    food_id?: string;
+    food_name?: string;
+    brand_name?: string;
+    food_type?: string;
+    food_url?: string;
     servings?: {
       serving?: FatSecretServing | FatSecretServing[];
     };
@@ -268,6 +274,158 @@ function pickGramServing(servings: FatSecretServing[]): FatSecretServing | null 
   // Prefer an exact 100g serving for the cleanest per-100g values.
   const hundred = gramServings.find((s) => parseFloat(s.metric_serving_amount ?? '') === 100);
   return hundred || gramServings[0];
+}
+
+/**
+ * Detailed FatSecret food returned by direct `food.get.v4` ID lookup,
+ * with per-100g macros and micronutrients already extracted.
+ */
+export interface FatSecretFoodDetail {
+  foodId: string;
+  name: string;
+  brandName?: string;
+  foodUrl?: string;
+  gramsServing: number;
+  description: string;
+  calories?: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
+  micronutrients?: Record<string, number>;
+  raw: unknown;
+}
+
+/** Pick the most suitable mass-based serving and return its gram weight. */
+function pickMassServing(
+  servings: FatSecretServing[]
+): { serving: FatSecretServing; grams: number } | null {
+  const gramServings = servings
+    .map((s) => {
+      const unit = (s?.metric_serving_unit ?? '').toLowerCase().trim();
+      const amount = parseFloat(s?.metric_serving_amount ?? '');
+      if (!Number.isFinite(amount) || amount <= 0) return null;
+      if (unit === 'g' || unit === 'gram' || unit === 'grams') {
+        return { serving: s, grams: amount, exact100: amount === 100 };
+      }
+      if (unit === 'oz' || unit === 'ounce' || unit === 'ounces') {
+        return { serving: s, grams: amount * 28.3495, exact100: false };
+      }
+      return null;
+    })
+    .filter(
+      (x): x is { serving: FatSecretServing; grams: number; exact100: boolean } => x !== null
+    );
+
+  if (gramServings.length === 0) return null;
+  const hundred = gramServings.find((x) => x.exact100);
+  const picked = hundred || gramServings[0];
+  return { serving: picked.serving, grams: picked.grams };
+}
+
+/**
+ * Fetch a single FatSecret food directly by its numeric `food_id` via
+ * `food.get.v4`, normalized to per 100g (macros + micronutrients).
+ */
+export async function fetchFatSecretFoodById(
+  _app: App,
+  foodId: string,
+  apiKey: string,
+  apiSecret: string
+): Promise<FatSecretFoodDetail | null> {
+  const cleanId = foodId.trim();
+  if (!/^\d+$/.test(cleanId) || !apiKey || !apiSecret) {
+    return null;
+  }
+
+  try {
+    const url = await buildSignedFatSecretUrl(
+      { method: 'food.get.v4', food_id: cleanId },
+      apiKey,
+      apiSecret
+    );
+
+    const response = await requestUrl({ url, method: 'GET' });
+    const json = response.json as FatSecretFoodGetResponse;
+    if (!json || json.error || !json.food || !json.food.food_name) {
+      return null;
+    }
+
+    const food = json.food;
+    const servingsNode = food.servings?.serving;
+    const servings: FatSecretServing[] = servingsNode
+      ? Array.isArray(servingsNode)
+        ? servingsNode
+        : [servingsNode]
+      : [];
+
+    const picked = pickMassServing(servings);
+
+    let calories: number | undefined;
+    let protein: number | undefined;
+    let fat: number | undefined;
+    let carbs: number | undefined;
+    const micronutrients: Record<string, number> = {};
+
+    if (picked) {
+      const { serving, grams } = picked;
+      const scaleTo100g = 100 / grams;
+
+      const parseScaled = (raw: string | undefined, decimals: number): number | undefined => {
+        if (raw == null || raw === '') return undefined;
+        const n = parseFloat(raw);
+        if (!Number.isFinite(n)) return undefined;
+        const factor = Math.pow(10, decimals);
+        return Math.round(n * scaleTo100g * factor) / factor;
+      };
+
+      calories = parseScaled(serving.calories, 1);
+      fat = parseScaled(serving.fat, 2);
+      carbs = parseScaled(serving.carbohydrate, 2);
+      protein = parseScaled(serving.protein, 2);
+
+      for (const [field, { key, unit }] of Object.entries(FATSECRET_FIELD_TO_KEY)) {
+        const rawVal = serving[field];
+        if (rawVal == null || rawVal === '') continue;
+        const value = parseFloat(rawVal);
+        if (!Number.isFinite(value)) continue;
+        const converted = toGramsMicronutrient(key, value * scaleTo100g, unit);
+        if (converted != null) {
+          micronutrients[key] = converted;
+        }
+      }
+    }
+
+    const descParts: string[] = [];
+    if (calories !== undefined) descParts.push(`Calories: ${calories}kcal`);
+    if (fat !== undefined) descParts.push(`Fat: ${fat}g`);
+    if (carbs !== undefined) descParts.push(`Carbs: ${carbs}g`);
+    if (protein !== undefined) descParts.push(`Protein: ${protein}g`);
+    const description = descParts.length > 0 ? `Per 100g - ${descParts.join(' | ')}` : 'Per 100g';
+
+    return {
+      foodId: String(food.food_id || cleanId),
+      name: food.food_name,
+      brandName: food.brand_name?.trim() || undefined,
+      foodUrl: food.food_url,
+      gramsServing: 100,
+      description,
+      calories,
+      protein,
+      fat,
+      carbs,
+      micronutrients: Object.keys(micronutrients).length > 0 ? micronutrients : undefined,
+      raw: {
+        food_id: String(food.food_id || cleanId),
+        food_name: food.food_name,
+        brand_name: food.brand_name,
+        food_description: description,
+        food_url: food.food_url,
+      },
+    };
+  } catch (error) {
+    console.error('Error fetching FatSecret food by ID:', error);
+    return null;
+  }
 }
 
 /**
