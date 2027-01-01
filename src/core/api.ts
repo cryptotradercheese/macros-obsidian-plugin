@@ -15,6 +15,8 @@ import { toGramsMicronutrient } from '../utils/nutrition/micronutrients';
 export interface FoodItem {
   food_id?: string;
   food_name: string;
+  brand_name?: string;
+  food_type?: string;
   food_description: string;
   food_url?: string;
 }
@@ -53,6 +55,12 @@ interface FatSecretFoodGetResponse {
     brand_name?: string;
     food_type?: string;
     food_url?: string;
+    food_sub_categories?: {
+      food_sub_category?: string | string[];
+    };
+    food_images?: {
+      food_image?: Array<{ image_url?: string }> | { image_url?: string };
+    };
     servings?: {
       serving?: FatSecretServing | FatSecretServing[];
     };
@@ -112,6 +120,40 @@ async function hmacSha1Base64(message: string, key: string): Promise<string> {
   return btoa(binary);
 }
 
+/**
+ * Parse a convertible mass serving weight in grams from a FatSecret `food_description`
+ * string (e.g. "Per 100g - ...", "Per 1 oz - ...", "Per 1 serving (28g) - ...").
+ */
+export function parseFatSecretDescriptionGrams(description: string): number | null {
+  if (!description) return null;
+  const direct = description.match(
+    /Per\s*(\d+(?:\.\d+)?)\s*(g|grams?|oz|ounces?|lb|lbs|pounds?|kg|kilograms?)\b/i
+  );
+  if (direct) {
+    const amount = parseFloat(direct[1]);
+    const unit = direct[2].toLowerCase();
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    if (unit === 'g' || unit.startsWith('gram')) return amount;
+    if (unit === 'oz' || unit.startsWith('ounce')) return amount * 28.3495;
+    if (unit === 'lb' || unit === 'lbs' || unit.startsWith('pound')) return amount * 453.592;
+    if (unit === 'kg' || unit.startsWith('kilogram')) return amount * 1000;
+  }
+  const prefix = description.split(' - ')[0] || description;
+  const paren = prefix.match(/\((\d+(?:\.\d+)?)\s*(g|grams?|oz|ounces?)\)/i);
+  if (paren) {
+    const amount = parseFloat(paren[1]);
+    const unit = paren[2].toLowerCase();
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    return unit === 'g' || unit.startsWith('gram') ? amount : amount * 28.3495;
+  }
+  const extracted = extractServingSize(description);
+  if (extracted.toLowerCase().endsWith('g')) {
+    const n = parseFloat(extracted);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
 export async function fetchFoodData(
   app: App,
   foodName: string,
@@ -121,63 +163,21 @@ export async function fetchFoodData(
   apiSecret: string
 ): Promise<FoodItem[]> {
   try {
-    // Create timestamp for the request
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const nonce = generateNonce();
+    const fullUrl = await buildSignedFatSecretUrl(
+      {
+        method: 'foods.search',
+        search_expression: foodName,
+        page_number: pageNumber.toString(),
+        max_results: maxResults.toString(),
+      },
+      apiKey,
+      apiSecret
+    );
 
-    // Base parameters for the request
-    const params: Record<string, string> = {
-      method: 'foods.search',
-      format: 'json',
-      search_expression: foodName,
-      measurement_grams: '100',
-      page_number: pageNumber.toString(),
-      max_results: maxResults.toString(),
-      oauth_consumer_key: apiKey,
-      oauth_nonce: nonce,
-      oauth_signature_method: 'HMAC-SHA1',
-      oauth_timestamp: timestamp,
-      oauth_version: '1.0',
-    };
-
-    // Create the signature base string
-    const method = 'GET';
-    const baseUrl = 'https://platform.fatsecret.com/rest/server.api';
-
-    // Sort parameters alphabetically
-    const sortedParamKeys = Object.keys(params).sort();
-    const paramString = sortedParamKeys
-      .map((key) => `${oauthPercentEncode(key)}=${oauthPercentEncode(params[key])}`)
-      .join('&');
-
-    // Create signature base string
-    const signatureBaseString = [
-      method,
-      oauthPercentEncode(baseUrl),
-      oauthPercentEncode(paramString),
-    ].join('&');
-
-    // Create signing key
-    const signingKey = `${oauthPercentEncode(apiSecret)}&`;
-
-    // Generate signature using the Web Crypto API
-    const signature = await hmacSha1Base64(signatureBaseString, signingKey);
-
-    // Add signature to parameters
-    const requestParams = {
-      ...params,
-      oauth_signature: signature,
-    };
-
-    // Convert to URL parameters
-    const urlParams = new URLSearchParams();
-    Object.entries(requestParams).forEach(([key, value]) => {
-      urlParams.append(key, String(value));
-    });
-
-    // Make the request
-    const fullUrl = `${baseUrl}?${urlParams.toString()}`;
     const response = await requestUrl({ url: fullUrl, method: 'GET' });
+    if (response.status !== 200 || !response.json) {
+      return [];
+    }
     const json = response.json as FatSecretFoodsSearchResponse;
 
     if (json?.error) {
@@ -187,15 +187,8 @@ export async function fetchFoodData(
 
     const foods = json?.foods?.food;
     if (foods) {
-      if (Array.isArray(foods)) {
-        return foods.filter((food) => {
-          const s = extractServingSize(food.food_description);
-          return s.toLowerCase().endsWith('g');
-        });
-      } else {
-        const s = extractServingSize(foods.food_description);
-        return s.toLowerCase().endsWith('g') ? [foods] : [];
-      }
+      const list = Array.isArray(foods) ? foods : [foods];
+      return list.filter((food) => parseFatSecretDescriptionGrams(food.food_description) !== null);
     }
     return [];
   } catch (error) {
@@ -204,9 +197,11 @@ export async function fetchFoodData(
   }
 }
 
-// Generate a random nonce string
+// Generate a cryptographically random nonce string
 function generateNonce(): string {
-  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /**
@@ -259,20 +254,8 @@ async function buildSignedFatSecretUrl(
 export interface FatSecretMicronutrients {
   /** Grams of food the amounts below represent (e.g. 100). */
   servingGrams: number;
-  /** Canonical micronutrient key -> amount in canonical unit. */
+  /** Canonical micronutrient key -> amount in grams (`g`). */
   micronutrients: Record<string, number>;
-}
-
-/** Pick the most suitable gram-based serving for nutrient extraction. */
-function pickGramServing(servings: FatSecretServing[]): FatSecretServing | null {
-  const gramServings = servings.filter(
-    (s) => typeof s?.metric_serving_unit === 'string' && s.metric_serving_unit.toLowerCase() === 'g'
-  );
-  if (gramServings.length === 0) return null;
-
-  // Prefer an exact 100g serving for the cleanest per-100g values.
-  const hundred = gramServings.find((s) => parseFloat(s.metric_serving_amount ?? '') === 100);
-  return hundred || gramServings[0];
 }
 
 /**
@@ -283,6 +266,8 @@ export interface FatSecretFoodDetail {
   foodId: string;
   name: string;
   brandName?: string;
+  categories?: string;
+  imageUrl?: string;
   foodUrl?: string;
   gramsServing: number;
   description: string;
@@ -298,7 +283,7 @@ export interface FatSecretFoodDetail {
 function pickMassServing(
   servings: FatSecretServing[]
 ): { serving: FatSecretServing; grams: number } | null {
-  const gramServings = servings
+  const massServings = servings
     .map((s) => {
       const unit = (s?.metric_serving_unit ?? '').toLowerCase().trim();
       const amount = parseFloat(s?.metric_serving_amount ?? '');
@@ -306,8 +291,17 @@ function pickMassServing(
       if (unit === 'g' || unit === 'gram' || unit === 'grams') {
         return { serving: s, grams: amount, exact100: amount === 100 };
       }
+      if (unit === 'mg' || unit === 'milligram' || unit === 'milligrams') {
+        return { serving: s, grams: amount * 0.001, exact100: false };
+      }
       if (unit === 'oz' || unit === 'ounce' || unit === 'ounces') {
         return { serving: s, grams: amount * 28.3495, exact100: false };
+      }
+      if (unit === 'lb' || unit === 'lbs' || unit === 'pound' || unit === 'pounds') {
+        return { serving: s, grams: amount * 453.592, exact100: false };
+      }
+      if (unit === 'kg' || unit === 'kilogram' || unit === 'kilograms') {
+        return { serving: s, grams: amount * 1000, exact100: false };
       }
       return null;
     })
@@ -315,9 +309,9 @@ function pickMassServing(
       (x): x is { serving: FatSecretServing; grams: number; exact100: boolean } => x !== null
     );
 
-  if (gramServings.length === 0) return null;
-  const hundred = gramServings.find((x) => x.exact100);
-  const picked = hundred || gramServings[0];
+  if (massServings.length === 0) return null;
+  const hundred = massServings.find((x) => x.exact100);
+  const picked = hundred || massServings[0];
   return { serving: picked.serving, grams: picked.grams };
 }
 
@@ -344,6 +338,9 @@ export async function fetchFatSecretFoodById(
     );
 
     const response = await requestUrl({ url, method: 'GET' });
+    if (response.status !== 200 || !response.json) {
+      return null;
+    }
     const json = response.json as FatSecretFoodGetResponse;
     if (!json || json.error || !json.food || !json.food.food_name) {
       return null;
@@ -394,6 +391,21 @@ export async function fetchFatSecretFoodById(
       }
     }
 
+    const subCatsRaw = food.food_sub_categories?.food_sub_category;
+    const categories = Array.isArray(subCatsRaw)
+      ? subCatsRaw
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(', ') || undefined
+      : typeof subCatsRaw === 'string'
+        ? subCatsRaw.trim() || undefined
+        : undefined;
+
+    const imagesRaw = food.food_images?.food_image;
+    const imageUrl = Array.isArray(imagesRaw)
+      ? imagesRaw.find((img) => img?.image_url)?.image_url
+      : imagesRaw?.image_url;
+
     const descParts: string[] = [];
     if (calories !== undefined) descParts.push(`Calories: ${calories}kcal`);
     if (fat !== undefined) descParts.push(`Fat: ${fat}g`);
@@ -405,6 +417,8 @@ export async function fetchFatSecretFoodById(
       foodId: String(food.food_id || cleanId),
       name: food.food_name,
       brandName: food.brand_name?.trim() || undefined,
+      categories,
+      imageUrl,
       foodUrl: food.food_url,
       gramsServing: 100,
       description,
@@ -430,9 +444,6 @@ export async function fetchFatSecretFoodById(
 /**
  * Fetch detailed micronutrient data for a single FatSecret food via
  * `food.get.v4`, normalised to a 100g serving when possible.
- *
- * Returns `null` when the food has no gram-based serving or no recognised
- * micronutrient fields (e.g. when the account tier does not expose them).
  */
 export async function fetchFatSecretMicronutrients(
   app: App,
@@ -448,6 +459,7 @@ export async function fetchFatSecretMicronutrients(
     );
 
     const response = await requestUrl({ url, method: 'GET' });
+    if (response.status !== 200 || !response.json) return null;
     const json = response.json as FatSecretFoodGetResponse;
     if (!json || json.error) return null;
 
@@ -457,21 +469,17 @@ export async function fetchFatSecretMicronutrients(
     const servings: FatSecretServing[] = Array.isArray(servingsNode)
       ? servingsNode
       : [servingsNode];
-    const serving = pickGramServing(servings);
-    if (!serving) return null;
+    const picked = pickMassServing(servings);
+    if (!picked) return null;
 
-    const metricAmount = parseFloat(serving.metric_serving_amount ?? '');
-    if (isNaN(metricAmount) || metricAmount <= 0) return null;
-
-    // Scale from the serving's metric amount to a 100g basis.
-    const scaleTo100g = 100 / metricAmount;
+    const scaleTo100g = 100 / picked.grams;
 
     const micronutrients: Record<string, number> = {};
     for (const [field, { key, unit }] of Object.entries(FATSECRET_FIELD_TO_KEY)) {
-      const raw = serving[field];
+      const raw = picked.serving[field];
       if (raw == null || raw === '') continue;
       const value = parseFloat(raw);
-      if (isNaN(value)) continue;
+      if (!Number.isFinite(value)) continue;
 
       const converted = toGramsMicronutrient(key, value * scaleTo100g, unit);
       if (converted == null) continue;

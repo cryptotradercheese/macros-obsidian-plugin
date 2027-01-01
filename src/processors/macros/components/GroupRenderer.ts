@@ -1,7 +1,6 @@
 import MacrosPlugin from '../../../main';
 import {
   MacrosState,
-  attachTooltip,
   safeAttachTooltip,
   CLASS_NAMES,
   MacroTotals,
@@ -33,7 +32,9 @@ export class GroupRenderer {
    * @returns The timestamp text (without @@) or empty string if no timestamp
    */
   private parseTimestampFromLine(line: string): string {
-    const timestampMatch = line.match(/@(\d{2}:\d{2})/);
+    const commentIndex = line.indexOf('//');
+    const codePart = commentIndex !== -1 ? line.substring(0, commentIndex) : line;
+    const timestampMatch = codePart.match(/@(\d{1,2}:\d{2})(?=\s|$)/);
     return timestampMatch ? timestampMatch[1] : '';
   }
 
@@ -55,9 +56,20 @@ export class GroupRenderer {
     this.rowRenderer.setRemoveCallback(onRemoveMacroLine);
     this.rowRenderer.setUpdateQuantityCallback(onUpdateQuantity);
     const multipleGroups = groups.length > 1;
+    const seenSlugs = new Map<string, number>();
 
     groups.forEach((group) => {
-      this.renderGroup(table, group, dailyTargets, !multipleGroups, macrosId);
+      const baseSlug = group.name.replace(/\s+/g, '-').toLowerCase() || 'section';
+      const lowerMacro = (group.macroLine || '').toLowerCase();
+      const typePrefix = lowerMacro.startsWith('meal:')
+        ? 'meal'
+        : lowerMacro.startsWith('group:')
+          ? 'group'
+          : 'other';
+      const count = seenSlugs.get(baseSlug) || 0;
+      seenSlugs.set(baseSlug, count + 1);
+      const sectionName = count === 0 ? baseSlug : `${typePrefix}-${baseSlug}-${count + 1}`;
+      this.renderGroup(table, group, dailyTargets, !multipleGroups, macrosId, sectionName);
     });
 
     if (multipleGroups && this.plugin.settings.showSummaryRows) {
@@ -70,9 +82,10 @@ export class GroupRenderer {
     group: Group,
     dailyTargets: DailyTargets,
     showTotals: boolean,
-    macrosId: string
+    macrosId: string,
+    explicitSectionName?: string
   ): void {
-    const sectionName = group.name.replace(/\s+/g, '-').toLowerCase();
+    const sectionName = explicitSectionName || group.name.replace(/\s+/g, '-').toLowerCase();
 
     const headerRow = table.insertRow();
     headerRow.classList.add(CLASS_NAMES.TABLE.MEAL_HEADER);
@@ -116,21 +129,31 @@ export class GroupRenderer {
       // Create updated lines by removing the group and all its items
       const updatedLines = [...context.allLines];
       let groupLineIndex = -1;
+      const targetExact = (group.macroLine || '').trim().toLowerCase();
 
-      // Find the group line (strip both // comments and @HH:MM timestamps consistently)
-      for (let i = 0; i < updatedLines.length; i++) {
-        const line = updatedLines[i];
-        if (line.toLowerCase().startsWith('group:')) {
-          let groupName = line.substring(6).trim();
-          const commentIdx = groupName.indexOf('//');
-          if (commentIdx !== -1) {
-            groupName = groupName.substring(0, commentIdx).trim();
-          }
-          groupName = groupName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
+      // Match exact group.macroLine first to disambiguate duplicate group names
+      if (targetExact) {
+        groupLineIndex = updatedLines.findIndex(
+          (line) => line.trim().toLowerCase() === targetExact
+        );
+      }
 
-          if (groupName.toLowerCase() === group.name.toLowerCase()) {
-            groupLineIndex = i;
-            break;
+      // Fallback: find the group line by cleaned name (strip // comments and @H:MM/@HH:MM timestamps)
+      if (groupLineIndex === -1) {
+        for (let i = 0; i < updatedLines.length; i++) {
+          const line = updatedLines[i].trim();
+          if (line.toLowerCase().startsWith('group:')) {
+            let groupName = line.substring(6).trim();
+            const commentIdx = groupName.indexOf('//');
+            if (commentIdx !== -1) {
+              groupName = groupName.substring(0, commentIdx).trim();
+            }
+            groupName = groupName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
+
+            if (groupName.toLowerCase() === group.name.toLowerCase()) {
+              groupLineIndex = i;
+              break;
+            }
           }
         }
       }
@@ -142,10 +165,11 @@ export class GroupRenderer {
       // Remove the group line
       updatedLines.splice(groupLineIndex, 1);
 
-      // Remove all bullet points that follow the group line
+      // Remove all bullet points (- or *) that follow the group line
       while (
         groupLineIndex < updatedLines.length &&
-        updatedLines[groupLineIndex].trim().startsWith('-')
+        (updatedLines[groupLineIndex].trim().startsWith('-') ||
+          updatedLines[groupLineIndex].trim().startsWith('*'))
       ) {
         updatedLines.splice(groupLineIndex, 1);
       }
@@ -191,7 +215,7 @@ export class GroupRenderer {
       if (commentIndex !== -1) {
         baseLine = baseLine.substring(0, commentIndex).trim();
       }
-      baseLine = baseLine.replace(/@\d{2}:\d{2}/g, '').trim();
+      baseLine = baseLine.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
 
       if (baseLine.toLowerCase().startsWith('meal:')) {
         displayName = baseLine.substring(5).trim(); // Remove 'meal:' prefix
@@ -248,13 +272,17 @@ export class GroupRenderer {
     });
     leftContent.appendChild(caloriesSpan);
 
-    // Rest of the method remains the same...
     if (group.macroLine) {
+      const isGroup = group.macroLine.toLowerCase().startsWith('group:');
       const removeBtn = createSpan({
         cls: `${CLASS_NAMES.TABLE.CONTROL_ICON} ${CLASS_NAMES.ICONS.REMOVE}`,
         text: '—',
       });
-      attachTooltip(removeBtn, t('table.actions.removeMeal'));
+      safeAttachTooltip(
+        removeBtn,
+        isGroup ? t('table.actions.removeGroup') : t('table.actions.removeMeal'),
+        this.plugin
+      );
 
       // Updated remove button handler to handle both meals and groups
       const removeBtnHandler = async (e: Event) => {
@@ -274,7 +302,9 @@ export class GroupRenderer {
         }
       };
 
-      this.plugin.registerDomListener(removeBtn, 'click', (e) => void removeBtnHandler(e));
+      removeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+      removeBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      removeBtn.addEventListener('click', (e) => void removeBtnHandler(e));
       leftContent.appendChild(removeBtn);
     }
 
@@ -286,9 +316,12 @@ export class GroupRenderer {
     headerContent.appendChild(toggleSpan);
     headerCell.appendChild(headerContent);
 
-    // Add context menu for meal headers (only if it's a meal, not "Other Items")
-    if (group.macroLine && group.macroLine.toLowerCase().startsWith('meal:')) {
-      // FIX: Pass the clean display name instead of the raw group name
+    // Add context menu for meal and group headers (anything except "Other Items")
+    if (
+      group.macroLine &&
+      (group.macroLine.toLowerCase().startsWith('meal:') ||
+        group.macroLine.toLowerCase().startsWith('group:'))
+    ) {
       this.setupMealContextMenu(headerCell, group, macrosId, displayName);
     }
   }
@@ -337,7 +370,7 @@ export class GroupRenderer {
       });
     };
 
-    this.plugin.registerDomListener(headerCell, 'contextmenu', contextMenuHandler);
+    headerCell.addEventListener('contextmenu', contextMenuHandler);
   }
 
   private setupCollapsibleHeader(
@@ -392,7 +425,7 @@ export class GroupRenderer {
       }
     };
 
-    this.plugin.registerDomListener(headerCell, 'click', headerCellClickHandler);
+    headerCell.addEventListener('click', headerCellClickHandler);
   }
 
   private setRowsVisibility(table: HTMLTableElement, sectionName: string, visible: boolean): void {
@@ -578,7 +611,7 @@ export class GroupRenderer {
       }
     };
 
-    this.plugin.registerDomListener(combinedHeaderCell, 'click', combinedHeaderClickHandler);
+    combinedHeaderCell.addEventListener('click', combinedHeaderClickHandler);
 
     this.renderGroupTotals(
       table,

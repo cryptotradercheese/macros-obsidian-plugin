@@ -986,7 +986,7 @@ export const ruTranslations: LocaleData = {
     over: 'превышение на {over} г',
     targetExceeded: '(Цель превышена)',
     approachingTarget: '(Приближение к цели)',
-    calories: '{value} калорий • {percent}% от дневной цели • остаток калорий',
+    calories: '{value} калорий • {percent}% от дневной цели • осталось {remaining} калорий',
     caloriesOver: '{value} калорий • {percent}% от дневной цели • превышение на {over} калорий',
     caloriePercent: '{value} калорий • {percent}% от дневной цели',
     macroComposition: '{value} г {macro} ({percent}% от общего количества макросов)',

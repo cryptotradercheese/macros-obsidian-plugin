@@ -228,10 +228,10 @@ export class I18nManager {
    */
   private detectUserLocale(): string {
     try {
-      // FIX: Use typed interfaces instead of 'any'
+      // Prefer Obsidian's explicit language setting in localStorage before moment.js locale
       const obsidianLocale =
-        this.getMomentLocale() ||
         window.localStorage?.getItem('language') ||
+        this.getMomentLocale() ||
         activeDocument.documentElement.lang ||
         (this.app as ObsidianAppWithConfig).locale;
 
@@ -377,13 +377,7 @@ export class I18nManager {
    */
   t(key: string, interpolations?: Record<string, string | number>): string {
     try {
-      // Debug logging
-      this.plugin.logger.debug(`Translating key: ${key} for locale: ${this.currentLocale}`);
-
       const value = this.getTranslation(key);
-      this.plugin.logger.debug(
-        `Translation result: ${typeof value === 'string' ? value : 'NOT_STRING'}`
-      );
 
       if (interpolations && typeof value === 'string') {
         return this.interpolate(value, interpolations);

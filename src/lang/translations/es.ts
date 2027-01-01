@@ -1004,7 +1004,7 @@ export const esTranslations: LocaleData = {
     over: '{over}g excedido',
     targetExceeded: '(Objetivo excedido)',
     approachingTarget: '(Acercándose al objetivo)',
-    calories: '{value} calorías • {percent}% del objetivo diario • calorías restantes',
+    calories: '{value} calorías • {percent}% del objetivo diario • {remaining} calorías restantes',
     caloriesOver: '{value} calorías • {percent}% del objetivo diario • {over} calorías excedidas',
     caloriePercent: '{value} calorías • {percent}% del objetivo diario',
     macroComposition: '{value}g {macro} ({percent}% del total de macros)',

@@ -7,12 +7,7 @@ import {
   MACRO_TYPES,
   MacrosState,
 } from '../../utils';
-import {
-  formatDashboardTooltip,
-  getSummaryHeader,
-  formatCalories,
-  formatGrams,
-} from '../../utils/formatters';
+import { getSummaryHeader, formatCalories, formatGrams } from '../../utils/formatters';
 import { t } from '../../lang/I18nManager';
 
 export class MacrosDashboard {
@@ -133,7 +128,7 @@ export class MacrosDashboard {
       };
 
       if (this.dashboardHeader) {
-        this.plugin.registerDomListener(this.dashboardHeader, 'click', clickHandler);
+        this.dashboardHeader.addEventListener('click', clickHandler);
       }
     } catch (error) {
       this.plugin.logger.error('Error creating dashboard:', error);
@@ -154,6 +149,32 @@ export class MacrosDashboard {
       return isCollapsed;
     }
     return false;
+  }
+
+  private buildTooltip(
+    consumed: number,
+    target: number,
+    unit: string,
+    namePart: string,
+    locale: string
+  ): string {
+    const consumedStr = `${consumed.toFixed(1)} ${unit}${namePart}`;
+    if (!(target > 0) || !Number.isFinite(target)) {
+      return consumedStr;
+    }
+    const pct = Math.round((consumed / target) * 100);
+    const remaining = Math.round((target - consumed) * 10) / 10;
+    if (locale === 'zh-CN') {
+      let msg = `${consumedStr} • 占 ${pct}%`;
+      if (remaining > 0) msg += ` • 剩余 ${remaining.toFixed(1)} ${unit}`;
+      else if (remaining < 0) msg += ` • 超出 ${Math.abs(remaining).toFixed(1)} ${unit}`;
+      return msg;
+    }
+    let msg = `${consumedStr} • ${pct}% ${t('table.summary.dailyTarget')}`;
+    if (remaining > 0) msg += ` • ${remaining.toFixed(1)} ${unit} ${t('general.remaining')}`;
+    else if (remaining < 0)
+      msg += ` • ${Math.abs(remaining).toFixed(1)} ${unit} ${t('table.summary.over')}`;
+    return msg;
   }
 
   createMetricCard(
@@ -183,76 +204,36 @@ export class MacrosDashboard {
       });
 
       // Create custom tooltip with proper energy unit handling and Chinese word order
-      let tooltipMessage: string;
       const currentLocale = this.plugin.i18nManager.getCurrentLocale();
+      const isCalories = macroType === MACRO_TYPES.CALORIES;
+      let consumed: number;
+      let tgt: number;
+      let unitLabel: string;
+      let namePart = '';
 
-      if (label === t('table.headers.calories')) {
-        const currentUnit = this.plugin.settings.energyUnit;
-
-        if (currentUnit === 'kJ') {
-          // Create custom tooltip for kJ
-          const rawKcalValue = rawValue || 0;
-          const consumedKj = rawKcalValue * 4.184;
-          const targetKj = target * 4.184;
-          const remainingKj = targetKj - consumedKj;
-          const percentage = targetKj > 0 ? (consumedKj / targetKj) * 100 : 0;
-
-          if (currentLocale === 'zh-CN') {
-            tooltipMessage = `${consumedKj.toFixed(1)} ${t('units.kj')} • 占 ${Math.round(percentage)}%`;
-            if (remainingKj > 0) {
-              tooltipMessage += ` • 剩余 ${remainingKj.toFixed(1)} ${t('units.kj')}`;
-            } else if (remainingKj < 0) {
-              tooltipMessage += ` • 超出 ${Math.abs(remainingKj).toFixed(1)} ${t('units.kj')}`;
-            }
-          } else {
-            tooltipMessage = `${consumedKj.toFixed(1)} ${t('units.kj')} • ${Math.round(percentage)}% ${t('table.summary.dailyTarget')}`;
-            if (remainingKj > 0) {
-              tooltipMessage += ` • ${remainingKj.toFixed(1)} ${t('units.kj')} ${t('general.remaining')}`;
-            } else if (remainingKj < 0) {
-              tooltipMessage += ` • ${Math.abs(remainingKj).toFixed(1)} ${t('units.kj')} ${t('table.summary.over')}`;
-            }
-          }
+      if (isCalories) {
+        const rawKcal =
+          rawValue != null && Number.isFinite(rawValue)
+            ? rawValue
+            : parseFloat(value.match(/^([\d.]+)/)?.[1] || '0');
+        if (this.plugin.settings.energyUnit === 'kJ') {
+          consumed = rawKcal * 4.184;
+          tgt = target * 4.184;
+          unitLabel = t('units.kj');
         } else {
-          // Use original kcal values for kcal display
-          const consumedKcal = rawValue || parseFloat(value.match(/^([\d.]+)/)?.[1] || '0');
-          const targetKcal = target;
-          const remainingKcal = targetKcal - consumedKcal;
-          const percentage = targetKcal > 0 ? (consumedKcal / targetKcal) * 100 : 0;
-
-          if (currentLocale === 'zh-CN') {
-            tooltipMessage = `${consumedKcal.toFixed(1)} ${t('units.kcal')} • 占 ${Math.round(percentage)}%`;
-            if (remainingKcal > 0) {
-              tooltipMessage += ` • 剩余 ${remainingKcal.toFixed(1)} ${t('units.kcal')}`;
-            } else if (remainingKcal < 0) {
-              tooltipMessage += ` • 超出 ${Math.abs(remainingKcal).toFixed(1)} ${t('units.kcal')}`;
-            }
-          } else {
-            tooltipMessage = `${consumedKcal.toFixed(1)} ${t('units.kcal')} • ${Math.round(percentage)}% ${t('table.summary.dailyTarget')}`;
-            if (remainingKcal > 0) {
-              tooltipMessage += ` • ${remainingKcal.toFixed(1)} ${t('units.kcal')} ${t('general.remaining')}`;
-            } else if (remainingKcal < 0) {
-              tooltipMessage += ` • ${Math.abs(remainingKcal).toFixed(1)} ${t('units.kcal')} ${t('table.summary.over')}`;
-            }
-          }
+          consumed = rawKcal;
+          tgt = target;
+          unitLabel = t('units.kcal');
         }
       } else {
-        // Use the standard formatDashboardTooltip for non-calorie metrics
-        const numericValue = parseFloat(value.replace('g', ''));
-
-        if (currentLocale === 'zh-CN') {
-          const percentage = target > 0 ? (numericValue / target) * 100 : 0;
-          const remaining = target - numericValue;
-
-          tooltipMessage = `${numericValue.toFixed(1)} ${t('units.grams')} ${label.toLowerCase()} • 占 ${Math.round(percentage)}%`;
-          if (remaining > 0) {
-            tooltipMessage += ` • 剩余 ${remaining.toFixed(1)} ${t('units.grams')}`;
-          } else if (remaining < 0) {
-            tooltipMessage += ` • 超出 ${Math.abs(remaining).toFixed(1)} ${t('units.grams')}`;
-          }
-        } else {
-          tooltipMessage = formatDashboardTooltip(numericValue, target, label);
-        }
+        consumed = parseFloat(value.replace('g', ''));
+        tgt = target;
+        unitLabel = t('units.grams');
+        namePart = ` ${label.toLowerCase()}`;
       }
+      if (!Number.isFinite(consumed)) consumed = 0;
+
+      const tooltipMessage = this.buildTooltip(consumed, tgt, unitLabel, namePart, currentLocale);
 
       safeAttachTooltip(card, tooltipMessage, this.plugin);
 
@@ -296,7 +277,7 @@ export class MacrosDashboard {
       let targetValueForDisplay: string;
       let unit: string;
 
-      if (label === t('table.headers.calories')) {
+      if (macroType === MACRO_TYPES.CALORIES) {
         const currentUnit = this.plugin.settings.energyUnit;
         if (currentUnit === 'kJ') {
           // Convert target from kcal to kJ for display

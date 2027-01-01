@@ -25,6 +25,8 @@ export class EditMealTemplateModal extends Modal {
   plugin: MacrosPlugin;
   meal: MealTemplate;
   private component: Component;
+  private dynamicComponent: Component | null = null;
+  private isSubmitting = false;
 
   // UI elements
   private searchInput: HTMLInputElement;
@@ -41,7 +43,9 @@ export class EditMealTemplateModal extends Modal {
     super(plugin.app);
     this.plugin = plugin;
     this.meal = meal;
-    this.workingItems = [...meal.items];
+    this.workingItems = Array.isArray(meal.items)
+      ? meal.items.filter((item): item is string => typeof item === 'string')
+      : [];
     this.component = new Component();
   }
 
@@ -257,12 +261,12 @@ export class EditMealTemplateModal extends Modal {
             attr: { type: 'button' },
           });
 
-          this.component.registerDomEvent(editButton, 'click', () => {
+          editButton.addEventListener('click', () => {
             void this.editFoodServing(food);
           });
         }
 
-        this.component.registerDomEvent(removeButton, 'click', () => {
+        removeButton.addEventListener('click', () => {
           void this.removeFood(food);
         });
 
@@ -275,7 +279,7 @@ export class EditMealTemplateModal extends Modal {
           attr: { type: 'button' },
         });
 
-        this.component.registerDomEvent(addButton, 'click', () => {
+        addButton.addEventListener('click', () => {
           void this.addFood(food);
         });
       }
@@ -375,23 +379,67 @@ export class EditMealTemplateModal extends Modal {
     this.selectedItemsContainer = selectedSection.createDiv({ cls: 'selected-items-container' });
   }
 
+  private removeWorkingItemAt(index: number): void {
+    if (index < 0 || index >= this.workingItems.length) return;
+    const [removed] = this.workingItems.splice(index, 1);
+    const removedName = (removed.includes(':') ? removed.split(':')[0] : removed)
+      .trim()
+      .toLowerCase();
+
+    // Sync selection state on matching allFoods entry (if any remaining duplicate exists, keep selected)
+    const remaining = this.workingItems.find((item) => {
+      const itemName = item.includes(':') ? item.split(':')[0].trim() : item.trim();
+      return itemName.toLowerCase() === removedName;
+    });
+    const foodEntry = this.allFoods.find((f) => f.name.toLowerCase() === removedName);
+    if (foodEntry) {
+      if (remaining) {
+        foodEntry.isSelected = true;
+        if (remaining.includes(':')) {
+          const parsed = parseGrams(remaining.split(':')[1]);
+          foodEntry.customServing = Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+        } else {
+          foodEntry.customServing = undefined;
+        }
+      } else {
+        foodEntry.isSelected = false;
+        foodEntry.customServing = undefined;
+      }
+    }
+
+    this.updateUI();
+    new Notice(`${t('general.remove')} ${removed}`);
+  }
+
   private updateSelectedItemsDisplay(): void {
+    if (this.dynamicComponent) {
+      this.dynamicComponent.unload();
+    }
+    this.dynamicComponent = new Component();
+    this.dynamicComponent.load();
+
     this.selectedItemsContainer.empty();
 
-    const selectedFoods = this.allFoods.filter((food) => food.isSelected);
-
-    if (selectedFoods.length === 0) {
+    if (this.workingItems.length === 0) {
       this.selectedItemsContainer.createDiv({
         cls: 'no-selected-items',
         text: t('meals.create.noSelectedItems'),
       });
     } else {
-      selectedFoods.forEach((food) => {
-        const itemTag = this.selectedItemsContainer.createDiv({ cls: 'selected-item-tag' });
+      const knownNames = new Set(this.allFoods.map((f) => f.name.toLowerCase()));
 
-        const displayText = food.customServing ? `${food.name}:${food.customServing}g` : food.name;
+      this.workingItems.forEach((rawItem, index) => {
+        const itemName = (rawItem.includes(':') ? rawItem.split(':')[0] : rawItem).trim();
+        const isOrphaned = !knownNames.has(itemName.toLowerCase());
 
-        itemTag.createSpan({ text: displayText, cls: 'item-text' });
+        const itemTag = this.selectedItemsContainer.createDiv({
+          cls: `selected-item-tag${isOrphaned ? ' orphaned-item' : ''}`,
+        });
+
+        itemTag.createSpan({
+          text: isOrphaned ? `${rawItem} (missing)` : rawItem,
+          cls: 'item-text',
+        });
 
         const removeButton = itemTag.createEl('button', {
           text: '×',
@@ -399,15 +447,15 @@ export class EditMealTemplateModal extends Modal {
           attr: { type: 'button' },
         });
 
-        this.component.registerDomEvent(removeButton, 'click', () => {
-          void this.removeFood(food);
+        this.dynamicComponent.registerDomEvent(removeButton, 'click', () => {
+          this.removeWorkingItemAt(index);
         });
       });
     }
 
-    // Update save button state
+    // Update save button state based on workingItems directly (allows saving after removing orphans)
     if (this.saveButton) {
-      const hasItems = selectedFoods.length > 0;
+      const hasItems = this.workingItems.length > 0;
       if (hasItems) {
         this.saveButton.removeClass('disabled');
         (this.saveButton as HTMLButtonElement).disabled = false;
@@ -440,17 +488,33 @@ export class EditMealTemplateModal extends Modal {
     });
 
     this.component.registerDomEvent(this.saveButton, 'click', async () => {
-      this.meal.items = [...this.workingItems];
-      await this.plugin.saveSettings();
-      new Notice(t('notifications.mealTemplateUpdated', { name: this.meal.name }));
-      this.close();
+      if (this.isSubmitting || this.workingItems.length === 0) return;
+      this.isSubmitting = true;
+      (this.saveButton as HTMLButtonElement).disabled = true;
+      try {
+        this.meal.items = [...this.workingItems];
+        await this.plugin.saveSettings();
+        new Notice(t('notifications.mealTemplateUpdated', { name: this.meal.name }));
+        this.close();
 
-      // Refresh the settings display
-      this.plugin.nutritionalSettingTab.display();
+        // Only refresh settings tab if it is currently mounted
+        if (this.plugin.nutritionalSettingTab?.containerEl?.isConnected) {
+          this.plugin.nutritionalSettingTab.display();
+        }
+      } catch (error) {
+        this.isSubmitting = false;
+        (this.saveButton as HTMLButtonElement).disabled = false;
+        this.plugin.logger.error('Error saving meal template:', error);
+        new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
+      }
     });
   }
 
   onClose() {
+    if (this.dynamicComponent) {
+      this.dynamicComponent.unload();
+      this.dynamicComponent = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

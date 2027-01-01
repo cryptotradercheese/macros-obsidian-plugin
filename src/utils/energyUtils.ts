@@ -77,8 +77,8 @@ export function formatEnergyValue(
 export function parseEnergyInput(input: string): number | null {
   const trimmed = input.trim().toLowerCase();
 
-  // Extract number and unit
-  const match = trimmed.match(/^([\d.]+)\s*(kcal|kj|cal)?$/);
+  // Extract strict decimal number and optional unit (rejects multi-dot strings like "1.2.3")
+  const match = trimmed.match(/^(\d+(?:\.\d+)?|\.\d+)\s*(kcal|kj|cal)?$/);
   if (!match) {
     return null;
   }
@@ -86,7 +86,7 @@ export function parseEnergyInput(input: string): number | null {
   const value = parseFloat(match[1]);
   const unit = match[2] || 'kcal'; // Default to kcal if no unit specified
 
-  if (isNaN(value) || value < 0) {
+  if (!Number.isFinite(value) || value < 0) {
     return null;
   }
 

@@ -60,7 +60,13 @@ export class ChartLoader {
   }
 
   public destroyAllCharts(): void {
-    this.chartInstances.forEach((chart) => chart.destroy());
+    this.chartInstances.forEach((chart, id) => {
+      try {
+        chart.destroy();
+      } catch (error) {
+        console.error(`Error destroying chart ${id}:`, error);
+      }
+    });
     this.chartInstances.clear();
     const win = window as Window & { macroCharts?: Record<string, Chart> };
     if (win.macroCharts) {

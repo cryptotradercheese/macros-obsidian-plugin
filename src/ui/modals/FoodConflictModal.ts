@@ -108,6 +108,8 @@ export class FoodConflictModal extends Modal {
     this.component.registerDomEvent(cancelBtn, 'click', () => this.finish('cancel'));
     this.component.registerDomEvent(fillBtn, 'click', () => this.finish('fill-missing'));
     this.component.registerDomEvent(updateBtn, 'click', () => this.finish('update-existing'));
+
+    cancelBtn.focus();
   }
 
   onClose(): void {

@@ -13,13 +13,31 @@ function detectMobileDevice(): boolean {
   return Platform.isMobile;
 }
 
-function ensureTooltipEl(): HTMLDivElement {
-  if (!tooltipEl || !tooltipEl.isConnected || tooltipEl.ownerDocument !== activeDocument) {
+const boundTooltipElements = new WeakSet<HTMLElement>();
+
+function ensureTooltipEl(targetDoc?: Document): HTMLDivElement {
+  const doc = targetDoc || activeDocument;
+  if (!tooltipEl || !tooltipEl.isConnected || tooltipEl.ownerDocument !== doc) {
     if (tooltipEl && tooltipEl.parentNode) {
       tooltipEl.parentNode.removeChild(tooltipEl);
     }
-    tooltipEl = activeDocument.body.createDiv({ cls: 'macro-tooltip macro-tooltip-hidden' });
+    tooltipEl = doc.body.createDiv({ cls: 'macro-tooltip macro-tooltip-hidden' });
     tooltipEl.setCssProps({ '--x': '-9999px', '--y': '-9999px' });
+  }
+  if (!boundTooltipElements.has(tooltipEl)) {
+    boundTooltipElements.add(tooltipEl);
+    const el = tooltipEl;
+    el.addEventListener('mouseenter', () => {
+      if (!isMobileDevice) {
+        TooltipManager.cancelPendingHide();
+        el.classList.add('tooltip-visible');
+      }
+    });
+    el.addEventListener('mouseleave', () => {
+      if (!isMobileDevice) {
+        TooltipManager.hide();
+      }
+    });
   }
   return tooltipEl;
 }
@@ -46,20 +64,7 @@ export class TooltipManager {
     // Update mobile detection on resize
     isMobileDevice = detectMobileDevice();
 
-    const tooltip = ensureTooltipEl();
-
-    // Desktop hover behavior
-    plugin.registerDomEvent(tooltip, 'mouseenter', () => {
-      if (!isMobileDevice) {
-        tooltip.classList.add('tooltip-visible');
-      }
-    });
-
-    plugin.registerDomEvent(tooltip, 'mouseleave', () => {
-      if (!isMobileDevice) {
-        TooltipManager.hide();
-      }
-    });
+    ensureTooltipEl();
 
     // Global event listeners
     plugin.registerDomEvent(activeDocument, 'visibilitychange', () => {
@@ -87,17 +92,33 @@ export class TooltipManager {
       { passive: true }
     );
 
-    // DOM mutation observer
+    // DOM mutation observer: only hide if the active tooltip's target was detached
     if (mutationObserver) {
       mutationObserver.disconnect();
     }
 
     mutationObserver = new MutationObserver(() => {
-      TooltipManager.forceHide();
+      if (
+        TooltipManager.isActive &&
+        (!TooltipManager.activeTarget || !TooltipManager.activeTarget.isConnected)
+      ) {
+        TooltipManager.forceHide();
+      }
     });
 
     const root = activeDocument.querySelector('.workspace') || activeDocument.body;
     mutationObserver.observe(root, { childList: true, subtree: true });
+  }
+
+  static cancelPendingHide(): void {
+    if (TooltipManager.timer !== null) {
+      window.clearTimeout(TooltipManager.timer);
+      TooltipManager.timer = null;
+    }
+    if (TooltipManager.fadeOutTimer !== null) {
+      window.clearTimeout(TooltipManager.fadeOutTimer);
+      TooltipManager.fadeOutTimer = null;
+    }
   }
 
   static cleanup(): void {
@@ -133,6 +154,11 @@ export class TooltipManager {
   }
 
   static show(targetEl: HTMLElement, text: string): void {
+    if (pluginInstance?.settings.disableTooltips) {
+      TooltipManager.forceHide();
+      return;
+    }
+
     // Clear any existing show/hide/fade-out timers so rapid moves don't cancel the next tooltip
     if (TooltipManager.timer !== null) {
       window.clearTimeout(TooltipManager.timer);
@@ -162,10 +188,18 @@ export class TooltipManager {
   }
 
   private static displayTooltip(): void {
-    if (!TooltipManager.activeTarget || !TooltipManager.activeContent) return;
+    if (
+      !TooltipManager.activeTarget ||
+      !TooltipManager.activeTarget.isConnected ||
+      !TooltipManager.activeContent
+    ) {
+      return;
+    }
 
-    const el = ensureTooltipEl();
     const targetEl = TooltipManager.activeTarget;
+    const targetDoc = targetEl.ownerDocument || activeDocument;
+    const view = targetDoc.defaultView || activeWindow || window;
+    const el = ensureTooltipEl(targetDoc);
 
     // Reset classes
     el.classList.remove('tooltip-visible');
@@ -182,15 +216,15 @@ export class TooltipManager {
     if (isMobileDevice) {
       el.classList.add('macro-tooltip-mobile');
 
-      const obsidianApp = activeDocument.querySelector('.app-container') || activeDocument.body;
+      const obsidianApp = targetDoc.querySelector('.app-container') || targetDoc.body;
       const appRect = obsidianApp.getBoundingClientRect();
       const bottomOffset = 120;
       y = appRect.bottom - bottomOffset;
       x = appRect.left + appRect.width / 2;
 
       const tooltipWidth = 240;
-      x = Math.max(tooltipWidth / 2 + 10, Math.min(window.innerWidth - tooltipWidth / 2 - 10, x));
-      y = Math.min(window.innerHeight - 50, y);
+      x = Math.max(tooltipWidth / 2 + 10, Math.min(view.innerWidth - tooltipWidth / 2 - 10, x));
+      y = Math.min(view.innerHeight - 50, y);
     } else {
       el.classList.remove('macro-tooltip-mobile');
       // Clamp desktop tooltip inside viewport bounds
@@ -198,11 +232,8 @@ export class TooltipManager {
         140,
         Math.max(60, TooltipManager.activeContent.length * 3.5)
       );
-      x = Math.max(
-        estimatedHalfWidth + 12,
-        Math.min(window.innerWidth - estimatedHalfWidth - 12, x)
-      );
-      if (y + 48 > window.innerHeight) {
+      x = Math.max(estimatedHalfWidth + 12, Math.min(view.innerWidth - estimatedHalfWidth - 12, x));
+      if (y + 48 > view.innerHeight) {
         y = Math.max(12, rect.top - 40);
       }
     }
@@ -311,8 +342,19 @@ export function attachTooltip(targetEl: HTMLElement, tooltipContent: string): vo
 
   if (isMobileDevice) {
     targetEl.addEventListener('click', (e: Event) => {
-      e.preventDefault();
-      e.stopPropagation();
+      // Do not intercept clicks on interactive controls (inputs, buttons, editable cells)
+      const targetNode = e.target as Node | null;
+      const interactive =
+        targetEl.matches(
+          'input, button, a, .editable-quantity, .control-icon, .collapsible-header'
+        ) ||
+        (targetNode != null &&
+          targetNode.instanceOf(HTMLElement) &&
+          Boolean(targetNode.closest('input, button, a, .editable-quantity, .control-icon')));
+      if (!interactive) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       TooltipManager.show(targetEl, tooltipContent);
     });
   } else {

@@ -2,6 +2,7 @@ import { App, Modal, Notice, Component } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { t } from '../../lang/I18nManager';
 import { resolveFrontmatterValue } from '../../utils';
+import { parseStrictServingGrams } from '../../utils/parsing/index';
 
 export class CustomServingSizeModal extends Modal {
   foodName: string;
@@ -10,6 +11,8 @@ export class CustomServingSizeModal extends Modal {
   private component: Component;
   private plugin?: MacrosPlugin;
   private overrideWithDefaultServing: boolean;
+  private isSubmitting = false;
+  private focusTimer: number | null = null;
 
   constructor(
     app: App,
@@ -54,13 +57,10 @@ export class CustomServingSizeModal extends Modal {
             'default_serving_size',
             this.plugin.settings.propertyAliases
           );
-          if (typeof defaultServingSize === 'string' || typeof defaultServingSize === 'number') {
-            // Parse the default serving size (remove 'g' suffix if present)
-            const parsedDefaultServing = parseFloat(String(defaultServingSize).replace(/g$/i, ''));
-            if (!isNaN(parsedDefaultServing) && parsedDefaultServing > 0) {
-              suggestedServing = parsedDefaultServing;
-              isUsingCustomDefault = true;
-            }
+          const parsedDefaultServing = parseStrictServingGrams(defaultServingSize);
+          if (parsedDefaultServing !== null) {
+            suggestedServing = parsedDefaultServing;
+            isUsingCustomDefault = true;
           }
         }
       }
@@ -90,20 +90,31 @@ export class CustomServingSizeModal extends Modal {
     inputEl.placeholder = `${suggestedServing}`;
     inputEl.value = `${suggestedServing}`;
 
-    const handleSubmit = () => {
+    const handleSubmit = async () => {
+      if (this.isSubmitting) return;
       const value = parseFloat(inputEl.value);
-      if (isNaN(value) || value <= 0) {
+      if (!Number.isFinite(value) || value <= 0) {
         new Notice(t('validation.invalidServing'));
-      } else {
-        void this.onSubmit(value);
+        return;
+      }
+
+      this.isSubmitting = true;
+      submitBtn.disabled = true;
+      try {
+        await this.onSubmit(value);
         this.close();
+      } catch (error) {
+        this.isSubmitting = false;
+        submitBtn.disabled = false;
+        this.plugin?.logger.error('Error submitting custom serving size:', error);
+        new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
       }
     };
 
     this.component.registerDomEvent(inputEl, 'keydown', (event: KeyboardEvent) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        handleSubmit();
+        void handleSubmit();
       } else if (event.key === 'Escape') {
         this.close();
       }
@@ -117,7 +128,9 @@ export class CustomServingSizeModal extends Modal {
       cls: 'custom-serving-submit-btn mod-cta',
     });
 
-    this.component.registerDomEvent(submitBtn, 'click', handleSubmit);
+    this.component.registerDomEvent(submitBtn, 'click', () => {
+      void handleSubmit();
+    });
 
     // If using custom default, add a reset button
     if (isUsingCustomDefault && suggestedServing !== this.defaultServing) {
@@ -134,13 +147,20 @@ export class CustomServingSizeModal extends Modal {
     }
 
     // Focus input after a small delay to ensure proper rendering
-    window.setTimeout(() => {
-      inputEl.focus();
-      inputEl.select();
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (inputEl.isConnected) {
+        inputEl.focus();
+        inputEl.select();
+      }
     }, 100);
   }
 
   onClose() {
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

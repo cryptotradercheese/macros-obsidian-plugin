@@ -98,15 +98,18 @@ class DeleteConfirmationModal extends Modal {
         this.close();
       });
 
-    // Delete button - FIX: Use the button instead of assigning to unused variable
+    let isSubmitting = false;
     new ButtonComponent(buttonContainer)
       .setButtonText(t('general.remove'))
       .setClass('mod-warning')
       .onClick(async () => {
+        if (isSubmitting) return;
+        isSubmitting = true;
         try {
           await this.onConfirm();
           this.close();
         } catch (error) {
+          isSubmitting = false;
           console.error('Error during delete:', error);
           new Notice(t('notifications.itemRemoveError', { error: (error as Error).message }));
         }
@@ -174,12 +177,13 @@ export class RowRenderer {
     let cleanName = name;
 
     // Remove comments
-    if (cleanName.includes(' //')) {
-      cleanName = cleanName.split(' //')[0].trim();
+    const commentIdx = cleanName.indexOf('//');
+    if (commentIdx !== -1) {
+      cleanName = cleanName.substring(0, commentIdx).trim();
     }
 
-    // Remove timestamps
-    cleanName = cleanName.replace(/@\d{2}:\d{2}/g, '').trim();
+    // Remove timestamps (supports both @H:MM and @HH:MM)
+    cleanName = cleanName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
 
     return cleanName;
   }
@@ -194,10 +198,12 @@ export class RowRenderer {
   }
 
   /**
-   * Parse timestamp from a macro line
+   * Parse timestamp from a macro line (ignoring comments)
    */
   private parseTimestampFromLine(line: string): string {
-    const timestampMatch = line.match(/@(\d{2}:\d{2})/);
+    const commentIndex = line.indexOf('//');
+    const codePart = commentIndex !== -1 ? line.substring(0, commentIndex) : line;
+    const timestampMatch = codePart.match(/@(\d{1,2}:\d{2})(?=\s|$)/);
     return timestampMatch ? timestampMatch[1] : '';
   }
 
@@ -265,7 +271,7 @@ export class RowRenderer {
       );
     };
 
-    this.plugin.registerDomListener(tableRow, 'contextmenu', contextMenuHandler);
+    tableRow.addEventListener('contextmenu', contextMenuHandler);
   }
 
   /**
@@ -305,7 +311,7 @@ export class RowRenderer {
 
       // Start long press timer
       longPressTimer = window.setTimeout(() => {
-        if (!hasMovedTooMuch) {
+        if (!hasMovedTooMuch && tableRow.isConnected) {
           // Haptic feedback if available
           if ('vibrate' in navigator) {
             navigator.vibrate(50); // Short vibration
@@ -367,11 +373,11 @@ export class RowRenderer {
       hasMovedTooMuch = false;
     };
 
-    // Register event listeners
-    this.plugin.registerDomEvent(tableRow, 'touchstart', handleTouchStart, { passive: true });
-    this.plugin.registerDomEvent(tableRow, 'touchmove', handleTouchMove, { passive: true });
-    this.plugin.registerDomEvent(tableRow, 'touchend', handleTouchEnd, { passive: true });
-    this.plugin.registerDomEvent(tableRow, 'touchcancel', handleTouchCancel, { passive: true });
+    // Register directly on transient row element so detached rows do not leak on plugin
+    tableRow.addEventListener('touchstart', handleTouchStart, { passive: true });
+    tableRow.addEventListener('touchmove', handleTouchMove, { passive: true });
+    tableRow.addEventListener('touchend', handleTouchEnd, { passive: true });
+    tableRow.addEventListener('touchcancel', handleTouchCancel, { passive: true });
   }
 
   /**
@@ -385,7 +391,8 @@ export class RowRenderer {
   ): Promise<void> {
     try {
       if (isMealItem) {
-        await this.onRemoveMealItem(containerName, row.name, row.macroLine, macrosId);
+        const foodQuery = this.extractFoodName(row.macroLine) || row.name;
+        await this.onRemoveMealItem(containerName, foodQuery, row.macroLine, macrosId);
       } else {
         await this.onRemove(row.macroLine);
       }
@@ -403,7 +410,7 @@ export class RowRenderer {
   private generateMacroCompositionTooltip(
     macro: 'protein' | 'fat' | 'carbs',
     value: number,
-    row: MacroRow,
+    _row: MacroRow,
     macroPercent: number
   ): string {
     const macroLabel =
@@ -412,9 +419,10 @@ export class RowRenderer {
         : macro === 'fat'
           ? t('table.headers.fat')
           : t('table.headers.carbs');
+    const formattedValue = Number.isFinite(value) ? value.toFixed(1) : '0.0';
     return t('tooltips.macroComposition', {
       macro: macroLabel,
-      value: value.toString(),
+      value: formattedValue,
       percent: macroPercent.toString(),
     });
   }
@@ -485,7 +493,7 @@ export class RowRenderer {
 
     safeAttachTooltip(removeBtn, tooltipText, this.plugin);
 
-    this.plugin.registerDomEvent(removeBtn, 'click', async (e: Event) => {
+    removeBtn.addEventListener('click', (e: Event) => {
       const mouseEvent = e as MouseEvent;
       mouseEvent.stopPropagation();
 
@@ -526,7 +534,7 @@ export class RowRenderer {
   async onRemoveMealItem(
     containerName: string,
     foodName: string,
-    _macroLine: string,
+    macroLine: string,
     explicitMacrosId?: string
   ): Promise<void> {
     if (!this.plugin.dataManager.getActiveFile()) {
@@ -571,10 +579,10 @@ export class RowRenderer {
           throw new Error(t('errors.macrosBlockNotFound', { mealName: cleanContainerName }));
         }
 
-        await this.removeMealItemFromBlock(foundId, cleanContainerName, foodName);
+        await this.removeMealItemFromBlock(foundId, cleanContainerName, foodName, macroLine);
       } else {
         const cleanContainerName = this.extractCleanName(containerName);
-        await this.removeMealItemFromBlock(macrosId, cleanContainerName, foodName);
+        await this.removeMealItemFromBlock(macrosId, cleanContainerName, foodName, macroLine);
       }
 
       await this.plugin.forceCompleteReload();
@@ -590,7 +598,8 @@ export class RowRenderer {
   private async removeMealItemFromBlock(
     macrosId: string,
     containerName: string,
-    foodName: string
+    foodName: string,
+    exactMacroLine?: string
   ): Promise<void> {
     const context = await this.plugin.dataManager.getDocumentContext(macrosId);
 
@@ -619,28 +628,41 @@ export class RowRenderer {
     }
 
     const updatedLines = [...context.allLines];
+    const normalizedExact = (exactMacroLine || '')
+      .trim()
+      .replace(/^[-*]\s*/, '')
+      .toLowerCase();
+    let targetIndex = -1;
+    let fallbackIndex = -1;
     let i = containerLineIndex + 1;
-    let itemRemoved = false;
 
-    while (i < context.allLines.length && context.allLines[i].trim().startsWith('-')) {
-      const line = context.allLines[i].trim();
-      const itemText = line.substring(1).trim();
-      const itemFoodName = this.extractFoodName(itemText);
-
-      if (itemFoodName.toLowerCase() === foodName.toLowerCase()) {
-        updatedLines.splice(i, 1);
-        itemRemoved = true;
+    while (i < context.allLines.length) {
+      const trimmed = context.allLines[i].trim();
+      if (!trimmed.startsWith('-') && !trimmed.startsWith('*')) {
         break;
       }
-
+      const itemText = trimmed.substring(1).trim();
+      if (normalizedExact && itemText.toLowerCase() === normalizedExact) {
+        targetIndex = i;
+        break;
+      }
+      if (fallbackIndex === -1) {
+        const itemFoodName = this.extractFoodName(itemText);
+        if (itemFoodName.toLowerCase() === foodName.toLowerCase()) {
+          fallbackIndex = i;
+        }
+      }
       i++;
     }
 
-    if (!itemRemoved) {
+    const removeIdx = targetIndex !== -1 ? targetIndex : fallbackIndex;
+    if (removeIdx === -1) {
       throw new Error(
         t('errors.foodItemNotFound', { foodName: foodName, mealName: containerName })
       );
     }
+
+    updatedLines.splice(removeIdx, 1);
 
     const success = await this.plugin.dataManager.updateMacrosBlock(macrosId, updatedLines);
 
@@ -785,7 +807,7 @@ export class RowRenderer {
         inputProcessed = true;
 
         const newValue = parseFloat(input.value);
-        if (!isNaN(newValue) && newValue >= 0) {
+        if (Number.isFinite(newValue) && newValue >= 0) {
           try {
             quantityCell.classList.add('quantity-updating');
             quantityCell.textContent = `${newValue}${t('units.grams')} (${t('general.updating')}...)`;
@@ -800,10 +822,14 @@ export class RowRenderer {
             this.plugin.logger.error('Error updating quantity:', error);
             quantityCell.classList.remove('quantity-updating');
             quantityCell.classList.add('quantity-error');
-            quantityCell.textContent = `${servingValue}${t('units.grams')} (${t('general.error').toLowerCase()})`;
+            const displayServing = Number.isFinite(servingValue)
+              ? `${servingValue}${t('units.grams')}`
+              : formatServing(row.serving);
+            quantityCell.textContent = `${displayServing} (${t('general.error').toLowerCase()})`;
             window.setTimeout(() => {
+              if (!quantityCell.isConnected) return;
               quantityCell.classList.remove('quantity-error');
-              quantityCell.textContent = row.serving;
+              quantityCell.textContent = formatServing(row.serving);
             }, 2000);
             new Notice(
               t('notifications.quantityUpdateError', {
@@ -812,29 +838,33 @@ export class RowRenderer {
             );
           }
         } else {
-          quantityCell.textContent = row.serving;
+          quantityCell.textContent = formatServing(row.serving);
         }
       };
 
-      const inputBlurHandler = applyQuantityChange;
-      const inputKeydownHandler = async (e: Event) => {
+      const inputBlurHandler = () => {
+        void applyQuantityChange();
+      };
+      const inputKeydownHandler = (e: Event) => {
         const keyboardEvent = e as KeyboardEvent;
         if (keyboardEvent.key === 'Enter') {
           keyboardEvent.preventDefault();
-          await applyQuantityChange();
+          void applyQuantityChange();
         } else if (keyboardEvent.key === 'Escape') {
           inputProcessed = true;
-          quantityCell.textContent = row.serving;
+          quantityCell.textContent = formatServing(row.serving);
         }
       };
 
-      this.plugin.registerDomEvent(input, 'blur', inputBlurHandler);
-      this.plugin.registerDomEvent(input, 'keydown', inputKeydownHandler);
+      input.addEventListener('blur', inputBlurHandler);
+      input.addEventListener('keydown', inputKeydownHandler);
+      input.addEventListener('mousedown', (ev) => ev.stopPropagation());
+      input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
 
       mouseEvent.stopPropagation();
     };
 
-    this.plugin.registerDomEvent(quantityCell, 'click', quantityCellClickHandler);
+    quantityCell.addEventListener('click', quantityCellClickHandler);
 
     const caloriesCell = r.insertCell();
     caloriesCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.CALORIES_CELL);
@@ -1020,10 +1050,15 @@ export class RowRenderer {
   }
 
   renderRemainingCells(row: HTMLTableRowElement, totals: MacroTotals, targets: DailyTargets): void {
-    const remainingCalories = targets.calories - totals.calories;
-    const remainingProtein = targets.protein - totals.protein;
-    const remainingFat = targets.fat - totals.fat;
-    const remainingCarbs = targets.carbs - totals.carbs;
+    const round1 = (val: number): number => {
+      const r = Math.round(val * 10) / 10;
+      return Object.is(r, -0) ? 0 : r;
+    };
+
+    const remainingCalories = round1(targets.calories - totals.calories);
+    const remainingProtein = round1(targets.protein - totals.protein);
+    const remainingFat = round1(targets.fat - totals.fat);
+    const remainingCarbs = round1(targets.carbs - totals.carbs);
 
     const caloriesCell = row.insertCell();
     caloriesCell.classList.add(CLASS_NAMES.MACRO.CELL, CLASS_NAMES.MACRO.CALORIES_CELL);

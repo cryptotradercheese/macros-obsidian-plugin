@@ -51,9 +51,8 @@ export class ExtremesMetric implements MacroscalcMetric {
 
     // Format date for display
     const formatDateId = (id: string): string => {
-      const match = id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (match) {
-        const date = new Date(parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]));
+      const date = MetricsCalculator.parseDateId(id);
+      if (date) {
         return MetricsCalculator.formatDate(date);
       }
       return id;

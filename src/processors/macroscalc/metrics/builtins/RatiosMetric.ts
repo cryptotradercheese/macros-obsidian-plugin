@@ -17,8 +17,6 @@ export class RatiosMetric implements MacroscalcMetric {
     // Use totals instead of aggregate
     const { totals } = data;
 
-    if (totals.calories <= 0) return results;
-
     // Calculate caloric ratios using standard conversion factors
     const proteinCalories = totals.protein * 4; // 4 kcal per gram
     const fatCalories = totals.fat * 9; // 9 kcal per gram
@@ -41,7 +39,7 @@ export class RatiosMetric implements MacroscalcMetric {
     };
 
     const normalizeEnergyUnit = (tooltip: string) =>
-      isKj ? tooltip.replace(/\s*kcal\b/gi, '') : tooltip;
+      isKj ? tooltip.replace(/\s*(?:kcal\b|ккал|千卡)/gi, '') : tooltip;
 
     results.push({
       label: t('metrics.ratios.proteinPercent'),

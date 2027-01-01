@@ -37,105 +37,87 @@ class MacrosPCBlockChild extends MarkdownRenderChild {
 }
 
 export function registerMacrosPCProcessor(plugin: MacrosPlugin): void {
-  plugin.registerMarkdownCodeBlockProcessor(
-    'macrospc',
-    async (source: string, el: HTMLElement, ctx) => {
-      const lines = source
-        .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => l !== '');
+  plugin.registerMarkdownCodeBlockProcessor('macrospc', (source: string, el: HTMLElement, ctx) => {
+    const lines = source
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '');
 
-      let ids: string[] = [];
-      let width = 300;
-      let height = 300;
+    let ids: string[] = [];
+    let width = 300;
+    let height = 300;
 
-      lines.forEach((line) => {
-        const idMatch = line.match(/^id[s]?:\s*(.+)$/i);
-        if (idMatch) {
-          ids = idMatch[1]
-            .split(',')
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0);
-        }
-
-        const widthMatch = line.match(/^width:\s*(\d+)/i);
-        if (widthMatch) {
-          const parsed = parseInt(widthMatch[1]);
-          if (!isNaN(parsed) && parsed > 0) width = parsed;
-        }
-
-        const heightMatch = line.match(/^height:\s*(\d+)/i);
-        if (heightMatch) {
-          const parsed = parseInt(heightMatch[1]);
-          if (!isNaN(parsed) && parsed > 0) height = parsed;
-        }
-      });
-
-      el.empty();
-
-      if (ids.length === 0) {
-        el.createDiv({ text: t('charts.errors.noIdsProvided') });
-        return;
+    lines.forEach((line) => {
+      const idMatch = line.match(/^id[s]?:\s*(.+)$/i);
+      if (idMatch) {
+        ids = Array.from(
+          new Set(
+            idMatch[1]
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0)
+          )
+        );
       }
 
-      el.setAttribute('data-ids', ids.join(','));
-      el.setAttribute('data-width', width.toString());
-      el.setAttribute('data-height', height.toString());
-
-      const combinedId = ids.join(',');
-      const registrationKeys = Array.from(new Set([...ids, combinedId]));
-      const child = new MacrosPCBlockChild(plugin, el, registrationKeys);
-      ctx.addChild(child);
-
-      const loadingEl = el.createDiv({
-        cls: 'macrospc-loading',
-        text: t('charts.loading'),
-      });
-
-      try {
-        const loadPromises = ids.map(async (id) => {
-          try {
-            const fullData = await plugin.dataManager.getFullMacrosData(id);
-            if (fullData && fullData.length > 0) {
-              plugin.dataManager.macroTables.set(id, fullData);
-              return true;
-            }
-            return false;
-          } catch (err) {
-            plugin.logger.error(`Error loading data for ID: ${id}:`, err);
-            return false;
-          }
-        });
-
-        const loadResults = await Promise.all(loadPromises);
-
-        if (!loadResults.some((result) => result)) {
-          el.empty();
-          el.createDiv({ text: t('charts.noData', { ids: ids.join(', ') }) });
-          return;
-        }
-
-        loadingEl.remove();
-
-        for (const key of registrationKeys) {
-          if (!plugin.dataManager.macrospcContainers.has(key)) {
-            plugin.dataManager.macrospcContainers.set(key, new Set());
-          }
-          plugin.dataManager.macrospcContainers.get(key)?.add(el);
-        }
-
-        const dispose = drawWhenVisible(el, () => {
-          void plugin.drawMacrospc(ids, el, width, height);
-        });
-        child.setDisposer(dispose);
-      } catch (error) {
-        el.empty();
-        console.error(`Error rendering chart:`, error);
-        el.createDiv({
-          text: t('charts.errors.renderError', { error: (error as Error).message }),
-          cls: 'macrospc-error',
-        });
+      const widthMatch = line.match(/^width:\s*(\d+)/i);
+      if (widthMatch) {
+        const parsed = parseInt(widthMatch[1]);
+        if (!isNaN(parsed) && parsed > 0) width = parsed;
       }
+
+      const heightMatch = line.match(/^height:\s*(\d+)/i);
+      if (heightMatch) {
+        const parsed = parseInt(heightMatch[1]);
+        if (!isNaN(parsed) && parsed > 0) height = parsed;
+      }
+    });
+
+    el.empty();
+
+    if (ids.length === 0) {
+      el.createDiv({ text: t('charts.errors.noIdsProvided') });
+      return;
     }
-  );
+
+    el.setAttribute('data-ids', ids.join(','));
+    el.setAttribute('data-width', width.toString());
+    el.setAttribute('data-height', height.toString());
+
+    const combinedId = ids.join(',');
+    const registrationKeys = Array.from(new Set([...ids, combinedId]));
+    const child = new MacrosPCBlockChild(plugin, el, registrationKeys);
+    ctx.addChild(child);
+
+    // Register before any early return so even empty blocks update live
+    for (const key of registrationKeys) {
+      let set = plugin.dataManager.macrospcContainers.get(key);
+      if (!set) {
+        set = new Set();
+        plugin.dataManager.macrospcContainers.set(key, set);
+      }
+      set.add(el);
+    }
+
+    el.createDiv({
+      cls: 'macrospc-loading',
+      text: t('charts.loading'),
+    });
+
+    try {
+      // drawMacrospc loads the data itself (and renders the no-data state),
+      // so we avoid a redundant getFullMacrosData round-trip here.
+      const dispose = drawWhenVisible(el, () => {
+        void plugin.drawMacrospc(ids, el, width, height);
+      });
+      child.setDisposer(dispose);
+    } catch (error) {
+      el.empty();
+      console.error(`Error rendering chart:`, error);
+      el.createDiv({
+        text: t('charts.errors.renderError', { error: (error as Error).message }),
+        cls: 'macrospc-error',
+      });
+    }
+  });
 }

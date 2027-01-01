@@ -45,5 +45,5 @@ export function shutdownPlugin(plugin: MacrosPlugin): void {
   // Clean up all managers through registry
   ManagerRegistry.unloadAll(plugin);
 
-  plugin.logger.debug('Plugin shutdown complete');
+  plugin.logger?.debug?.('Plugin shutdown complete');
 }

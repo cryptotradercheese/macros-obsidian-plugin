@@ -37,6 +37,8 @@ import {
   shouldUseTemplater,
 } from '../../core/templater';
 import { openCreatedFoodNote } from '../../utils/file';
+import { sanitizeFoodFileName } from '../../utils/parsing/index';
+import { isPathInFolder } from '../../utils/rename';
 import { mergeFoodNoteFile, previewFoodMergeCounts } from '../../utils/nutrition/foodNoteMerge';
 import { promptFoodConflictAction } from '../modals/FoodConflictModal';
 
@@ -65,19 +67,23 @@ export class LiveFoodSearchModal extends Modal {
   private selectedIndex = -1;
   private isSearching = false;
   private component: Component;
+  private resultsComponent: Component | null = null;
   private currentTab: SearchTab = 'all';
   private availableTabs: SearchTab[] = [];
   private currentPage = 0;
   private hasMoreResults = true;
   private isLoadingMore = false;
   private currentSearchTerm = '';
+  private effectiveSearchTerm = '';
+  private searchGeneration = 0;
+  private timers: Set<number> = new Set();
   private scrollHandler?: (event: Event) => void;
   private currentSearchAbortController: AbortController | null = null;
   private isBarcodeSearch = false; // Track if current search is from barcode
   // Cache of fetched results keyed by tab+query so re-visiting a tab is instant.
   private resultCache: Map<
     string,
-    { results: UnifiedFoodResult[]; page: number; hasMore: boolean }
+    { results: UnifiedFoodResult[]; page: number; hasMore: boolean; effectiveSearchTerm: string }
   > = new Map();
 
   // Tab elements
@@ -102,6 +108,15 @@ export class LiveFoodSearchModal extends Modal {
     this.determineAvailableTabs();
   }
 
+  private scheduleTimeout(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      this.timers.delete(id);
+      fn();
+    }, ms);
+    this.timers.add(id);
+    return id;
+  }
+
   /**
    * Enhanced tab determination with Open Food Facts support
    */
@@ -114,9 +129,12 @@ export class LiveFoodSearchModal extends Modal {
     }
 
     const settings = this.plugin.settings;
-    const hasFatSecret =
-      settings.fatSecretEnabled && settings.fatSecretApiKey && settings.fatSecretApiSecret;
-    const hasUsda = settings.usdaEnabled && settings.usdaApiKey;
+    const hasFatSecret = Boolean(
+      settings.fatSecretEnabled &&
+        settings.fatSecretApiKey?.trim() &&
+        settings.fatSecretApiSecret?.trim()
+    );
+    const hasUsda = Boolean(settings.usdaEnabled && settings.usdaApiKey?.trim());
     const hasOpenFoodFacts = settings.openFoodFactsEnabled !== false; // Default to enabled
 
     if (hasFatSecret && hasUsda && hasOpenFoodFacts) {
@@ -133,8 +151,9 @@ export class LiveFoodSearchModal extends Modal {
       ];
       this.currentTab = 'all';
     } else if (hasUsda && hasOpenFoodFacts) {
-      // USDA + Open Food Facts → show all 5 USDA categories and OpenFoodFacts tabs
+      // USDA + Open Food Facts → include All tab + all 5 USDA categories and OpenFoodFacts
       this.availableTabs = [
+        'all',
         'usda-foundation',
         'usda-legacy',
         'usda-survey',
@@ -142,9 +161,9 @@ export class LiveFoodSearchModal extends Modal {
         'usda-experimental',
         'openfoodfacts',
       ];
-      this.currentTab = 'usda-foundation';
+      this.currentTab = 'all';
     } else if (hasFatSecret && hasOpenFoodFacts) {
-      // FatSecret + Open Food Facts → show OpenFoodFacts, FatSecret, and All tabs
+      // FatSecret + Open Food Facts → show All, OpenFoodFacts, and FatSecret tabs
       this.availableTabs = ['all', 'openfoodfacts', 'fatsecret'];
       this.currentTab = 'openfoodfacts'; // Prefer OFF since it's free
     } else if (hasUsda) {
@@ -158,15 +177,11 @@ export class LiveFoodSearchModal extends Modal {
       ];
       this.currentTab = 'usda-foundation';
     } else if (hasFatSecret) {
-      // Only FatSecret → show FatSecret tab and Open Food Facts if enabled
-      this.availableTabs = hasOpenFoodFacts ? ['openfoodfacts', 'fatsecret'] : ['fatsecret'];
-      this.currentTab = hasOpenFoodFacts ? 'openfoodfacts' : 'fatsecret';
-    } else if (hasOpenFoodFacts) {
-      // Only Open Food Facts → show just Open Food Facts tab
-      this.availableTabs = ['openfoodfacts'];
-      this.currentTab = 'openfoodfacts';
+      // Only FatSecret
+      this.availableTabs = ['fatsecret'];
+      this.currentTab = 'fatsecret';
     } else {
-      // No APIs configured → fallback to Open Food Facts (free)
+      // Only Open Food Facts (or no APIs configured -> fallback to free Open Food Facts)
       this.availableTabs = ['openfoodfacts'];
       this.currentTab = 'openfoodfacts';
     }
@@ -184,8 +199,10 @@ export class LiveFoodSearchModal extends Modal {
     this.createNoResultsMessage();
 
     // Auto-focus search input with a slight delay to ensure proper rendering
-    window.setTimeout(() => {
-      this.searchInput.focus();
+    this.scheduleTimeout(() => {
+      if (this.searchInput?.isConnected) {
+        this.searchInput.focus();
+      }
     }, 50);
 
     this.component.registerDomEvent(this.searchInput, 'input', this.handleSearchInput);
@@ -193,11 +210,18 @@ export class LiveFoodSearchModal extends Modal {
   }
 
   onClose() {
-    // Clean up search timeout
+    // Invalidate any in-flight async searches
+    this.searchGeneration++;
+
+    // Clean up search timeout and all scheduled timers
     if (this.searchTimeout) {
       window.clearTimeout(this.searchTimeout);
       this.searchTimeout = null;
     }
+    for (const id of this.timers) {
+      window.clearTimeout(id);
+    }
+    this.timers.clear();
 
     // Cancel any ongoing search
     if (this.currentSearchAbortController) {
@@ -211,6 +235,11 @@ export class LiveFoodSearchModal extends Modal {
       this.scrollHandler = undefined;
     }
     clearAllIndexes();
+
+    if (this.resultsComponent) {
+      this.resultsComponent.unload();
+      this.resultsComponent = null;
+    }
 
     // Component cleanup handles all registered DOM events
     this.component.unload();
@@ -306,6 +335,7 @@ export class LiveFoodSearchModal extends Modal {
       results: this.allResults.slice(),
       page: this.currentPage,
       hasMore: this.hasMoreResults,
+      effectiveSearchTerm: this.effectiveSearchTerm || searchTerm,
     });
   }
 
@@ -313,10 +343,12 @@ export class LiveFoodSearchModal extends Modal {
     const cached = this.resultCache.get(this.getCacheKey(searchTerm));
     if (!cached || cached.results.length === 0) return false;
 
+    this.selectedIndex = -1;
     this.allResults = cached.results.slice();
     this.results = this.allResults;
     this.currentPage = cached.page;
     this.hasMoreResults = cached.hasMore;
+    this.effectiveSearchTerm = cached.effectiveSearchTerm || searchTerm;
     this.isBarcodeSearch = false;
 
     // Rebuild the Fuse index for this tab so subsequent keystrokes filter locally.
@@ -332,6 +364,19 @@ export class LiveFoodSearchModal extends Modal {
     if (tab === this.currentTab) return;
 
     this.currentTab = tab;
+    this.selectedIndex = -1;
+    this.isLoadingMore = false;
+
+    // Cancel any pending debounce timer and in-flight search so it can't overwrite this tab
+    if (this.searchTimeout) {
+      window.clearTimeout(this.searchTimeout);
+      this.searchTimeout = null;
+    }
+    if (this.currentSearchAbortController) {
+      this.currentSearchAbortController.abort();
+      this.currentSearchAbortController = null;
+    }
+    this.searchGeneration++;
 
     // Update tab visual states
     this.availableTabs.forEach((tabKey) => {
@@ -344,21 +389,29 @@ export class LiveFoodSearchModal extends Modal {
     // Re-run search with current query if there is one
     const currentQuery = this.searchInput.value.trim();
     if (currentQuery) {
-      // Cancel any in-flight search so it can't overwrite this tab's results.
-      if (this.currentSearchAbortController) {
-        this.currentSearchAbortController.abort();
-        this.currentSearchAbortController = null;
-      }
       if (this.isBarcodeSearch) {
         void this.performBarcodeSearch(currentQuery);
       } else if (!this.restoreResultsFromCache(currentQuery)) {
+        this.results = [];
+        this.allResults = [];
+        this.resultsContainer.empty();
+        this.noResultsMessage.classList.add('is-hidden');
+        this.loadingIndicator.classList.remove('is-hidden');
         void this.performSearch(currentQuery);
       }
+    } else {
+      this.results = [];
+      this.allResults = [];
+      this.resultsContainer.empty();
+      this.noResultsMessage.classList.add('is-hidden');
+      this.loadingIndicator.classList.add('is-hidden');
     }
 
     // Maintain focus on search input after tab switch
-    window.setTimeout(() => {
-      this.searchInput.focus();
+    this.scheduleTimeout(() => {
+      if (this.searchInput?.isConnected) {
+        this.searchInput.focus();
+      }
     }, 10);
   }
 
@@ -452,9 +505,11 @@ export class LiveFoodSearchModal extends Modal {
     await this.performBarcodeSearch(barcode);
 
     // Focus back on input for potential manual editing
-    window.setTimeout(() => {
-      this.searchInput.focus();
-      this.searchInput.select();
+    this.scheduleTimeout(() => {
+      if (this.searchInput?.isConnected) {
+        this.searchInput.focus();
+        this.searchInput.select();
+      }
     }, 100);
   }
 
@@ -466,6 +521,10 @@ export class LiveFoodSearchModal extends Modal {
       new Notice('Plugin context not available for barcode search');
       return;
     }
+
+    const requestGen = ++this.searchGeneration;
+    const requestTab = this.currentTab;
+    this.selectedIndex = -1;
 
     this.loadingIndicator.classList.remove('is-hidden');
     this.noResultsMessage.classList.add('is-hidden');
@@ -483,22 +542,30 @@ export class LiveFoodSearchModal extends Modal {
       const sources = {
         openFoodFacts: { enabled: settings.openFoodFactsEnabled !== false },
         usda:
-          settings.usdaEnabled && settings.usdaApiKey
-            ? { enabled: true, apiKey: settings.usdaApiKey }
+          settings.usdaEnabled && settings.usdaApiKey?.trim()
+            ? { enabled: true, apiKey: settings.usdaApiKey.trim() }
             : undefined,
       };
 
-      // Get user's locale
+      // Resolve preferred OFF language (respecting openFoodFactsLanguage setting)
       const userLocale = this.plugin.i18nManager?.getCurrentLocale() || 'en';
+      const offLanguage =
+        settings.openFoodFactsLanguage === 'auto' ? userLocale : settings.openFoodFactsLanguage;
 
       // Search by barcode
-      const barcodeResults = await searchByBarcode(this.app, barcode, sources, userLocale);
+      const barcodeResults = await searchByBarcode(this.app, barcode, sources, offLanguage);
+
+      // Discard stale response if user changed query, switched tabs, or closed modal
+      if (requestGen !== this.searchGeneration || requestTab !== this.currentTab) {
+        return;
+      }
 
       // Properly set the results
       this.allResults = barcodeResults;
       this.results = barcodeResults;
       this.hasMoreResults = false; // Barcode search is typically exact match
-      this.currentSearchTerm = barcode; // Set current search term
+      this.currentSearchTerm = barcode;
+      this.effectiveSearchTerm = barcode;
 
       this.loadingIndicator.classList.add('is-hidden');
 
@@ -513,19 +580,15 @@ export class LiveFoodSearchModal extends Modal {
           t('barcode.scanner.foundResults', { count: barcodeResults.length, code: barcode })
         );
       } else {
-        // If no barcode results, show no results message
+        // Keep the barcode in the input so the user can verify/edit it; only exit barcode mode
+        this.isBarcodeSearch = false;
         this.noResultsMessage.textContent = t('barcode.scanner.noResults', { code: barcode });
         this.noResultsMessage.classList.remove('is-hidden');
-
-        // Clear search input and reset for text search after a delay
-        window.setTimeout(() => {
-          this.searchInput.value = '';
-          this.isBarcodeSearch = false;
-          this.searchInput.placeholder = t('food.search.placeholder');
-          this.searchInput.focus();
-        }, 2000);
       }
     } catch (error) {
+      if (requestGen !== this.searchGeneration || requestTab !== this.currentTab) {
+        return;
+      }
       this.plugin.logger.error('Barcode search error:', error);
       this.loadingIndicator.classList.add('is-hidden');
       new Notice(t('barcode.errors.apiError', { error: (error as Error).message }));
@@ -535,7 +598,9 @@ export class LiveFoodSearchModal extends Modal {
       this.noResultsMessage.textContent = `Barcode search failed: ${(error as Error).message}`;
       this.noResultsMessage.classList.remove('is-hidden');
     } finally {
-      this.isSearching = false;
+      if (requestGen === this.searchGeneration) {
+        this.isSearching = false;
+      }
     }
   }
 
@@ -622,7 +687,11 @@ export class LiveFoodSearchModal extends Modal {
       this.selectedIndex = (this.selectedIndex - 1 + this.results.length) % this.results.length;
       this.highlightSelectedResult();
       this.scrollToSelectedResult();
-    } else if (event.key === 'Enter' && this.selectedIndex >= 0) {
+    } else if (
+      event.key === 'Enter' &&
+      this.selectedIndex >= 0 &&
+      this.selectedIndex < this.results.length
+    ) {
       event.preventDefault();
       void this.handleFoodSelection(this.results[this.selectedIndex]);
     }
@@ -649,16 +718,18 @@ export class LiveFoodSearchModal extends Modal {
    * Enhanced search with Fuse.js integration and fallback variants
    */
   async performSearch(searchTerm: string) {
-    // Create new abort controller for this search
+    // Create new abort controller & generation token for this search
+    if (this.currentSearchAbortController) {
+      this.currentSearchAbortController.abort();
+    }
     this.currentSearchAbortController = new AbortController();
     const searchAbortSignal = this.currentSearchAbortController.signal;
+    const requestGen = ++this.searchGeneration;
+    const requestTab = this.currentTab;
+    this.selectedIndex = -1;
 
     // Store the search term at the start of the request
     const requestSearchTerm = searchTerm;
-
-    if (this.isSearching) {
-      // If already searching, the abort controller above will cancel the previous request
-    }
 
     this.isSearching = true;
 
@@ -668,7 +739,7 @@ export class LiveFoodSearchModal extends Modal {
       }
 
       // Check if search was aborted before making the request
-      if (searchAbortSignal.aborted) {
+      if (searchAbortSignal.aborted || requestGen !== this.searchGeneration) {
         return;
       }
 
@@ -690,9 +761,10 @@ export class LiveFoodSearchModal extends Modal {
       this.allResults = [];
 
       let newResults: UnifiedFoodResult[] = [];
+      let effectiveTerm = requestSearchTerm;
 
       // Check if search was aborted before processing results
-      if (searchAbortSignal.aborted) {
+      if (searchAbortSignal.aborted || requestGen !== this.searchGeneration) {
         return;
       }
 
@@ -706,28 +778,35 @@ export class LiveFoodSearchModal extends Modal {
         const variants = generateSearchVariants(requestSearchTerm);
 
         for (const variant of variants) {
-          if (searchAbortSignal.aborted) return;
+          if (searchAbortSignal.aborted || requestGen !== this.searchGeneration) return;
 
           const variantResults = await this.performApiSearch(variant, settings, searchAbortSignal);
 
           if (variantResults.length > 0) {
             newResults = variantResults;
+            effectiveTerm = variant;
             break;
           }
         }
       }
 
-      // Final validation before showing results
+      // Final validation before showing results (tab + query + generation)
       const finalInputValue = this.searchInput.value.trim();
-      if (finalInputValue !== requestSearchTerm || searchAbortSignal.aborted) {
+      if (
+        finalInputValue !== requestSearchTerm ||
+        searchAbortSignal.aborted ||
+        requestGen !== this.searchGeneration ||
+        requestTab !== this.currentTab
+      ) {
         this.plugin.logger.debug(
-          `Search results discarded: input changed from "${requestSearchTerm}" to "${finalInputValue}" or search was aborted`
+          `Search results discarded: input/tab changed or search was aborted`
         );
         return;
       }
 
       this.allResults = newResults;
       this.results = newResults;
+      this.effectiveSearchTerm = effectiveTerm;
       this.hasMoreResults = !isIdQuery && newResults.length > 0;
 
       // Build Fuse index for the results
@@ -741,12 +820,18 @@ export class LiveFoodSearchModal extends Modal {
       this.storeResultsInCache(requestSearchTerm);
 
       // Ensure search input maintains focus after results are rendered
-      window.setTimeout(() => {
-        this.searchInput.focus();
+      this.scheduleTimeout(() => {
+        if (this.searchInput?.isConnected) {
+          this.searchInput.focus();
+        }
       }, 10);
     } catch (error) {
-      // Don't show error if search was aborted
-      if (searchAbortSignal.aborted) {
+      // Don't show error if search was aborted or superseded
+      if (
+        searchAbortSignal.aborted ||
+        requestGen !== this.searchGeneration ||
+        requestTab !== this.currentTab
+      ) {
         return;
       }
 
@@ -756,7 +841,9 @@ export class LiveFoodSearchModal extends Modal {
       this.loadingIndicator.classList.add('is-hidden');
       new Notice(t('food.search.error.fetchFailed'));
     } finally {
-      this.isSearching = false;
+      if (requestGen === this.searchGeneration) {
+        this.isSearching = false;
+      }
       // Clear the abort controller if this search completed normally
       if (
         this.currentSearchAbortController &&
@@ -836,7 +923,7 @@ export class LiveFoodSearchModal extends Modal {
             usda: undefined, // Don't search USDA for barcodes when on OFF tab
           };
 
-          newResults = await searchByBarcode(this.app, cleanQuery, sources, userLocale);
+          newResults = await searchByBarcode(this.app, cleanQuery, sources, offLanguage);
         } else {
           // Import and use Open Food Facts search
           const { searchOpenFoodFacts } = await import('../../core/openFoodFacts');
@@ -1053,9 +1140,17 @@ export class LiveFoodSearchModal extends Modal {
   }
 
   renderResults(searchTerm: string) {
+    // Unload previous render's DOM listeners so repeated renders never accumulate
+    if (this.resultsComponent) {
+      this.resultsComponent.unload();
+    }
+    this.resultsComponent = new Component();
+    this.resultsComponent.load();
+
     this.resultsContainer.empty();
 
     if (this.results.length === 0) {
+      this.noResultsMessage.textContent = t('food.search.noResults');
       this.noResultsMessage.classList.remove('is-hidden');
       return;
     }
@@ -1222,11 +1317,11 @@ export class LiveFoodSearchModal extends Modal {
         foodDiv.addClass('highlighted-result');
       }
 
-      this.component.registerDomEvent(foodDiv, 'click', () => {
+      this.resultsComponent.registerDomEvent(foodDiv, 'click', () => {
         void this.handleFoodSelection(food);
       });
 
-      this.component.registerDomEvent(foodDiv, 'mouseenter', () => {
+      this.resultsComponent.registerDomEvent(foodDiv, 'mouseenter', () => {
         this.selectedIndex = index;
         this.highlightSelectedResult();
       });
@@ -1316,7 +1411,6 @@ export class LiveFoodSearchModal extends Modal {
               );
             }
 
-            food.name = fileName;
             this.plugin.dataManager.invalidateFileCache();
             this.plugin.refreshMacrosTables?.();
             this.close();
@@ -1361,42 +1455,51 @@ export class LiveFoodSearchModal extends Modal {
     modal.open();
   }
 
-  // Proper file existence check with normalization
+  // Proper file existence check with normalization and case-insensitive fallback
   private async checkFileExists(
     fileName: string
   ): Promise<{ exists: boolean; file?: TFile; path?: string }> {
     if (!this.plugin) return { exists: false };
 
     try {
-      // Use the SAME sanitization logic as DataManager
       const safeFileName = this.sanitizeFileName(fileName);
-
       const folder = normalizePath(this.plugin.settings.storageFolder);
       const filePath = normalizePath(`${folder}/${safeFileName}.md`);
 
-      // Use proper Obsidian API to check file existence
-      const existingFile = this.app.vault.getAbstractFileByPath(filePath);
+      const exactFile = this.app.vault.getAbstractFileByPath(filePath);
+      if (exactFile instanceof TFile) {
+        this.plugin.logger.debug(`File existence check: ${safeFileName}.md -> true`);
+        return { exists: true, file: exactFile, path: exactFile.path };
+      }
 
-      // Ensure it's actually a file, not a folder
-      const exists = existingFile instanceof TFile;
+      // Case-insensitive match inside storageFolder to avoid collisions on case-insensitive FS
+      const targetLower = safeFileName.toLowerCase();
+      const ciFile = this.app.vault
+        .getMarkdownFiles()
+        .find(
+          (f) =>
+            isPathInFolder(f.path, folder) &&
+            f.parent?.path === (folder === '/' ? '' : folder) &&
+            f.basename.toLowerCase() === targetLower
+        );
+      if (ciFile) {
+        this.plugin.logger.debug(
+          `File existence check (case-insensitive): ${safeFileName}.md -> ${ciFile.path}`
+        );
+        return { exists: true, file: ciFile, path: ciFile.path };
+      }
 
-      this.plugin.logger.debug(`File existence check: ${safeFileName}.md -> ${exists}`);
-
-      return { exists, file: exists ? existingFile : undefined, path: filePath };
+      this.plugin.logger.debug(`File existence check: ${safeFileName}.md -> false`);
+      return { exists: false, path: filePath };
     } catch (error) {
       this.plugin.logger.error('Error checking file existence:', error);
       return { exists: false };
     }
   }
 
-  // Helper to sanitize filename - MUST match DataManager.createSafeFileName()
+  // Helper to sanitize filename - shared with DataManager & ManualFoodEntryModal
   private sanitizeFileName(fileName: string): string {
-    return fileName
-      .replace(/[<>:"/\\|?*]/g, '') // Remove invalid filename characters
-      .replace(/\s+/g, ' ') // Normalize spaces
-      .replace(/^\s+|\s+$/g, '') // Trim whitespace
-      .substring(0, 100) // Limit length
-      .replace(/\.$/, ''); // Remove trailing period if present
+    return sanitizeFoodFileName(fileName);
   }
 
   private async buildFoodNotePayload(
@@ -1416,6 +1519,7 @@ export class LiveFoodSearchModal extends Modal {
     // Extract nutrition data from the food result; keep undefined when not reported
     // by the source API (never fabricate values or default missing fields to 0).
     let calories: number | undefined;
+    let kj: number | undefined;
     let protein: number | undefined;
     let fat: number | undefined;
     let carbs: number | undefined;
@@ -1431,6 +1535,7 @@ export class LiveFoodSearchModal extends Modal {
 
     if (food.source === 'openfoodfacts') {
       calories = readNum(food.calories) ?? readNum(rawObj?.calories);
+      kj = readNum(food.kj) ?? readNum(rawObj?.kj);
       protein = readNum(food.protein) ?? readNum(rawObj?.protein);
       fat = readNum(food.fat) ?? readNum(rawObj?.fat);
       carbs = readNum(food.carbs) ?? readNum(rawObj?.carbs);
@@ -1441,16 +1546,19 @@ export class LiveFoodSearchModal extends Modal {
       food.source === 'usda' &&
       (rawObj ||
         food.calories !== undefined ||
+        food.kj !== undefined ||
         food.protein !== undefined ||
         food.fat !== undefined ||
         food.carbs !== undefined)
     ) {
       calories = readNum(food.calories) ?? readNum(rawObj?.calories);
+      kj = readNum(food.kj) ?? readNum(rawObj?.kj);
       protein = readNum(food.protein) ?? readNum(rawObj?.protein);
       fat = readNum(food.fat) ?? readNum(rawObj?.fat);
       carbs = readNum(food.carbs) ?? readNum(rawObj?.carbs);
     } else {
       calories = readNum(food.calories);
+      kj = readNum(food.kj);
       protein = readNum(food.protein);
       fat = readNum(food.fat);
       carbs = readNum(food.carbs);
@@ -1463,15 +1571,20 @@ export class LiveFoodSearchModal extends Modal {
         carbs === undefined &&
         food.description
       ) {
-        const caloriesMatch = food.description.match(/Calories:\s*(\d+(?:\.\d+)?)kcal/i);
-        const proteinMatch = food.description.match(/Protein:\s*(\d+(?:\.\d+)?)g/i);
-        const fatMatch = food.description.match(/Fat:\s*(\d+(?:\.\d+)?)g/i);
-        const carbsMatch = food.description.match(/Carbs:\s*(\d+(?:\.\d+)?)g/i);
+        const caloriesMatch = food.description.match(/Calories:\s*([\d,]+(?:\.\d+)?)kcal/i);
+        const proteinMatch = food.description.match(/Protein:\s*([\d,]+(?:\.\d+)?)g/i);
+        const fatMatch = food.description.match(/Fat:\s*([\d,]+(?:\.\d+)?)g/i);
+        const carbsMatch = food.description.match(/Carbs:\s*([\d,]+(?:\.\d+)?)g/i);
 
-        calories = caloriesMatch ? parseFloat(caloriesMatch[1]) : undefined;
-        protein = proteinMatch ? parseFloat(proteinMatch[1]) : undefined;
-        fat = fatMatch ? parseFloat(fatMatch[1]) : undefined;
-        carbs = carbsMatch ? parseFloat(carbsMatch[1]) : undefined;
+        const parseMatch = (m: RegExpMatchArray | null): number | undefined => {
+          if (!m) return undefined;
+          const n = parseFloat(m[1].replace(/,/g, ''));
+          return Number.isFinite(n) ? n : undefined;
+        };
+        calories = parseMatch(caloriesMatch);
+        protein = parseMatch(proteinMatch);
+        fat = parseMatch(fatMatch);
+        carbs = parseMatch(carbsMatch);
       }
     }
 
@@ -1481,6 +1594,7 @@ export class LiveFoodSearchModal extends Modal {
     if (sourceServingGrams > 0 && sourceServingGrams !== 100) {
       const scaleTo100g = 100 / sourceServingGrams;
       if (calories !== undefined) calories = Math.round(calories * scaleTo100g * 10) / 10;
+      if (kj !== undefined) kj = Math.round(kj * scaleTo100g * 10) / 10;
       if (protein !== undefined) protein = Math.round(protein * scaleTo100g * 100) / 100;
       if (fat !== undefined) fat = Math.round(fat * scaleTo100g * 100) / 100;
       if (carbs !== undefined) carbs = Math.round(carbs * scaleTo100g * 100) / 100;
@@ -1488,14 +1602,15 @@ export class LiveFoodSearchModal extends Modal {
     const servingSize = 100;
 
     // Resolve micronutrients for this food. USDA and Open Food Facts attach
-    // canonical per-100g data to the search result; FatSecret only exposes it
-    // via a detail lookup, so fetch it on demand here.
+    // canonical per-100g data to the search result; FatSecret text search only
+    // exposes it via a detail lookup, whereas ID search already populated food.micronutrients.
     let micronutrients: Record<string, number> = {};
+    const hasPrepopulatedMicros = food.micronutrients !== undefined;
     if (food.micronutrients && typeof food.micronutrients === 'object') {
       micronutrients = { ...food.micronutrients };
     }
     if (
-      Object.keys(micronutrients).length === 0 &&
+      !hasPrepopulatedMicros &&
       food.source === 'fatsecret' &&
       food.raw &&
       typeof food.raw === 'object'
@@ -1531,17 +1646,41 @@ export class LiveFoodSearchModal extends Modal {
     mergeOptionalMicro('salt', salt);
 
     // Create the markdown content
-    const fdcId =
+    const rawFdcVal =
       food.source === 'usda' && food.raw && typeof food.raw === 'object' && 'fdcId' in food.raw
-        ? String((food.raw as Record<string, string>).fdcId)
+        ? (food.raw as Record<string, unknown>).fdcId
+        : undefined;
+    const rawFdcId =
+      typeof rawFdcVal === 'string' || typeof rawFdcVal === 'number'
+        ? String(rawFdcVal).trim()
         : '';
-    const offCode =
+    const fdcId =
+      food.source === 'usda'
+        ? rawFdcId ||
+          String(food.id || '')
+            .replace(/^usda_/i, '')
+            .trim()
+        : '';
+
+    const rawOffVal =
       food.source === 'openfoodfacts' &&
       food.raw &&
       typeof food.raw === 'object' &&
       'code' in food.raw
-        ? String((food.raw as Record<string, string>).code)
+        ? (food.raw as Record<string, unknown>).code
+        : undefined;
+    const rawOffCode =
+      typeof rawOffVal === 'string' || typeof rawOffVal === 'number'
+        ? String(rawOffVal).trim()
         : '';
+    const offCode =
+      food.source === 'openfoodfacts'
+        ? rawOffCode ||
+          String(food.id || '')
+            .replace(/^off_/i, '')
+            .trim()
+        : '';
+
     const resolvedSourceUrl =
       food.sourceUrl ||
       (food.source === 'usda' && fdcId
@@ -1566,15 +1705,16 @@ export class LiveFoodSearchModal extends Modal {
       val !== undefined && Number.isFinite(val) ? ` ${val}${unit}` : '';
 
     let frontmatter = `---
-calories:${formatYamlMacro(calories)}
+calories:${formatYamlMacro(calories)}${kj !== undefined ? `\nkj: ${kj}` : ''}
 protein:${formatYamlMacro(protein)}
 fat:${formatYamlMacro(fat)}
 carbs:${formatYamlMacro(carbs)}${defaultServing && defaultServing !== servingSize ? `\ndefault_serving_size: ${defaultServing}g` : ''}
-source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${resolvedSourceUrl}` : ''}`;
+source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${JSON.stringify(resolvedSourceUrl)}` : ''}`;
 
     // Track emitted frontmatter keys to prevent duplicate YAML keys
     const emittedKeys = new Set<string>([
       'calories',
+      'kj',
       'protein',
       'fat',
       'carbs',
@@ -1583,19 +1723,34 @@ source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${resolvedSourceUrl}`
       'source_url',
     ]);
 
-    // Add source-specific metadata (YAML-escaped)
+    // Add source-specific metadata (YAML-escaped, omitting empty values)
     if (food.source === 'usda') {
-      frontmatter += `\nfdc_id: ${fdcId}\ndata_type: ${JSON.stringify(food.dataType || '')}`;
+      if (fdcId) frontmatter += `\nfdc_id: ${fdcId}`;
+      if (food.dataType) frontmatter += `\ndata_type: ${JSON.stringify(food.dataType)}`;
+      if (food.isFoundation) frontmatter += `\nfoundation_food: true`;
     } else if (food.source === 'openfoodfacts') {
-      frontmatter += `\noff_code: ${JSON.stringify(offCode)}`;
+      if (offCode) frontmatter += `\noff_code: ${JSON.stringify(offCode)}`;
     }
 
     if (food.brandName) frontmatter += `\nbrand: ${JSON.stringify(food.brandName)}`;
+    if (food.categories) frontmatter += `\ncategories: ${JSON.stringify(food.categories)}`;
     if (food.ingredients) frontmatter += `\ningredients: ${JSON.stringify(food.ingredients)}`;
     if (food.nutritionGrade)
       frontmatter += `\nnutrition_grade: ${JSON.stringify(food.nutritionGrade)}`;
-    if (food.novaGroup) frontmatter += `\nnova_group: ${food.novaGroup}`;
+    if (
+      typeof food.novaGroup === 'number' &&
+      Number.isInteger(food.novaGroup) &&
+      food.novaGroup >= 1 &&
+      food.novaGroup <= 4
+    ) {
+      frontmatter += `\nnova_group: ${food.novaGroup}`;
+    }
+    if (food.ecoscore) frontmatter += `\necoscore: ${JSON.stringify(food.ecoscore)}`;
     if (food.dataQuality) frontmatter += `\ndata_quality: ${JSON.stringify(food.dataQuality)}`;
+    if (typeof food.completeness === 'number' && Number.isFinite(food.completeness)) {
+      frontmatter += `\ncompleteness: ${food.completeness}`;
+    }
+    if (food.imageUrl) frontmatter += `\nimage_url: ${JSON.stringify(food.imageUrl)}`;
 
     // Add micronutrient keys in grams (read back by extractMicronutrients()).
     // Preserve explicit 0 reported by the API; only skip absent/non-finite keys.
@@ -1650,7 +1805,12 @@ ${food.description}
     if (food.brandName) frontmatter += `\n**Brand:** ${food.brandName}`;
     if (food.nutritionGrade)
       frontmatter += `\n**Nutrition Grade:** ${food.nutritionGrade.toUpperCase()} (Nutri-Score)`;
-    if (food.novaGroup) {
+    if (
+      typeof food.novaGroup === 'number' &&
+      Number.isInteger(food.novaGroup) &&
+      food.novaGroup >= 1 &&
+      food.novaGroup <= 4
+    ) {
       const novaLabels = [
         '',
         'Unprocessed or minimally processed',
@@ -1680,6 +1840,7 @@ ${food.description}
       source: food.source,
       sourceUrl: resolvedSourceUrl || undefined,
       calories,
+      kj,
       protein,
       fat,
       carbs,
@@ -1750,11 +1911,9 @@ ${food.description}
       }
       new Notice(successMessage);
 
-      // Update the food object with the saved file name
-      food.name = fileName;
-
-      // Invalidate cache to make new file immediately available
+      // Invalidate cache & refresh open macro tables so newly saved foods appear immediately
       this.plugin.dataManager.invalidateFileCache();
+      this.plugin.refreshMacrosTables?.();
       return createdFile;
     } catch (error) {
       if ((error as Error).message?.includes('already exists')) {
@@ -1792,17 +1951,28 @@ ${food.description}
   };
 
   private async loadMoreResults(searchTerm: string): Promise<void> {
-    if (this.isLoadingMore || !this.hasMoreResults || !this.plugin || this.isBarcodeSearch) return;
+    if (
+      this.isLoadingMore ||
+      !this.hasMoreResults ||
+      !this.plugin ||
+      this.isBarcodeSearch ||
+      isNumericFoodId(searchTerm)
+    ) {
+      return;
+    }
+
+    const requestGen = this.searchGeneration;
+    const requestTab = this.currentTab;
+    const nextPage = this.currentPage + 1;
+    const queryTerm = this.effectiveSearchTerm || searchTerm;
 
     this.isLoadingMore = true;
-    this.currentPage++;
 
     try {
       const settings = this.plugin.settings;
       let newResults: UnifiedFoodResult[] = [];
 
-      if (this.currentTab === 'openfoodfacts') {
-        // Load more Open Food Facts results
+      if (requestTab === 'openfoodfacts') {
         if (settings.openFoodFactsEnabled !== false) {
           const userLocale = this.plugin.i18nManager?.getCurrentLocale() || 'en';
           const offLanguage =
@@ -1811,104 +1981,115 @@ ${food.description}
           const { searchOpenFoodFacts } = await import('../../core/openFoodFacts');
           const offResults = await searchOpenFoodFacts(
             this.app,
-            searchTerm,
-            this.currentPage,
+            queryTerm,
+            nextPage,
             this.maxResults,
             offLanguage
           );
 
           newResults = offResults.map(offResultToUnified);
+          if (settings.openFoodFactsDataQualityFilter !== 'all') {
+            newResults = newResults.filter((result) => {
+              if (settings.openFoodFactsDataQualityFilter === 'high') {
+                return result.dataQuality === 'high';
+              } else if (settings.openFoodFactsDataQualityFilter === 'medium') {
+                return result.dataQuality === 'high' || result.dataQuality === 'medium';
+              }
+              return true;
+            });
+          }
         }
-      } else if (this.currentTab === 'usda-foundation') {
+      } else if (requestTab === 'usda-foundation') {
         // Foundation foods don't typically support pagination well, disable
         this.hasMoreResults = false;
         return;
-      } else if (this.currentTab === 'usda-branded') {
-        // Load more branded results
-        if (settings.usdaEnabled && settings.usdaApiKey) {
+      } else if (requestTab === 'usda-branded') {
+        if (settings.usdaEnabled && settings.usdaApiKey?.trim()) {
           const usdaResults = await searchFoods(
             this.app,
-            searchTerm,
-            this.currentPage,
+            queryTerm,
+            nextPage,
             this.maxResults,
-            settings.usdaApiKey,
+            settings.usdaApiKey.trim(),
             ['Branded']
           );
           newResults = usdaResults.filter((item) => item.isBranded).map(usdaResultToUnified);
         }
-      } else if (this.currentTab === 'usda-legacy') {
-        // Load more legacy results
-        if (settings.usdaEnabled && settings.usdaApiKey) {
+      } else if (requestTab === 'usda-legacy') {
+        if (settings.usdaEnabled && settings.usdaApiKey?.trim()) {
           const usdaResults = await searchFoods(
             this.app,
-            searchTerm,
-            this.currentPage,
+            queryTerm,
+            nextPage,
             this.maxResults,
-            settings.usdaApiKey,
+            settings.usdaApiKey.trim(),
             ['SR Legacy']
           );
           newResults = usdaResults.filter((item) => item.isSrLegacy).map(usdaResultToUnified);
         }
-      } else if (this.currentTab === 'usda-survey') {
-        // Load more Survey (FNDDS) results
-        if (settings.usdaEnabled && settings.usdaApiKey) {
+      } else if (requestTab === 'usda-survey') {
+        if (settings.usdaEnabled && settings.usdaApiKey?.trim()) {
           const usdaResults = await searchFoods(
             this.app,
-            searchTerm,
-            this.currentPage,
+            queryTerm,
+            nextPage,
             this.maxResults,
-            settings.usdaApiKey,
+            settings.usdaApiKey.trim(),
             ['Survey (FNDDS)']
           );
           newResults = usdaResults.filter((item) => item.isSurvey).map(usdaResultToUnified);
         }
-      } else if (this.currentTab === 'usda-experimental') {
-        // Load more Experimental results
-        if (settings.usdaEnabled && settings.usdaApiKey) {
+      } else if (requestTab === 'usda-experimental') {
+        if (settings.usdaEnabled && settings.usdaApiKey?.trim()) {
           const usdaResults = await searchFoods(
             this.app,
-            searchTerm,
-            this.currentPage,
+            queryTerm,
+            nextPage,
             this.maxResults,
-            settings.usdaApiKey,
+            settings.usdaApiKey.trim(),
             ['Experimental']
           );
           newResults = usdaResults.filter((item) => item.isExperimental).map(usdaResultToUnified);
         }
-      } else if (this.currentTab === 'fatsecret') {
-        // Load more FatSecret results ONLY
-        if (settings.fatSecretEnabled && settings.fatSecretApiKey && settings.fatSecretApiSecret) {
-          // Import FatSecret search function directly
+      } else if (requestTab === 'fatsecret') {
+        if (
+          settings.fatSecretEnabled &&
+          settings.fatSecretApiKey?.trim() &&
+          settings.fatSecretApiSecret?.trim()
+        ) {
           const { searchFatSecret } = await import('../../core/search');
 
           newResults = await searchFatSecret(
             this.app,
-            searchTerm,
-            this.currentPage,
+            queryTerm,
+            nextPage,
             this.maxResults,
-            settings.fatSecretApiKey,
-            settings.fatSecretApiSecret
+            settings.fatSecretApiKey.trim(),
+            settings.fatSecretApiSecret.trim()
           );
         }
-      } else if (this.currentTab === 'all') {
-        // Load more from all sources
+      } else if (requestTab === 'all') {
         const sources: {
           fatSecret?: { enabled: boolean; apiKey: string; apiSecret: string };
           usda?: { enabled: boolean; apiKey: string };
           openFoodFacts?: { enabled: boolean };
         } = {};
 
-        if (settings.fatSecretEnabled && settings.fatSecretApiKey && settings.fatSecretApiSecret) {
+        if (
+          settings.fatSecretEnabled &&
+          settings.fatSecretApiKey?.trim() &&
+          settings.fatSecretApiSecret?.trim()
+        ) {
           sources.fatSecret = {
             enabled: true,
-            apiKey: settings.fatSecretApiKey,
-            apiSecret: settings.fatSecretApiSecret,
+            apiKey: settings.fatSecretApiKey.trim(),
+            apiSecret: settings.fatSecretApiSecret.trim(),
           };
         }
-        if (settings.usdaEnabled && settings.usdaApiKey) {
+        if (settings.usdaEnabled && settings.usdaApiKey?.trim()) {
           sources.usda = {
             enabled: true,
-            apiKey: settings.usdaApiKey,
+            apiKey: settings.usdaApiKey.trim(),
           };
         }
         if (settings.openFoodFactsEnabled !== false) {
@@ -1923,15 +2104,33 @@ ${food.description}
 
         newResults = await searchAllSources(
           this.app,
-          searchTerm,
-          this.currentPage,
+          queryTerm,
+          nextPage,
           this.maxResults,
           sources,
           offLanguage
         );
+
+        if (settings.openFoodFactsDataQualityFilter !== 'all') {
+          newResults = newResults.filter((result) => {
+            if (result.source !== 'openfoodfacts') return true;
+            if (settings.openFoodFactsDataQualityFilter === 'high') {
+              return result.dataQuality === 'high';
+            } else if (settings.openFoodFactsDataQualityFilter === 'medium') {
+              return result.dataQuality === 'high' || result.dataQuality === 'medium';
+            }
+            return true;
+          });
+        }
+      }
+
+      // Guard against tab switch, new search, or modal close while loading more
+      if (requestGen !== this.searchGeneration || requestTab !== this.currentTab) {
+        return;
       }
 
       if (newResults.length > 0) {
+        this.currentPage = nextPage;
         // Filter out duplicates based on ID
         const existingIds = new Set(this.allResults.map((r) => r.id));
         const uniqueNewResults = newResults.filter((r) => !existingIds.has(r.id));
@@ -1939,7 +2138,7 @@ ${food.description}
         if (uniqueNewResults.length > 0) {
           this.allResults.push(...uniqueNewResults);
           this.results = this.allResults;
-          this.hasMoreResults = newResults.length > 0;
+          this.hasMoreResults = true;
 
           // Update Fuse index with new results
           const allFoodDocs: FoodDoc[] = this.allResults.map(unifiedResultToFoodDoc);
@@ -1949,16 +2148,19 @@ ${food.description}
           this.renderResults(searchTerm);
           this.storeResultsInCache(searchTerm);
         } else {
-          // No new unique results, stop pagination
           this.hasMoreResults = false;
         }
       } else {
         this.hasMoreResults = false;
       }
     } catch {
-      this.hasMoreResults = false;
+      if (requestGen === this.searchGeneration && requestTab === this.currentTab) {
+        this.hasMoreResults = false;
+      }
     } finally {
-      this.isLoadingMore = false;
+      if (requestGen === this.searchGeneration && requestTab === this.currentTab) {
+        this.isLoadingMore = false;
+      }
     }
   }
 }
@@ -2033,7 +2235,7 @@ class FileNameModal extends Modal {
       cls: 'mod-text',
       value: this.originalServingSize.toString(),
       attr: {
-        min: '1',
+        min: '0.1',
         step: '0.1',
         placeholder: this.originalServingSize.toString(),
       },
@@ -2104,11 +2306,14 @@ class FileNameModal extends Modal {
       return;
     }
 
-    // Validate optional serving size (empty -> fall back to originalServingSize)
-    let defaultServing: number | undefined = undefined;
+    // Validate optional serving size (empty -> fall back to originalServingSize when non-100g)
+    let defaultServing: number | undefined =
+      this.originalServingSize > 0 && this.originalServingSize !== 100
+        ? this.originalServingSize
+        : undefined;
     if (defaultServingStr !== '') {
       const parsed = parseFloat(defaultServingStr);
-      if (isNaN(parsed) || parsed <= 0) {
+      if (!Number.isFinite(parsed) || parsed <= 0) {
         new Notice('Please enter a valid serving size greater than 0.');
         this.defaultServingInput.focus();
         return;

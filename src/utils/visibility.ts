@@ -30,6 +30,10 @@ export function drawWhenVisible(el: HTMLElement, draw: () => void): () => void {
     return () => {};
   }
 
+  const viewWin = el.ownerDocument?.defaultView || window;
+  const IO = viewWin.IntersectionObserver;
+  const RO = viewWin.ResizeObserver;
+
   let disposed = false;
   let observer: IntersectionObserver | null = null;
   let resizeObserver: ResizeObserver | null = null;
@@ -42,8 +46,8 @@ export function drawWhenVisible(el: HTMLElement, draw: () => void): () => void {
     resizeObserver = null;
   };
 
-  if (typeof IntersectionObserver !== 'undefined') {
-    observer = new IntersectionObserver((entries) => {
+  if (typeof IO !== 'undefined') {
+    observer = new IO((entries) => {
       if (disposed) return;
       for (const entry of entries) {
         if (entry.isIntersecting && hasLayoutWidth()) {
@@ -56,8 +60,8 @@ export function drawWhenVisible(el: HTMLElement, draw: () => void): () => void {
     observer.observe(el);
   }
 
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
+  if (typeof RO !== 'undefined') {
+    resizeObserver = new RO(() => {
       if (disposed) return;
       if (isInViewportNow()) {
         cleanup();

@@ -1,5 +1,6 @@
 import { App, TFile } from 'obsidian';
-import { parseGrams } from '../parsing';
+import { parseMacroFoodLine, parseStrictServingGrams } from '../parsing';
+import { kjToKcal } from '../energyUtils';
 import { MICRONUTRIENTS } from './micronutrients';
 import {
   PropertyAliasDef,
@@ -40,6 +41,41 @@ export interface MacroRow {
   macroLine: string;
 }
 
+function parseNonNegativeMacro(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    const match = trimmed.match(/^(\d+(?:\.\d+)?|\.\d+)/);
+    if (!match) return 0;
+    const n = parseFloat(match[1]);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  }
+  return 0;
+}
+
+function parseCaloriesInKcal(calRaw: unknown, kjRaw: unknown): number {
+  if (typeof calRaw === 'number') {
+    if (Number.isFinite(calRaw) && calRaw >= 0) return calRaw;
+  } else if (typeof calRaw === 'string') {
+    const trimmed = calRaw.trim();
+    const match = trimmed.match(/^(\d+(?:\.\d+)?|\.\d+)\s*(kj|kcal|cal)?$/i);
+    if (match) {
+      const n = parseFloat(match[1]);
+      if (Number.isFinite(n) && n >= 0) {
+        return match[2]?.toLowerCase() === 'kj' ? kjToKcal(n) : n;
+      }
+    }
+  }
+  // Fall back to `kj` frontmatter property if `calories` is absent
+  if (kjRaw !== undefined && kjRaw !== null) {
+    const kjVal = parseNonNegativeMacro(kjRaw);
+    if (kjVal > 0) return kjToKcal(kjVal);
+  }
+  return 0;
+}
+
 /**
  * Process nutritional data from a food file
  * @param app Obsidian app instance
@@ -69,32 +105,44 @@ export function processNutritionalData(
   if (!storedServing) {
     const hasFoodKey =
       hasFrontmatterProperty(fm, 'calories', propertyAliases) ||
+      hasFrontmatterProperty(fm, 'kj', propertyAliases) ||
       hasFrontmatterProperty(fm, 'protein', propertyAliases) ||
       hasFrontmatterProperty(fm, 'fat', propertyAliases) ||
       hasFrontmatterProperty(fm, 'carbs', propertyAliases);
     if (!hasFoodKey) return null;
     storedServingGrams = 100;
   } else {
-    const isPlainNumber = /^\d+(?:\.\d+)?$/.test(storedServing);
-    const isGramString = /\d+(?:\.\d+)?\s*g\b/i.test(storedServing);
-    if (!isPlainNumber && !isGramString) return null;
-    storedServingGrams = parseGrams(storedServing);
-    if (isNaN(storedServingGrams) || storedServingGrams <= 0) return null;
+    const parsedServing = parseStrictServingGrams(storedServing);
+    if (parsedServing === null) return null;
+    storedServingGrams = parsedServing;
   }
 
-  const quantity =
-    specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;
+  if (specifiedQuantity != null && (!Number.isFinite(specifiedQuantity) || specifiedQuantity < 0)) {
+    return null;
+  }
+
+  let defaultQuantity = storedServingGrams;
+  if (specifiedQuantity == null) {
+    const defSv = resolveFrontmatterValue(fm, 'default_serving_size', propertyAliases);
+    const parsedDef = parseStrictServingGrams(defSv);
+    if (parsedDef !== null) {
+      defaultQuantity = parsedDef;
+    }
+  }
+
+  const quantity = specifiedQuantity != null ? specifiedQuantity : defaultQuantity;
   const scale = quantity / storedServingGrams;
 
   const calRaw = resolveFrontmatterValue(fm, 'calories', propertyAliases);
+  const kjRaw = resolveFrontmatterValue(fm, 'kj', propertyAliases);
   const protRaw = resolveFrontmatterValue(fm, 'protein', propertyAliases);
   const fatRaw = resolveFrontmatterValue(fm, 'fat', propertyAliases);
   const carbsRaw = resolveFrontmatterValue(fm, 'carbs', propertyAliases);
 
-  const cal = parseFloat(calRaw as string) || 0;
-  const prot = parseFloat(protRaw as string) || 0;
-  const fat = parseFloat(fatRaw as string) || 0;
-  const carbs = parseFloat(carbsRaw as string) || 0;
+  const cal = parseCaloriesInKcal(calRaw, kjRaw);
+  const prot = parseNonNegativeMacro(protRaw);
+  const fat = parseNonNegativeMacro(fatRaw);
+  const carbs = parseNonNegativeMacro(carbsRaw);
 
   return {
     name: foodFile.name.replace(/\.md$/, ''),
@@ -107,76 +155,73 @@ export function processNutritionalData(
 }
 
 /**
- * Merges macro lines into unique entries
- * @param lines Array of macro lines
- * @returns Merged array of lines
+ * Merges duplicate standalone macro lines while preserving `meal:` / `group:` sections,
+ * bullet items (`- `), timestamps (`@HH:MM`), and comments (`// ...`).
  */
 export function mergeMacroLines(lines: string[]): string[] {
-  const mergedFood: Record<string, { foodName: string; totalServing: number; firstIndex: number }> =
-    {};
-  const mergedMeals: Record<string, { mealName: string; count: number; firstIndex: number }> = {};
-
-  lines.forEach((line, index) => {
-    if (line.toLowerCase().startsWith('meal:')) {
-      const fullMealText = line.substring(5).trim();
-      let mealName = fullMealText;
-      let existingCount = 1;
-      const countMatch = fullMealText.match(/^(.*)\s+×\s+(\d+)$/);
-      if (countMatch) {
-        mealName = countMatch[1];
-        existingCount = parseInt(countMatch[2]);
-      }
-      const key = mealName.toLowerCase();
-      if (!mergedMeals[key]) {
-        mergedMeals[key] = { mealName, count: existingCount, firstIndex: index };
-      } else {
-        mergedMeals[key].count += existingCount;
-      }
-    } else if (!line.toLowerCase().startsWith('-') && line.includes(':')) {
-      const match = line.match(/^([^:]+):\s*([\d.]+)g$/i);
-      if (match) {
-        const foodName = match[1].trim();
-        const serving = parseFloat(match[2]);
-        const key = foodName.toLowerCase();
-        if (isNaN(serving)) return;
-        if (!mergedFood[key]) {
-          mergedFood[key] = { foodName, totalServing: serving, firstIndex: index };
-        } else {
-          mergedFood[key].totalServing += serving;
-        }
-      }
-    }
-  });
-
   const output: string[] = [];
-  lines.forEach((line, index) => {
-    if (line.toLowerCase().startsWith('meal:')) {
-      const fullMealText = line.substring(5).trim();
-      let mealName = fullMealText;
-      const countMatch = fullMealText.match(/^(.*)\s+×\s+(\d+)$/);
-      if (countMatch) mealName = countMatch[1];
-      const key = mealName.toLowerCase();
-      if (mergedMeals[key] && mergedMeals[key].firstIndex === index) {
-        output.push(
-          mergedMeals[key].count > 1
-            ? `meal:${mealName} × ${mergedMeals[key].count}`
-            : `meal:${mealName}`
-        );
-      }
-    } else if (!line.toLowerCase().startsWith('-') && line.includes(':')) {
-      const match = line.match(/^([^:]+):\s*([\d.]+)g$/i);
-      if (match) {
-        const key = match[1].trim().toLowerCase();
-        if (mergedFood[key] && mergedFood[key].firstIndex === index) {
-          output.push(`${mergedFood[key].foodName}:${mergedFood[key].totalServing}g`);
-        }
-        return;
-      }
-      output.push(line);
-    } else if (!line.toLowerCase().startsWith('-')) {
-      output.push(line);
+  const standaloneMap = new Map<
+    string,
+    {
+      index: number;
+      foodName: string;
+      totalServing: number;
+      timestamp: string | null;
+      comment: string | null;
     }
-  });
+  >();
+  let inSection = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const lower = trimmed.toLowerCase();
+
+    if (lower.startsWith('id:') || lower.startsWith('meal:') || lower.startsWith('group:')) {
+      inSection = lower.startsWith('meal:') || lower.startsWith('group:');
+      output.push(rawLine);
+      continue;
+    }
+
+    if (trimmed.startsWith('-') || trimmed.startsWith('*')) {
+      // Preserve bullet items inside meals/groups verbatim
+      output.push(rawLine);
+      continue;
+    }
+
+    inSection = false;
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) {
+      output.push(rawLine);
+      continue;
+    }
+
+    const parsed = parseMacroFoodLine(trimmed);
+    if (parsed.foodQuery && parsed.specifiedQuantity !== null) {
+      const mergeKey = `${parsed.foodQuery.toLowerCase()}|${parsed.timestamp ?? ''}|${parsed.comment ?? ''}`;
+      const existing = standaloneMap.get(mergeKey);
+      if (existing) {
+        existing.totalServing =
+          Math.round((existing.totalServing + parsed.specifiedQuantity) * 100) / 100;
+        let rebuilt = `${existing.foodName}:${existing.totalServing}g`;
+        if (existing.timestamp) rebuilt += ` @${existing.timestamp}`;
+        if (existing.comment) rebuilt += ` // ${existing.comment}`;
+        output[existing.index] = rebuilt;
+        continue;
+      }
+      const idx = output.length;
+      standaloneMap.set(mergeKey, {
+        index: idx,
+        foodName: parsed.foodQuery,
+        totalServing: parsed.specifiedQuantity,
+        timestamp: parsed.timestamp,
+        comment: parsed.comment,
+      });
+      output.push(rawLine);
+      continue;
+    }
+
+    void inSection;
+    output.push(rawLine);
+  }
 
   return output;
 }

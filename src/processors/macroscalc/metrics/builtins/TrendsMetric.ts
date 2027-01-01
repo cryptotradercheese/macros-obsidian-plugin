@@ -19,9 +19,8 @@ export class TrendsMetric implements MacroscalcMetric {
     // Convert logged breakdown entries to date-value pairs and sort chronologically
     const dataPoints = breakdown
       .map((item) => {
-        const match = item.id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (match) {
-          const date = new Date(parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]));
+        const date = MetricsCalculator.parseDateId(item.id);
+        if (date) {
           return {
             date,
             id: item.id,

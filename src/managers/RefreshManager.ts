@@ -52,6 +52,16 @@ export class RefreshManager {
     true
   );
 
+  /** Coalesces edits to notes containing macros blocks so macrospc / macroscalc stay in sync. */
+  private scheduleChartsRefresh = debounce(
+    () => {
+      void this.refreshAllMacrospc();
+      void this.refreshAllMacroscalc();
+    },
+    350,
+    true
+  );
+
   constructor(plugin: MacrosPlugin) {
     this.plugin = plugin;
   }
@@ -62,6 +72,7 @@ export class RefreshManager {
   cleanup(): void {
     this.scheduleLiveRefresh.cancel();
     this.scheduleFoodRefresh.cancel();
+    this.scheduleChartsRefresh.cancel();
     this.liveMacrosBlocks.clear();
   }
 
@@ -141,6 +152,32 @@ export class RefreshManager {
         }
       })
     );
+
+    // Refresh macrospc & macroscalc views when a markdown note containing macros blocks is modified
+    this.plugin.registerEvent(
+      app.vault.on('modify', (file) => {
+        if (!(file instanceof TFile) || file.extension !== 'md') return;
+        const hasCharts =
+          this.plugin.dataManager.macrospcContainers.size > 0 ||
+          this.plugin.macroService._activeMacrosCalcRenderers.size > 0;
+        if (!hasCharts) return;
+        if (!this.isFoodFile(file.path, app.metadataCache.getFileCache(file))) {
+          this.scheduleChartsRefresh();
+        }
+      })
+    );
+
+    // Redraw charts when Obsidian theme / CSS changes so axis & legend colors stay legible
+    this.plugin.registerEvent(
+      app.workspace.on('css-change', () => {
+        const hasCharts =
+          this.plugin.dataManager.macrospcContainers.size > 0 ||
+          this.plugin.macroService._activeMacrosCalcRenderers.size > 0;
+        if (hasCharts) {
+          this.scheduleChartsRefresh();
+        }
+      })
+    );
   }
 
   /**
@@ -157,9 +194,11 @@ export class RefreshManager {
       const aliases = this.plugin.settings.propertyAliases;
       return (
         hasFrontmatterProperty(fm, 'calories', aliases) ||
+        hasFrontmatterProperty(fm, 'kj', aliases) ||
         hasFrontmatterProperty(fm, 'protein', aliases) ||
         hasFrontmatterProperty(fm, 'fat', aliases) ||
         hasFrontmatterProperty(fm, 'carbs', aliases) ||
+        hasFrontmatterProperty(fm, 'default_serving_size', aliases) ||
         hasFrontmatterProperty(fm, 'serving_size', aliases)
       );
     }
@@ -169,12 +208,13 @@ export class RefreshManager {
   /**
    * Force a complete reload of all data and redraw all components
    * This is the primary method that should be called when data changes
+   * @returns true if refresh succeeded, false if an error occurred
    */
-  async forceCompleteRefresh(): Promise<void> {
+  async forceCompleteRefresh(): Promise<boolean> {
     if (this.refreshInProgress) {
       this.refreshQueued = true;
       this.plugin.logger.debug('Refresh already in progress, queuing trailing refresh');
-      return;
+      return true;
     }
 
     this.refreshInProgress = true;
@@ -245,8 +285,10 @@ export class RefreshManager {
       } while (this.refreshQueued);
 
       this.plugin.logger.debug('Complete refresh finished');
+      return true;
     } catch (error) {
       this.plugin.logger.error('Error during complete refresh:', error);
+      return false;
     } finally {
       this.refreshInProgress = false;
     }
@@ -277,8 +319,10 @@ export class RefreshManager {
             const widthAttr = el.getAttribute('data-width');
             const heightAttr = el.getAttribute('data-height');
 
-            const width = widthAttr ? parseInt(widthAttr) : 300;
-            const height = heightAttr ? parseInt(heightAttr) : 300;
+            const parsedWidth = widthAttr ? parseInt(widthAttr, 10) : NaN;
+            const parsedHeight = heightAttr ? parseInt(heightAttr, 10) : NaN;
+            const width = Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : 300;
+            const height = Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : 300;
 
             await this.plugin.chartManager.drawMacrospc(ids, el, width, height);
           }

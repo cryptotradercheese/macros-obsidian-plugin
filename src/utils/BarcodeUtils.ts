@@ -152,8 +152,6 @@ export class ZXingLoader {
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Cannot get canvas context');
 
-        ctx.getImageData(0, 0, canvas.width, canvas.height);
-
         if (
           !ZXing.HTMLCanvasElementLuminanceSource ||
           !ZXing.BinaryBitmap ||
@@ -224,7 +222,14 @@ export class BarcodeUtils {
       return { isValid: false };
     }
 
-    if (cleaned.length === 13) {
+    if (cleaned.length === 14) {
+      return {
+        isValid: true,
+        format: 'ITF-14',
+        checksumValid: this.validateGtin14Checksum(cleaned),
+        normalizedCode: cleaned,
+      };
+    } else if (cleaned.length === 13) {
       return {
         isValid: true,
         format: 'EAN-13',
@@ -239,10 +244,12 @@ export class BarcodeUtils {
         normalizedCode: cleaned,
       };
     } else if (cleaned.length === 8) {
+      const ean8Valid = this.validateEan8Checksum(cleaned);
+      const upcEValid = !ean8Valid && this.validateUpcEChecksum(cleaned);
       return {
         isValid: true,
-        format: 'EAN-8',
-        checksumValid: this.validateEan8Checksum(cleaned),
+        format: upcEValid ? 'UPC-E' : 'EAN-8',
+        checksumValid: ean8Valid || upcEValid,
         normalizedCode: cleaned,
       };
     } else if (cleaned.length >= 6 && cleaned.length <= 18) {
@@ -255,6 +262,65 @@ export class BarcodeUtils {
     }
 
     return { isValid: false };
+  }
+
+  static formatZxingBarcodeFormat(rawFormat: unknown): string {
+    if (typeof rawFormat === 'string' && !/^\d+$/.test(rawFormat)) {
+      return rawFormat || 'Unknown';
+    }
+    const num =
+      typeof rawFormat === 'number'
+        ? rawFormat
+        : typeof rawFormat === 'string'
+          ? parseInt(rawFormat, 10)
+          : NaN;
+    const formatNames: Record<number, string> = {
+      0: 'AZTEC',
+      1: 'CODABAR',
+      2: 'CODE_39',
+      3: 'CODE_93',
+      4: 'CODE_128',
+      5: 'DATA_MATRIX',
+      6: 'EAN_8',
+      7: 'EAN_13',
+      8: 'ITF',
+      11: 'QR_CODE',
+      14: 'UPC_A',
+      15: 'UPC_E',
+    };
+    if (Number.isFinite(num) && formatNames[num]) {
+      return formatNames[num];
+    }
+    return typeof rawFormat === 'string' || typeof rawFormat === 'number'
+      ? String(rawFormat)
+      : 'Unknown';
+  }
+
+  private static validateGtin14Checksum(gtin: string): boolean {
+    if (gtin.length !== 14) return false;
+    let sum = 0;
+    for (let i = 0; i < 13; i++) {
+      const digit = parseInt(gtin[i], 10);
+      sum += i % 2 === 0 ? digit * 3 : digit;
+    }
+    const checksum = (10 - (sum % 10)) % 10;
+    return checksum === parseInt(gtin[13], 10);
+  }
+
+  private static validateUpcEChecksum(upce: string): boolean {
+    if (upce.length !== 8 || !/^[01]\d{7}$/.test(upce)) return false;
+    const [ns, d1, d2, d3, d4, d5, d6, check] = upce.split('');
+    let body: string;
+    if (d6 === '0' || d6 === '1' || d6 === '2') {
+      body = `${d1}${d2}${d6}0000${d3}${d4}${d5}`;
+    } else if (d6 === '3') {
+      body = `${d1}${d2}${d3}00000${d4}${d5}`;
+    } else if (d6 === '4') {
+      body = `${d1}${d2}${d3}${d4}00000${d5}`;
+    } else {
+      body = `${d1}${d2}${d3}${d4}${d5}0000${d6}`;
+    }
+    return this.validateUpcAChecksum(`${ns}${body}${check}`);
   }
 
   private static validateEan13Checksum(ean: string): boolean {
@@ -358,6 +424,12 @@ export class CameraDiagnostics {
     error?: string;
   }> {
     try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        return {
+          success: false,
+          error: 'Camera API (mediaDevices) is not available in this environment',
+        };
+      }
       // Try the most basic camera request
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -387,6 +459,14 @@ export class MobilePermissionHandler {
     error?: string;
   }> {
     try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        return {
+          granted: false,
+          error:
+            'Camera API is not supported in this environment. Use "Upload image" or "Enter manually".',
+        };
+      }
+
       const isMobile = Platform.isMobile;
       const isDesktop = !isMobile;
 
@@ -402,28 +482,20 @@ export class MobilePermissionHandler {
         },
       };
 
-      // For desktop/Obsidian, try simpler constraints first
+      // For desktop/Obsidian, try simpler constraints first (retry minimal only on OverconstrainedError)
       if (isDesktop || isObsidianDesktop) {
-        // Try basic video constraints first
         try {
-          const basicConstraints = { video: true };
-          const stream = await navigator.mediaDevices.getUserMedia(basicConstraints);
+          const stream = await navigator.mediaDevices.getUserMedia({ video: true });
           return { granted: true, stream };
         } catch (basicError: unknown) {
-          // Try with even more basic constraints
-          try {
-            const minimalConstraints = {
-              video: {
-                width: { ideal: 320 },
-                height: { ideal: 240 },
-              },
-            };
-            const stream = await navigator.mediaDevices.getUserMedia(minimalConstraints);
+          const errName = (basicError as { name?: string })?.name;
+          if (errName === 'OverconstrainedError') {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              video: { width: { ideal: 320 }, height: { ideal: 240 } },
+            });
             return { granted: true, stream };
-          } catch {
-            // Fall through to error handling
-            throw basicError; // Use the original error for better debugging
           }
+          throw basicError;
         }
       }
 
@@ -547,9 +619,9 @@ ${osStep}
       }
       return '📱 Desktop: Ensure a camera is connected and accessible to Obsidian, or use "Upload image" / "Enter manually" below.';
     } else if (isIOS) {
-      return 'On iOS: Tap the "AA" icon in Safari address bar → Website Settings → Camera → Allow';
+      return 'On iOS: Open iOS Settings → Obsidian → enable Camera permission.';
     } else if (isAndroid) {
-      return 'On Android: Tap the camera icon in the address bar or go to browser Settings → Site permissions → Camera';
+      return 'On Android: Open Android Settings → Apps → Obsidian → Permissions → Camera → Allow.';
     } else {
       return 'Please allow camera access when prompted by your browser.';
     }

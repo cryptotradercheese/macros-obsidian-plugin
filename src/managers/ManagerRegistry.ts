@@ -58,7 +58,6 @@ export class ManagerRegistry {
   static unloadAll(plugin: MacrosPlugin): void {
     // Clean up in reverse dependency order
     plugin.refreshManager?.cleanup();
-    plugin.refreshManager?.refreshMarkdownViews();
     plugin.chartManager?.cleanup?.();
     plugin.dataManager?.cleanup?.();
     MacroService.unload();

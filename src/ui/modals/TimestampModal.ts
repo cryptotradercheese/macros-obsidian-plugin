@@ -10,6 +10,8 @@ export class TimestampModal extends Modal {
   private isEditing: boolean;
   private targetType: 'meal' | 'food-item';
   private targetName: string;
+  private isSubmitting = false;
+  private focusTimer: number | null = null;
 
   constructor(
     app: App,
@@ -78,15 +80,13 @@ export class TimestampModal extends Modal {
       cls: 'timestamp-input-time',
     });
 
-    // Set initial value
+    // Set initial value (pad single-digit hours like "9:05" -> "09:05" for <input type="time">)
     if (this.currentTimestamp) {
-      timeInput.value = this.currentTimestamp;
+      const match = this.currentTimestamp.trim().match(/^(\d{1,2}):(\d{2})$/);
+      timeInput.value = match ? `${match[1].padStart(2, '0')}:${match[2]}` : this.currentTimestamp;
     } else {
       // Default to current time
-      const now = new Date();
-      const hours = now.getHours().toString().padStart(2, '0');
-      const minutes = now.getMinutes().toString().padStart(2, '0');
-      timeInput.value = `${hours}:${minutes}`;
+      timeInput.value = this.getCurrentTime();
     }
 
     // Add quick time buttons
@@ -142,11 +142,14 @@ export class TimestampModal extends Modal {
       });
 
       this.component.registerDomEvent(removeBtn, 'click', async () => {
+        if (this.isSubmitting) return;
+        this.isSubmitting = true;
         try {
           await this.onSubmit(''); // Empty string removes the timestamp
           new Notice(t('timestamps.timestampRemoved'));
           this.close();
         } catch (error) {
+          this.isSubmitting = false;
           this.plugin.logger.error('Error removing timestamp:', error);
           new Notice(t('timestamps.removeError', { error: (error as Error).message }));
         }
@@ -159,6 +162,7 @@ export class TimestampModal extends Modal {
     });
 
     this.component.registerDomEvent(saveBtn, 'click', async () => {
+      if (this.isSubmitting) return;
       const timestamp = timeInput.value.trim();
 
       if (!timestamp) {
@@ -172,6 +176,7 @@ export class TimestampModal extends Modal {
         return;
       }
 
+      this.isSubmitting = true;
       try {
         await this.onSubmit(timestamp);
         const successMsg = timestamp
@@ -182,6 +187,7 @@ export class TimestampModal extends Modal {
         new Notice(successMsg);
         this.close();
       } catch (error) {
+        this.isSubmitting = false;
         this.plugin.logger.error('Error saving timestamp:', error);
         new Notice(t('timestamps.saveError', { error: (error as Error).message }));
       }
@@ -197,10 +203,12 @@ export class TimestampModal extends Modal {
       }
     });
 
-    // Focus and select the time input
-    window.setTimeout(() => {
-      timeInput.focus();
-      timeInput.select();
+    // Focus the time input (avoid .select() which throws InvalidStateError on type="time")
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (timeInput.isConnected) {
+        timeInput.focus();
+      }
     }, 100);
   }
 
@@ -212,6 +220,10 @@ export class TimestampModal extends Modal {
   }
 
   onClose() {
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

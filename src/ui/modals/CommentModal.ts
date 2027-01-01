@@ -10,6 +10,8 @@ export class CommentModal extends Modal {
   private isEditing: boolean;
   private targetType: 'meal' | 'food-item';
   private targetName: string;
+  private isSubmitting = false;
+  private focusTimer: number | null = null;
 
   constructor(
     app: App,
@@ -88,7 +90,7 @@ export class CommentModal extends Modal {
 
     // Character count
     const charCount = inputContainer.createDiv({
-      cls: 'comment-char-count',
+      cls: `comment-char-count${this.currentComment.length > 180 ? ' char-count-warning' : ''}`,
       text: `${this.currentComment.length}/200`,
     });
 
@@ -127,11 +129,14 @@ export class CommentModal extends Modal {
       });
 
       this.component.registerDomEvent(removeBtn, 'click', async () => {
+        if (this.isSubmitting) return;
+        this.isSubmitting = true;
         try {
           await this.onSubmit(''); // Empty string removes the comment
           new Notice(t('comments.commentRemoved'));
           this.close();
         } catch (error) {
+          this.isSubmitting = false;
           this.plugin.logger.error('Error removing comment:', error);
           new Notice(t('comments.removeError', { error: (error as Error).message }));
         }
@@ -144,13 +149,16 @@ export class CommentModal extends Modal {
     });
 
     this.component.registerDomEvent(saveBtn, 'click', async () => {
-      const comment = textarea.value.trim();
+      if (this.isSubmitting) return;
+      // Flatten newlines so single-line macros block syntax is never broken
+      const comment = textarea.value.replace(/[\r\n]+/g, ' ').trim();
 
       if (comment.length > 200) {
         new Notice(t('comments.tooLong'));
         return;
       }
 
+      this.isSubmitting = true;
       try {
         await this.onSubmit(comment);
         const successMsg = comment
@@ -161,6 +169,7 @@ export class CommentModal extends Modal {
         new Notice(successMsg);
         this.close();
       } catch (error) {
+        this.isSubmitting = false;
         this.plugin.logger.error('Error saving comment:', error);
         new Notice(t('comments.saveError', { error: (error as Error).message }));
       }
@@ -177,15 +186,22 @@ export class CommentModal extends Modal {
     });
 
     // Focus and select text
-    window.setTimeout(() => {
-      textarea.focus();
-      if (this.isEditing) {
-        textarea.select();
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (textarea.isConnected) {
+        textarea.focus();
+        if (this.isEditing) {
+          textarea.select();
+        }
       }
     }, 100);
   }
 
   onClose() {
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

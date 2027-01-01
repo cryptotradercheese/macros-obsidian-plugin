@@ -108,6 +108,33 @@ export class MacrosTableRenderer {
     return parseMacroFoodLine(macroLine).foodQuery;
   }
 
+  /** True for lines that are not standalone food entries. */
+  private isNonFoodLine(line: string): boolean {
+    const trimmed = line.trim();
+    const lower = trimmed.toLowerCase();
+    return (
+      trimmed === '' ||
+      trimmed.startsWith('-') ||
+      lower.startsWith('meal:') ||
+      lower.startsWith('group:') ||
+      lower.startsWith('id:')
+    );
+  }
+
+  /**
+   * Find the index of the single food line to modify: an exact match of
+   * `macroLine` first, falling back to the first line with the same food name.
+   */
+  private findFoodLineIndex(lines: string[], macroLine: string, foodName: string): number {
+    const target = macroLine.trim();
+    const exact = lines.findIndex((l) => !this.isNonFoodLine(l) && l.trim() === target);
+    if (exact !== -1) return exact;
+    const lowerName = foodName.toLowerCase();
+    return lines.findIndex(
+      (l) => !this.isNonFoodLine(l) && this.extractFoodName(l).toLowerCase() === lowerName
+    );
+  }
+
   private async refreshTable(lines: string[]): Promise<void> {
     const activeFile = this.plugin.dataManager.getActiveFile();
     if (!activeFile || !this.id) {
@@ -121,9 +148,11 @@ export class MacrosTableRenderer {
       this.invalidateCache();
 
       // UPDATED: Use centralized DataManager method to get lines
-      const extractedLines = await this.plugin.dataManager.getFullMacrosData(this.id);
+      // When the block still exists, trust its (possibly empty) content so a
+      // removed last item is not resurrected from stale lines.
+      const extractedLines = await this.plugin.dataManager.getMacrosBlockContent(this.id, true);
 
-      if (extractedLines && extractedLines.length > 0) {
+      if (extractedLines !== null) {
         this.renderTableFromLines(extractedLines);
 
         // If we need a full refresh after rendering
@@ -388,28 +417,17 @@ export class MacrosTableRenderer {
           throw new Error('Could not load macros data for update');
         }
 
-        // Update the lines with the new quantity while preserving @HH:MM and // comments
-        const newLines = context.allLines.map((line) => {
-          const lower = line.trim().toLowerCase();
-          if (
-            lower.startsWith('meal:') ||
-            lower.startsWith('group:') ||
-            line.trim().startsWith('-')
-          ) {
-            return line;
-          }
-
-          const parsed = parseMacroFoodLine(line);
-
-          if (parsed.foodQuery.toLowerCase() === foodName.toLowerCase()) {
-            let updatedLine = `${parsed.foodQuery}:${newQuantity}g`;
-            if (parsed.timestamp) updatedLine += ` @${parsed.timestamp}`;
-            if (parsed.comment) updatedLine += ` // ${parsed.comment}`;
-            return updatedLine;
-          }
-
-          return line;
-        });
+        // Update ONE matching line (exact match first) while preserving @HH:MM and // comments
+        const idx = this.findFoodLineIndex(context.allLines, macroLine, foodName);
+        if (idx === -1) {
+          throw new Error('Item not found');
+        }
+        const newLines = [...context.allLines];
+        const parsed = parseMacroFoodLine(newLines[idx]);
+        let updatedLine = `${parsed.foodQuery}:${newQuantity}g`;
+        if (parsed.timestamp) updatedLine += ` @${parsed.timestamp}`;
+        if (parsed.comment) updatedLine += ` // ${parsed.comment}`;
+        newLines[idx] = updatedLine;
 
         // UPDATED: Use centralized DataManager method to update the block
         const success = await this.plugin.dataManager.updateMacrosBlock(this.id, newLines);
@@ -482,14 +500,12 @@ export class MacrosTableRenderer {
         }
         newLines = newLines.concat(context.allLines.slice(j));
       } else {
-        // For food items, filter based on the food name
-        newLines = context.allLines.filter((line) => {
-          if (line.startsWith('-') || line.toLowerCase().startsWith('meal:')) {
-            return true; // Keep all meal-related lines
-          }
-          const lineFoodName = this.extractFoodName(line);
-          return lineFoodName.toLowerCase() !== foodName.toLowerCase();
-        });
+        // For food items, remove only ONE matching occurrence (exact line first)
+        const idx = this.findFoodLineIndex(context.allLines, macroLine, foodName);
+        if (idx === -1) {
+          throw new Error('Item not found');
+        }
+        newLines = context.allLines.filter((_, i) => i !== idx);
       }
 
       const success = await this.plugin.dataManager.updateMacrosBlock(this.id, newLines);
@@ -621,6 +637,8 @@ export class MacrosTableRenderer {
         const dashboardState = new MacrosState(this.plugin, this.id, 'dashboard');
         dashboardState.saveCollapsedState('dashboard', true);
       }
+
+      this.setMicronutrientCollapsed(true);
     } else {
       this.expandAllSections();
 
@@ -644,7 +662,20 @@ export class MacrosTableRenderer {
         const dashboardState = new MacrosState(this.plugin, this.id, 'dashboard');
         dashboardState.saveCollapsedState('dashboard', false);
       }
+
+      this.setMicronutrientCollapsed(false);
     }
+  }
+
+  /** Collapse/expand the micronutrient section(s) rendered under this table. */
+  private setMicronutrientCollapsed(collapsed: boolean): void {
+    this.el.querySelectorAll('.macrosmicro-container').forEach((container) => {
+      const body = container.querySelector('.macrosmicro-body');
+      const icon = container.querySelector('.macrosmicro-toggle');
+      body?.toggleClass('macros-u-hidden', collapsed);
+      if (icon) icon.textContent = collapsed ? '▶' : '▼';
+    });
+    this.state?.saveCollapsedState('micronutrients', collapsed);
   }
 
   /**

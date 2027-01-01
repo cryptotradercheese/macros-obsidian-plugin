@@ -12,10 +12,11 @@ import {
   ProgressBarFactory,
   MacrosState,
   getCurrentEnergyUnitString,
+  formatServing,
 } from '../../utils';
 import { CalcBreakdown } from './calculator';
 import { drawWhenVisible } from '../../utils/visibility';
-import { parseGrams } from '../../utils/parsingUtils';
+import { parseMacroFoodLine } from '../../utils/parsing';
 import { findMatchingFoodFile } from '../../utils/fileUtils';
 import { processNutritionalData } from '../../utils/nutritionUtils';
 import { processNutritionalDataFromLines } from './calculator';
@@ -33,6 +34,33 @@ interface ChartReference {
   chart: import('chart.js').Chart;
   caloriesChart: import('chart.js').Chart | null;
   resizeHandler: () => void;
+  chartId: string;
+  caloriesChartId?: string;
+}
+
+/** Parse a strict YYYY-MM-DD date; returns null for invalid dates such as 2026-02-30. */
+function parseStrictDate(id: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(id);
+  if (!match) return null;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return null;
+  }
+  return date;
+}
+
+function getThemeColors(): { text: string; muted: string; border: string } {
+  const styles = getComputedStyle(activeDocument.body);
+  const read = (name: string, fallback: string): string =>
+    styles.getPropertyValue(name).trim() || fallback;
+  return {
+    text: read('--text-normal', '#dcddde'),
+    muted: read('--text-muted', '#999999'),
+    border: read('--background-modifier-border', 'rgba(128, 128, 128, 0.3)'),
+  };
 }
 
 export class MacrosCalcRenderer {
@@ -44,6 +72,8 @@ export class MacrosCalcRenderer {
   private sortConfig: { column: string; ascending: boolean } = { column: '', ascending: true };
   private expandedRows: Set<string> = new Set();
   private charts: ChartReference[] = [];
+  private visibilityDisposers: Array<() => void> = [];
+  private chartGeneration = 0;
   private state: MacrosState | null;
   private isDashboardCollapsed = false;
   private needsDataRefresh = true;
@@ -150,7 +180,11 @@ export class MacrosCalcRenderer {
     // Capture refresh flag BEFORE resetting so recalculation actually runs!
     const wasRefreshNeeded = this.needsDataRefresh;
 
-    if (wasRefreshNeeded) {
+    // If the caller already supplied freshly calculated data on first render,
+    // avoid re-reading the vault and recalculating.
+    const usePassedData = breakdown.length > 0 && this.lastBreakdownData.length === 0;
+
+    if (wasRefreshNeeded && !usePassedData) {
       this.plugin.logger.debug('MacrosCalc refresh triggered - reloading all data');
 
       for (const id of this.ids) {
@@ -161,18 +195,16 @@ export class MacrosCalcRenderer {
           this.plugin.macroService.macroTables.set(id, allLines);
         }
       }
-
-      this.needsDataRefresh = false;
     }
+    this.needsDataRefresh = false;
 
     let finalAggregate = aggregate;
     let finalBreakdown = breakdown;
 
-    if (
-      wasRefreshNeeded ||
-      !this.lastCalculatedTotals ||
-      this.lastCalculatedTotals.calories === 0
-    ) {
+    if (usePassedData) {
+      this.lastCalculatedTotals = aggregate;
+      this.lastBreakdownData = breakdown;
+    } else if (wasRefreshNeeded || this.lastBreakdownData.length === 0) {
       const { aggregate: freshAggregate, breakdown: freshBreakdown } =
         await processNutritionalDataFromLines(this.plugin, this.ids);
 
@@ -186,11 +218,13 @@ export class MacrosCalcRenderer {
       finalBreakdown = this.lastBreakdownData;
     }
 
-    // Apply active sort order to breakdown so sort indicators match rendered rows
+    // Chart keeps original (chronological) order; only the table is sorted.
+    const chartBreakdown = finalBreakdown;
+    let tableBreakdown = finalBreakdown;
     if (this.sortConfig.column) {
       const col = this.sortConfig.column;
       const asc = this.sortConfig.ascending ? 1 : -1;
-      finalBreakdown = [...finalBreakdown].sort((a, b) => {
+      tableBreakdown = [...finalBreakdown].sort((a, b) => {
         if (col === t('table.headers.calories'))
           return (a.totals.calories - b.totals.calories) * asc;
         if (col === t('table.headers.protein')) return (a.totals.protein - b.totals.protein) * asc;
@@ -282,7 +316,7 @@ export class MacrosCalcRenderer {
       });
 
       // Render each breakdown row - use the FRESH breakdown data
-      finalBreakdown.forEach((item, index) => {
+      tableBreakdown.forEach((item, index) => {
         this.renderTableRow(table, item, finalAggregate, index % 2 === 1);
         this.renderExpandableDetailRow(table, item);
       });
@@ -371,7 +405,7 @@ export class MacrosCalcRenderer {
         chartSection.classList.add('macroscalc-hidden');
       }
 
-      await this.renderComparisonChart(chartSection, finalBreakdown);
+      await this.renderComparisonChart(chartSection, chartBreakdown);
     }
 
     // Add to main element
@@ -415,13 +449,13 @@ export class MacrosCalcRenderer {
     }
 
     // Edit button click handler
-    this.plugin.registerDomListener(editButton, 'click', (e: Event) => {
+    editButton.addEventListener('click', (e: Event) => {
       e.stopPropagation();
       this.openMetricsEditModal();
     });
 
     // Toggle button click handler
-    this.plugin.registerDomListener(dashboardHeader, 'click', (e: Event) => {
+    dashboardHeader.addEventListener('click', (e: Event) => {
       const target = e.target as HTMLElement;
       if (target.classList.contains('macroscalc-edit-metrics-btn')) {
         return; // Don't toggle when clicking edit button
@@ -662,16 +696,13 @@ export class MacrosCalcRenderer {
 
   private getSummaryLabel(): string {
     // Check if all IDs are dates in YYYY-MM-DD format
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-    const allDates = this.ids.every((id) => datePattern.test(id));
+    const parsedDates = this.ids.map((id) => parseStrictDate(id));
+    const allDates = parsedDates.every((d) => d !== null);
 
     if (allDates) {
       // Parse all dates and sort them
-      const dates = this.ids
-        .map((id) => {
-          const [year, month, day] = id.split('-').map((n) => parseInt(n));
-          return new Date(year, month - 1, day);
-        })
+      const dates = parsedDates
+        .filter((d): d is Date => d !== null)
         .sort((a, b) => a.getTime() - b.getTime());
 
       if (dates.length === 0) {
@@ -686,22 +717,22 @@ export class MacrosCalcRenderer {
 
       // Format dates nicely
       const formatDate = (date: Date, includeYear = true): string => {
-        const months = [
-          'January',
-          'February',
-          'March',
-          'April',
-          'May',
-          'June',
-          'July',
-          'August',
-          'September',
-          'October',
-          'November',
-          'December',
+        const monthKeys = [
+          'january',
+          'february',
+          'march',
+          'april',
+          'may',
+          'june',
+          'july',
+          'august',
+          'september',
+          'october',
+          'november',
+          'december',
         ];
 
-        const month = months[date.getMonth()];
+        const month = t(`dates.months.${monthKeys[date.getMonth()]}`);
         const day = date.getDate();
         const year = date.getFullYear();
 
@@ -894,11 +925,7 @@ export class MacrosCalcRenderer {
     let calorieTooltip: string;
     if (currentEnergyUnit === 'kJ') {
       const kjValue = convertEnergyUnit(item.totals.calories, 'kcal', 'kJ');
-      calorieTooltip = t('calculator.tooltips.calories', {
-        value: kjValue.toFixed(1) + ' ' + t('units.kj'),
-        id: item.id,
-        percentage: caloriePercentage.toFixed(0),
-      });
+      calorieTooltip = `${kjValue.toFixed(1)} ${t('units.kj')} · ${item.id} (${caloriePercentage.toFixed(0)}%)`;
     } else {
       calorieTooltip = t('calculator.tooltips.calories', {
         value: item.totals.calories.toFixed(1),
@@ -1050,7 +1077,7 @@ export class MacrosCalcRenderer {
         let currentMealName = '';
 
         context.allLines.forEach((line) => {
-          if (line.trim() === '' || line.startsWith('id:')) return;
+          if (line.trim() === '' || line.trim().toLowerCase().startsWith('id:')) return;
 
           if (line.toLowerCase().startsWith('meal:') || line.toLowerCase().startsWith('group:')) {
             const isGroup = line.toLowerCase().startsWith('group:');
@@ -1118,6 +1145,7 @@ export class MacrosCalcRenderer {
             const bulletContent = line.substring(1).trim();
             this.renderFoodItemRowFromBullet(foodBody, bulletContent);
           } else if (!line.startsWith('-')) {
+            currentMealName = '';
             this.renderFoodItemRowFromLine(foodBody, line);
           }
         });
@@ -1132,132 +1160,43 @@ export class MacrosCalcRenderer {
     })();
   }
 
-  /**
-   * Parse timestamp from a macro line
-   * @param line The macro line text
-   * @returns The timestamp text (without @) or empty string if no timestamp
-   */
-  private parseTimestampFromLine(line: string): string {
-    const timestampMatch = line.match(/@(\d{2}:\d{2})/);
-    return timestampMatch ? timestampMatch[1] : '';
-  }
-
   private renderFoodItemRowFromBullet(
     foodBody: HTMLTableSectionElement,
     bulletContent: string
   ): void {
-    let itemText = bulletContent;
-    let comment = '';
-    let timestamp = '';
-
-    // Parse comment
-    const commentIndex = bulletContent.indexOf('//');
-    if (commentIndex !== -1) {
-      itemText = bulletContent.substring(0, commentIndex).trim();
-      comment = bulletContent.substring(commentIndex + 2).trim();
-    }
-
-    // Parse timestamp from the item text before extracting food name
-    timestamp = this.parseTimestampFromLine(itemText);
-    if (timestamp) {
-      itemText = itemText.replace(/@\d{2}:\d{2}/g, '').trim();
-    }
-
-    let foodName = itemText;
-    let quantity = t('calculator.standardQuantity');
-    let specifiedQuantity: number | null = null;
-
-    if (itemText.includes(':')) {
-      const parts = itemText.split(':');
-      foodName = parts[0].trim();
-      quantity = parts.length > 1 ? parts[1].trim() : t('calculator.standardQuantity');
-      specifiedQuantity = parseGrams(quantity);
-    }
-
-    const fullLine = comment ? `${itemText} // ${comment}` : itemText;
-    this.renderFoodItemRow(
-      foodBody,
-      fullLine,
-      quantity,
-      specifiedQuantity,
-      foodName,
-      comment,
-      timestamp
-    );
+    this.renderFoodItemRowFromLine(foodBody, bulletContent);
   }
 
   private renderFoodItemRowFromLine(foodBody: HTMLTableSectionElement, line: string): void {
-    let itemText = line;
-    let comment = '';
-    let timestamp = '';
-
-    // Parse comment
-    const commentIndex = line.indexOf('//');
-    if (commentIndex !== -1) {
-      itemText = line.substring(0, commentIndex).trim();
-      comment = line.substring(commentIndex + 2).trim();
-    }
-
-    // Parse timestamp from the item text before extracting food name
-    timestamp = this.parseTimestampFromLine(itemText);
-    if (timestamp) {
-      itemText = itemText.replace(/@\d{2}:\d{2}/g, '').trim();
-    }
-
-    let foodName = itemText;
-    let quantity = t('calculator.standardQuantity');
-    let specifiedQuantity: number | null = null;
-
-    if (itemText.includes(':')) {
-      const parts = itemText.split(':');
-      foodName = parts[0].trim();
-      quantity = parts.length > 1 ? parts[1].trim() : t('calculator.standardQuantity');
-      specifiedQuantity = parseGrams(quantity);
-    }
-
-    const fullLine = comment ? `${itemText} // ${comment}` : itemText;
+    const parsed = parseMacroFoodLine(line);
+    const quantity =
+      parsed.specifiedQuantity !== null
+        ? `${parsed.specifiedQuantity}g`
+        : t('calculator.standardQuantity');
     this.renderFoodItemRow(
       foodBody,
-      fullLine,
       quantity,
-      specifiedQuantity,
-      foodName,
-      comment,
-      timestamp
+      parsed.specifiedQuantity,
+      parsed.foodQuery,
+      parsed.comment ?? '',
+      parsed.timestamp ?? ''
     );
   }
 
   private renderFoodItemRow(
     foodBody: HTMLTableSectionElement,
-    itemLine: string,
     quantity: string,
-    specifiedQuantity: number | null = null,
-    explicitFoodName?: string,
+    specifiedQuantity: number | null,
+    foodQuery: string,
     comment?: string,
     timestamp?: string
   ): void {
-    let cleanItemLine = itemLine;
-    if (comment) {
-      const commentIndex = itemLine.indexOf('//');
-      if (commentIndex !== -1) {
-        cleanItemLine = itemLine.substring(0, commentIndex).trim();
-      }
-    }
-
-    let foodName = explicitFoodName || cleanItemLine;
-
-    if (!explicitFoodName && cleanItemLine.includes(':') && specifiedQuantity === null) {
-      const parts = cleanItemLine.split(':');
-      foodName = parts[0].trim();
-      quantity = parts.length > 1 ? parts[1].trim() : t('calculator.standardQuantity');
-      specifiedQuantity = parseGrams(quantity);
-    }
-
+    let foodName = foodQuery;
     const foodRow = foodBody.insertRow();
 
     const folderPath = this.plugin.settings.storageFolder;
     const files = this.plugin.dataManager.getFilesInFolder(folderPath);
-    const matchingFile = findMatchingFoodFile(files, foodName);
+    const matchingFile = findMatchingFoodFile(files, foodQuery);
 
     let nutritionData = { calories: 0, protein: 0, fat: 0, carbs: 0 };
 
@@ -1265,6 +1204,8 @@ export class MacrosCalcRenderer {
       const processed = processNutritionalData(this.plugin.app, matchingFile, specifiedQuantity);
       if (processed) {
         nutritionData = processed;
+        if (processed.name) foodName = processed.name;
+        if (processed.serving) quantity = formatServing(processed.serving);
       }
     }
 
@@ -1364,7 +1305,7 @@ export class MacrosCalcRenderer {
   }
 
   private toggleDetailRow(id: string, toggle: HTMLElement): void {
-    const detailRow = this.el.querySelector(`tr[data-parent-id="${id}"]`);
+    const detailRow = this.el.querySelector(`tr[data-parent-id="${CSS.escape(id)}"]`);
 
     if (!detailRow) return;
 
@@ -1440,9 +1381,13 @@ export class MacrosCalcRenderer {
         let aNum = 0;
         let bNum = 0;
 
-        if (columnIndex === 1 && (aValue.includes('kJ') || bValue.includes('kJ'))) {
-          const aKjMatch = aValue.match(/^([\d.]+)\s*kJ/);
-          const bKjMatch = bValue.match(/^([\d.]+)\s*kJ/);
+        const kjUnit = t('units.kj');
+        const kjRegex = new RegExp(
+          `^([\\d.]+)\\s*${kjUnit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`
+        );
+        if (columnIndex === 1 && (aValue.includes(kjUnit) || bValue.includes(kjUnit))) {
+          const aKjMatch = aValue.match(kjRegex);
+          const bKjMatch = bValue.match(kjRegex);
 
           if (aKjMatch) {
             aNum = convertEnergyUnit(parseFloat(aKjMatch[1]), 'kJ', 'kcal');
@@ -1559,6 +1504,7 @@ export class MacrosCalcRenderer {
 
     try {
       this.destroyCharts();
+      const generation = this.chartGeneration;
 
       this.plugin.logger.debug('Chart.js available on window:', !!window.Chart);
 
@@ -1613,6 +1559,8 @@ export class MacrosCalcRenderer {
         }
         return item.totals.calories;
       });
+
+      const theme = getThemeColors();
 
       const chartConfig: import('chart.js').ChartConfiguration<'line', number[], string> = {
         type: 'line',
@@ -1672,21 +1620,16 @@ export class MacrosCalcRenderer {
           plugins: {
             legend: {
               position: 'top',
+              labels: { color: theme.text },
             },
             tooltip: {
               callbacks: {
                 label: function (context: import('chart.js').TooltipItem<'line'>) {
                   // Note: calorieData is already converted to kJ when isKjUnit is true,
                   // so DO NOT call convertEnergyUnit() a second time here!
+                  // Dataset labels already include the unit, e.g. "Protein (g)".
                   const value = context.parsed.y.toFixed(1);
-                  const isCalorieDataset = context.dataset.yAxisID === 'y1';
-                  const unit = isCalorieDataset
-                    ? isKjUnit
-                      ? t('units.kj')
-                      : t('units.kcal')
-                    : t('units.grams');
-
-                  return `${context.dataset.label}: ${value} ${unit}`;
+                  return `${context.dataset.label ?? ''}: ${value}`;
                 },
               },
             },
@@ -1696,14 +1639,20 @@ export class MacrosCalcRenderer {
               title: {
                 display: true,
                 text: t('calculator.chartAxisDate'),
+                color: theme.text,
               },
+              ticks: { color: theme.muted },
+              grid: { color: theme.border },
             },
             y: {
               beginAtZero: true,
               title: {
                 display: true,
                 text: t('calculator.chartAxisGrams'),
+                color: theme.text,
               },
+              ticks: { color: theme.muted },
+              grid: { color: theme.border },
               position: 'left',
             },
             y1: {
@@ -1713,9 +1662,12 @@ export class MacrosCalcRenderer {
               title: {
                 display: true,
                 text: `${t('table.headers.calories')} (${isKjUnit ? t('units.kj') : t('units.kcal')})`,
+                color: theme.text,
               },
+              ticks: { color: theme.muted },
               grid: {
                 drawOnChartArea: false,
+                color: theme.border,
               },
               beginAtZero: true,
             },
@@ -1729,7 +1681,8 @@ export class MacrosCalcRenderer {
       // blank until the user navigates away and back.
       this.plugin.logger.debug('Scheduling Chart.js instance (draw when visible)...');
 
-      drawWhenVisible(chartCanvas, () => {
+      const dispose = drawWhenVisible(chartCanvas, () => {
+        if (generation !== this.chartGeneration || !chartCanvas.isConnected) return;
         try {
           const chart = new window.Chart(ctx, chartConfig);
 
@@ -1742,7 +1695,7 @@ export class MacrosCalcRenderer {
           };
 
           window.addEventListener('resize', resizeHandler);
-          this.charts.push({ chart, caloriesChart: null, resizeHandler });
+          this.charts.push({ chart, caloriesChart: null, resizeHandler, chartId });
           this.chartLoader.registerChart(chartId, chart);
 
           this.plugin.logger.debug('Chart setup complete');
@@ -1750,6 +1703,7 @@ export class MacrosCalcRenderer {
           this.plugin.logger.error('Error creating deferred chart:', error);
         }
       });
+      this.visibilityDisposers.push(dispose);
     } catch (error) {
       this.plugin.logger.error('Error creating chart:', error);
 
@@ -1803,25 +1757,32 @@ export class MacrosCalcRenderer {
   }
 
   public destroyCharts(): void {
-    if (this.charts && this.charts.length > 0) {
+    this.chartGeneration++;
+
+    this.visibilityDisposers.forEach((dispose) => {
+      try {
+        dispose();
+      } catch (e) {
+        this.plugin.logger.error('Error disposing chart visibility observer:', e);
+      }
+    });
+    this.visibilityDisposers = [];
+
+    if (this.charts.length > 0) {
       this.plugin.logger.debug(`Cleaning up ${this.charts.length} charts`);
 
-      this.charts.forEach(({ chart, caloriesChart, resizeHandler }) => {
+      this.charts.forEach((ref) => {
         try {
-          if (resizeHandler) {
-            window.removeEventListener('resize', resizeHandler);
-          }
+          window.removeEventListener('resize', ref.resizeHandler);
 
-          if (chart) {
-            const chartId = `macroscalc-${this.ids.join('-')}-chart`;
-            this.plugin.logger.debug(`Destroying chart: ${chartId}`);
-            this.chartLoader.destroyChart(chartId);
-          }
+          this.plugin.logger.debug(`Destroying chart: ${ref.chartId}`);
+          this.chartLoader.destroyChart(ref.chartId);
+          // Fallback in case the chart was not registered with the loader
+          ref.chart.destroy();
 
-          if (caloriesChart) {
-            const caloriesChartId = `macroscalc-${this.ids.join('-')}-calories-chart`;
-            this.plugin.logger.debug(`Destroying calories chart: ${caloriesChartId}`);
-            this.chartLoader.destroyChart(caloriesChartId);
+          if (ref.caloriesChart) {
+            if (ref.caloriesChartId) this.chartLoader.destroyChart(ref.caloriesChartId);
+            ref.caloriesChart.destroy();
           }
         } catch (e) {
           this.plugin.logger.error('Error destroying chart:', e);

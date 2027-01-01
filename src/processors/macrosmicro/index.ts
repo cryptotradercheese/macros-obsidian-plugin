@@ -20,13 +20,18 @@ function parseBlockOptions(lines: string[]): MacrosMicroBlockOptions {
   let ids: string[] = [];
   let showAll = false;
 
-  lines.forEach((line) => {
+  lines.forEach((rawLine) => {
+    const line = rawLine.trim();
     const idMatch = line.match(/^id[s]?:\s*(.+)$/i);
     if (idMatch) {
-      ids = idMatch[1]
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
+      ids = Array.from(
+        new Set(
+          idMatch[1]
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0)
+        )
+      );
     }
 
     const showMatch = line.match(/^show:\s*(\w+)/i);
@@ -146,7 +151,7 @@ function renderMicronutrientTable(
 
         const barWrap = pctCell.createDiv({ cls: 'macrosmicro-bar-wrap' });
         const bar = barWrap.createDiv({ cls: 'macrosmicro-bar' });
-        bar.style.width = `${Math.min(pct, 100)}%`;
+        bar.style.width = `${Math.max(0, Math.min(pct, 100))}%`;
 
         // Status styling: limits flip the meaning of "over target"
         let statusClass = 'is-low';

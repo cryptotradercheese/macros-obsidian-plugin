@@ -47,7 +47,7 @@ function buildMicronutrientTable(
   const visibleDefs = MICRONUTRIENTS.filter((def) => {
     if (pinned.has(def.key)) return true;
     const consumed = result.totals[def.key] || 0;
-    if (consumed > 0) return true;
+    if (Number.isFinite(consumed) && consumed > 0) return true;
     if (showAll) {
       const target = getEffectiveTarget(def.key, profile, overrides);
       return target != null && target > 0;
@@ -111,8 +111,10 @@ function buildMicronutrientTable(
     catCell.createSpan({ cls: 'macrosmicro-category-label', text: t(category.labelKey) });
 
     for (const def of defs) {
-      const consumed = result.totals[def.key] || 0;
-      const target = getEffectiveTarget(def.key, profile, overrides);
+      const rawConsumed = result.totals[def.key] || 0;
+      const consumed = Number.isFinite(rawConsumed) ? rawConsumed : 0;
+      const rawTarget = getEffectiveTarget(def.key, profile, overrides);
+      const target = rawTarget != null && Number.isFinite(rawTarget) ? rawTarget : null;
 
       const row = tbody.createEl('tr', { cls: 'macrosmicro-row' });
       if (isExtra(def.key)) {
@@ -152,7 +154,8 @@ function buildMicronutrientTable(
       const pctCell = row.createEl('td', { cls: 'macrosmicro-percent-cell' });
 
       if (target != null && target > 0) {
-        const pct = (consumed / target) * 100;
+        const rawPct = (consumed / target) * 100;
+        const pct = Number.isFinite(rawPct) ? Math.max(0, rawPct) : 0;
         const pctRounded = Math.round(pct);
 
         const barWrap = pctCell.createDiv({ cls: 'macrosmicro-bar-wrap' });

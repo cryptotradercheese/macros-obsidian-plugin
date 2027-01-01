@@ -44,8 +44,10 @@ export class MacrosIDSuggest extends EditorSuggest<IDSuggestion> {
       return null;
     }
 
-    // Check if the line matches "id: " or "ids: " pattern (case-insensitive)
-    const idMatch = line.match(/^(\s*)(ids?:\s*)(.*)$/i);
+    // Only allow `id:` inside `macros` blocks; allow `id:` or `ids:` inside `macrospc`/`macroscalc`
+    const idPattern =
+      codeBlockType === 'macros' ? /^(\s*)(id:\s*)(.*)$/i : /^(\s*)(ids?:\s*)(.*)$/i;
+    const idMatch = line.match(idPattern);
     if (!idMatch) {
       return null;
     }
@@ -214,23 +216,30 @@ export class MacrosIDSuggest extends EditorSuggest<IDSuggestion> {
   private getCodeBlockType(editor: Editor, cursor: EditorPosition): string | null {
     const lineCount = editor.lineCount();
 
-    // Look backwards from cursor to find the opening ```
+    // Look backwards from cursor to find the opening fence (``` or ~~~)
     let codeBlockStart = -1;
     let codeBlockType = '';
+    let fenceToken = '';
 
     for (let i = cursor.line; i >= 0; i--) {
       const line = editor.getLine(i).trim();
 
-      // If we hit a closing ```, we're not in a code block
-      if (line === '```' && i < cursor.line) {
+      // If we hit a closing fence before any opening fence, we're not in a code block
+      if ((line === '```' || line === '~~~') && i < cursor.line) {
         break;
       }
 
-      // Check for opening code block (case-insensitive)
-      const match = line.match(/^```\s*(macros|macrospc|macroscalc)\s*$/i);
+      // Check for opening macros/macrospc/macroscalc code block (case-insensitive)
+      const match = line.match(/^(```|~~~)\s*(macros|macrospc|macroscalc)\s*$/i);
       if (match) {
         codeBlockStart = i;
-        codeBlockType = match[1].toLowerCase();
+        fenceToken = match[1];
+        codeBlockType = match[2].toLowerCase();
+        break;
+      }
+
+      // Stop if we hit any OTHER opening fenced code block (e.g. ```js, ~~~yaml)
+      if (/^(```|~~~)\s*\S/.test(line)) {
         break;
       }
     }
@@ -239,16 +248,15 @@ export class MacrosIDSuggest extends EditorSuggest<IDSuggestion> {
       return null;
     }
 
-    // Look forwards to find the closing ```
+    // Look forwards to find matching closing fence
     for (let i = cursor.line + 1; i < lineCount; i++) {
       const line = editor.getLine(i).trim();
-      if (line === '```') {
-        // We're inside a valid code block
+      if (line === fenceToken) {
         return codeBlockType;
       }
     }
 
-    // If we reach here, we're in an unclosed code block, which is still valid
+    // Unclosed code block while user is typing is still valid
     return codeBlockType;
   }
 

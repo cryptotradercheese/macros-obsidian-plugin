@@ -1,5 +1,5 @@
 import { App, Modal, Notice, TFile, Component, Platform } from 'obsidian';
-import { parseGrams, processNutritionalData } from '../../utils';
+import { parseGrams, parseMacroFoodLine, processNutritionalData } from '../../utils';
 import { isPathInFolder } from '../../utils/rename';
 import { MealTemplate } from '../../settings/StorageService';
 import MacrosPlugin from '../../main';
@@ -34,6 +34,9 @@ export class AddToMacrosModal extends Modal {
   onDone: () => Promise<void>;
   selectedItems: string[] = [];
   private component: Component;
+  private isClosed = false;
+  private isSubmitting = false;
+  private focusTimer: number | null = null;
 
   // UI elements
   private searchInput!: HTMLInputElement;
@@ -89,8 +92,9 @@ export class AddToMacrosModal extends Modal {
 
       // Auto-focus search input on desktop (skip on mobile to prevent iOS keyboard flash/dismissal)
       if (!Platform.isMobile) {
-        window.setTimeout(() => {
-          if (this.searchInput && this.searchInput.isConnected) {
+        this.focusTimer = window.setTimeout(() => {
+          this.focusTimer = null;
+          if (!this.isClosed && this.searchInput && this.searchInput.isConnected) {
             this.searchInput.focus();
             this.searchInput.setSelectionRange(0, 0);
           }
@@ -179,6 +183,21 @@ export class AddToMacrosModal extends Modal {
   }
 
   private async calculateMealNutrition(): Promise<void> {
+    this.mealNutritionData.clear();
+
+    // Hoist vault scan outside the meal/item loops (O(N) once instead of O(M * I * N))
+    const folder = this.plugin.settings.storageFolder;
+    const fileList = this.app.vault
+      .getMarkdownFiles()
+      .filter((f: TFile) => isPathInFolder(f.path, folder));
+    const fileByLowerName = new Map<string, TFile>();
+    for (const f of fileList) {
+      const key = f.basename.toLowerCase();
+      if (!fileByLowerName.has(key)) {
+        fileByLowerName.set(key, f);
+      }
+    }
+
     for (const meal of this.allMeals) {
       let totalCalories = 0;
       let totalProtein = 0;
@@ -187,23 +206,11 @@ export class AddToMacrosModal extends Modal {
       let validItemCount = 0;
 
       for (const item of meal.items) {
-        let foodName = item;
-        let quantity = 100; // default
+        const parsed = parseMacroFoodLine(item);
+        const foodName = parsed.foodQuery;
+        const quantity = parsed.specifiedQuantity; // undefined -> processNutritionalData resolves default_serving_size
 
-        if (item.includes(':')) {
-          const parts = item.split(':').map((s) => s.trim());
-          foodName = parts[0];
-          quantity = parseGrams(parts[1]) || 100;
-        }
-
-        // Find the food file strictly inside storageFolder
-        const folder = this.plugin.settings.storageFolder;
-        const fileList = this.app.vault
-          .getMarkdownFiles()
-          .filter((f: TFile) => isPathInFolder(f.path, folder));
-        const matchingFile = fileList.find(
-          (f) => f.basename.toLowerCase() === foodName.toLowerCase()
-        );
+        const matchingFile = fileByLowerName.get(foodName.toLowerCase());
 
         if (matchingFile) {
           const nutrition = processNutritionalData(this.app, matchingFile, quantity);
@@ -316,11 +323,30 @@ export class AddToMacrosModal extends Modal {
     });
   }
 
+  private getNormalizedTabOrder(): Array<'meals' | 'foods' | 'group'> {
+    const validTabs: Array<'meals' | 'foods' | 'group'> = ['meals', 'foods', 'group'];
+    const configured = Array.isArray(this.plugin.settings.addToMacrosTabOrder)
+      ? this.plugin.settings.addToMacrosTabOrder
+      : [];
+    const result: Array<'meals' | 'foods' | 'group'> = [];
+    for (const tab of configured) {
+      if (validTabs.includes(tab) && !result.includes(tab)) {
+        result.push(tab);
+      }
+    }
+    for (const tab of validTabs) {
+      if (!result.includes(tab)) {
+        result.push(tab);
+      }
+    }
+    return result;
+  }
+
   private createTabsAndContent(): void {
     const contentContainer = this.contentEl.createDiv({ cls: 'content-container' });
 
-    // Get tab order from settings
-    const tabOrder = this.plugin.settings.addToMacrosTabOrder;
+    // Always normalize tab order so all 3 tabs exist even if settings are partial/corrupt
+    const tabOrder = this.getNormalizedTabOrder();
 
     // Create perfectly centered tabs container
     const tabsContainer = contentContainer.createDiv({ cls: 'tabs-container centered-tabs' });
@@ -475,7 +501,7 @@ export class AddToMacrosModal extends Modal {
   }
 
   private switchToNextTab(): void {
-    const tabOrder = this.plugin.settings.addToMacrosTabOrder;
+    const tabOrder = this.getNormalizedTabOrder();
     const currentActiveIndex = this.getCurrentActiveTabIndex();
     const nextIndex = (currentActiveIndex + 1) % tabOrder.length;
     const nextTab = tabOrder[nextIndex];
@@ -485,7 +511,7 @@ export class AddToMacrosModal extends Modal {
   }
 
   private switchToPreviousTab(): void {
-    const tabOrder = this.plugin.settings.addToMacrosTabOrder;
+    const tabOrder = this.getNormalizedTabOrder();
     const currentActiveIndex = this.getCurrentActiveTabIndex();
     const prevIndex = (currentActiveIndex - 1 + tabOrder.length) % tabOrder.length;
     const prevTab = tabOrder[prevIndex];
@@ -495,12 +521,10 @@ export class AddToMacrosModal extends Modal {
   }
 
   private getCurrentActiveTabIndex(): number {
-    if (this.mealsTab?.classList.contains('active'))
-      return this.plugin.settings.addToMacrosTabOrder.indexOf('meals');
-    if (this.foodsTab?.classList.contains('active'))
-      return this.plugin.settings.addToMacrosTabOrder.indexOf('foods');
-    if (this.groupTab?.classList.contains('active'))
-      return this.plugin.settings.addToMacrosTabOrder.indexOf('group');
+    const tabOrder = this.getNormalizedTabOrder();
+    if (this.mealsTab?.classList.contains('active')) return Math.max(0, tabOrder.indexOf('meals'));
+    if (this.foodsTab?.classList.contains('active')) return Math.max(0, tabOrder.indexOf('foods'));
+    if (this.groupTab?.classList.contains('active')) return Math.max(0, tabOrder.indexOf('group'));
     return 0;
   }
 
@@ -577,14 +601,17 @@ export class AddToMacrosModal extends Modal {
       attr: { type: 'button' },
     });
 
-    this.component.registerDomEvent(createMealButton, 'click', () => {
+    createMealButton.addEventListener('click', () => {
       // Open the Add Meal Template Modal while preserving its original onClose cleanup
       const addMealModal = new AddMealTemplateModal(this.plugin);
 
       addMealModal.onClose = () => {
         AddMealTemplateModal.prototype.onClose.call(addMealModal);
+        if (this.isClosed) return;
         void this.loadData().then(() => {
-          this.filterAndRender(this.searchInput.value);
+          if (!this.isClosed) {
+            this.filterAndRender(this.searchInput.value);
+          }
         });
       };
 
@@ -673,7 +700,7 @@ export class AddToMacrosModal extends Modal {
         cls: 'add-button meal-add-button',
       });
 
-      this.component.registerDomEvent(addButton, 'click', () => {
+      addButton.addEventListener('click', () => {
         void this.addMeal(meal);
       });
 
@@ -753,13 +780,13 @@ export class AddToMacrosModal extends Modal {
         cls: 'add-button food-add-button',
       });
 
-      this.component.registerDomEvent(addButton, 'click', () => {
+      addButton.addEventListener('click', () => {
         void this.addFood(food);
       });
 
-      // Check if already selected
+      // Check if already selected (explicit interactive:food: prefix prevents collision with foods named "meal")
       const isSelected = this.selectedItems.some((item) =>
-        item.startsWith(`interactive:${food.name}:`)
+        item.startsWith(`interactive:food:${food.name}:`)
       );
 
       if (isSelected) {
@@ -841,7 +868,7 @@ export class AddToMacrosModal extends Modal {
       });
 
       // Always add click handler, but check conditions inside the handler
-      this.component.registerDomEvent(addButton, 'click', () => {
+      addButton.addEventListener('click', () => {
         // Check if group has a name before allowing addition
         if (!hasGroupName) {
           new Notice(t('meals.addTo.enterGroupNameFirst'));
@@ -896,18 +923,20 @@ export class AddToMacrosModal extends Modal {
       return;
     }
 
-    const defaultServing = parseGrams(food.nutrition.serving);
+    const parsedDefault = parseGrams(food.nutrition.serving);
+    const defaultServing =
+      Number.isFinite(parsedDefault) && parsedDefault > 0 ? parsedDefault : 100;
 
     new CustomServingSizeModal(
       this.app,
       food.name,
       defaultServing,
       async (customServing: number) => {
-        const newItem = `interactive:${food.name}:${customServing}g`;
+        const newItem = `interactive:food:${food.name}:${customServing}g`;
 
         // Remove any existing entry for this food
         this.selectedItems = this.selectedItems.filter(
-          (item) => !item.startsWith(`interactive:${food.name}:`)
+          (item) => !item.startsWith(`interactive:food:${food.name}:`)
         );
 
         // Add new entry
@@ -1002,9 +1031,11 @@ export class AddToMacrosModal extends Modal {
       allSelectedItems.forEach((item, _index) => {
         const itemTag = this.selectedItemsContainer.createDiv({ cls: 'selected-item-tag' });
 
-        let displayText = item.startsWith('interactive:')
-          ? item.substring('interactive:'.length)
-          : item;
+        let displayText = item.startsWith('interactive:food:')
+          ? item.substring('interactive:food:'.length)
+          : item.startsWith('interactive:')
+            ? item.substring('interactive:'.length)
+            : item;
 
         // Special handling for group display
         if (item.startsWith('🗂️')) {
@@ -1019,7 +1050,7 @@ export class AddToMacrosModal extends Modal {
           cls: 'remove-item-button',
         });
 
-        this.component.registerDomEvent(removeButton, 'click', () => {
+        removeButton.addEventListener('click', () => {
           if (item.startsWith('🗂️')) {
             // Clear the group
             this.groupSelectedItems = [];
@@ -1027,10 +1058,7 @@ export class AddToMacrosModal extends Modal {
             this.renderGroupFoods();
           } else {
             // Remove regular item
-            const originalItem = item.startsWith('interactive:') ? item : `interactive:${item}`;
-            const itemIndex = this.selectedItems.findIndex(
-              (selectedItem) => selectedItem === originalItem || selectedItem === item
-            );
+            const itemIndex = this.selectedItems.indexOf(item);
             if (itemIndex !== -1) {
               this.selectedItems.splice(itemIndex, 1);
             }
@@ -1089,29 +1117,43 @@ export class AddToMacrosModal extends Modal {
   }
 
   private async handleConfirm(): Promise<void> {
+    if (this.isSubmitting) return;
+
     const allItemsToAdd: string[] = [];
 
     // Add regular selected items
     allItemsToAdd.push(...this.selectedItems);
 
-    // Add group if it has content - Proper group name handling
-    if (this.groupSelectedItems.length > 0 && this.groupNameInput.value.trim()) {
-      const groupName = this.groupNameInput.value.trim();
+    // Add group if it has both items and a valid non-empty name
+    const trimmedGroupName = this.groupNameInput.value.trim();
+    const hasValidGroup = this.groupSelectedItems.length > 0 && trimmedGroupName.length > 0;
+    if (hasValidGroup) {
+      if (trimmedGroupName.includes('//') || /@\d{1,2}:\d{2}/.test(trimmedGroupName)) {
+        new Notice('Group name cannot contain "//" or "@HH:MM" timestamps.');
+        this.groupNameInput.focus();
+        return;
+      }
 
       // Add the group header with proper syntax
-      allItemsToAdd.push(`interactive:group:${groupName}`);
+      allItemsToAdd.push(`interactive:group:${trimmedGroupName}`);
 
       // Add all group items as bullet points with proper formatting
       this.groupSelectedItems.forEach((item) => {
-        // The item already contains the food name and quantity, just add the bullet prefix
         allItemsToAdd.push(`interactive:- ${item}`);
       });
     }
 
     if (allItemsToAdd.length === 0) return;
 
+    this.isSubmitting = true;
+    if (this.confirmButton) {
+      (this.confirmButton as HTMLButtonElement).disabled = true;
+    }
+
+    let arr: string[] | undefined;
+    let prevLength = 0;
+
     try {
-      // Rest of the method remains the same...
       if (!this.plugin.dataManager.additionalMacros) {
         this.plugin.dataManager.additionalMacros = new Map();
       }
@@ -1120,19 +1162,27 @@ export class AddToMacrosModal extends Modal {
         this.plugin.dataManager.additionalMacros.set(this.tableId, []);
       }
 
-      const arr = this.plugin.dataManager.additionalMacros.get(this.tableId);
+      arr = this.plugin.dataManager.additionalMacros.get(this.tableId);
       if (!arr) {
         throw new Error('Failed to access macro data');
       }
 
-      allItemsToAdd.forEach((item) => arr.push(item));
+      prevLength = arr.length;
+      const targetArr = arr;
+      allItemsToAdd.forEach((item) => targetArr.push(item));
 
       await this.onDone();
 
-      const totalCount = this.selectedItems.length + (this.groupSelectedItems.length > 0 ? 1 : 0);
+      const totalCount = this.selectedItems.length + (hasValidGroup ? 1 : 0);
       new Notice(t('notifications.itemsAdded', { count: totalCount.toString() }));
       this.close();
     } catch (error) {
+      // Roll back pushed items so retrying does not duplicate them
+      if (arr && arr.length > prevLength) {
+        arr.splice(prevLength);
+      }
+      this.isSubmitting = false;
+      this.updateConfirmButtonState();
       this.plugin.logger.error('Error adding items to macros:', error);
       new Notice(
         t('notifications.itemsAddError', {
@@ -1143,6 +1193,11 @@ export class AddToMacrosModal extends Modal {
   }
 
   onClose() {
+    this.isClosed = true;
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

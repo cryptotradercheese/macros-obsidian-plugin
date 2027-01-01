@@ -78,9 +78,9 @@ export class TableHeader {
     };
 
     if (this.toggleButton) {
-      this.plugin.registerDomListener(this.toggleButton, 'mousedown', stopLivePreviewHijack);
-      this.plugin.registerDomListener(this.toggleButton, 'pointerdown', stopLivePreviewHijack);
-      this.plugin.registerDomListener(this.toggleButton, 'click', toggleClickHandler);
+      this.toggleButton.addEventListener('mousedown', stopLivePreviewHijack);
+      this.toggleButton.addEventListener('pointerdown', stopLivePreviewHijack);
+      this.toggleButton.addEventListener('click', toggleClickHandler);
     }
 
     const headerClickHandler = (e: MouseEvent) => {
@@ -102,7 +102,7 @@ export class TableHeader {
       this.toggleDashboardElements(this.isCollapsed);
     };
 
-    this.plugin.registerDomListener(headerContainer, 'click', headerClickHandler);
+    headerContainer.addEventListener('click', headerClickHandler);
 
     if (this.id) {
       const addBtn = controls.createSpan({
@@ -123,10 +123,10 @@ export class TableHeader {
       };
 
       // Prevent CodeMirror 6 Live Preview from entering edit mode on pointer/mouse/touch down
-      this.plugin.registerDomListener(addBtn, 'mousedown', stopLivePreviewHijack);
-      this.plugin.registerDomListener(addBtn, 'pointerdown', stopLivePreviewHijack);
-      this.plugin.registerDomListener(addBtn, 'touchstart', stopLivePreviewHijack);
-      this.plugin.registerDomListener(addBtn, 'click', addBtnClickHandler);
+      addBtn.addEventListener('mousedown', stopLivePreviewHijack);
+      addBtn.addEventListener('pointerdown', stopLivePreviewHijack);
+      addBtn.addEventListener('touchstart', stopLivePreviewHijack);
+      addBtn.addEventListener('click', addBtnClickHandler);
     }
   }
 
@@ -166,7 +166,7 @@ export class TableHeader {
     try {
       const scopeRoot = this.hostEl || this.container;
       const sections: Element[] = scopeRoot
-        ? Array.from(scopeRoot.querySelectorAll('.meal-header'))
+        ? Array.from(scopeRoot.querySelectorAll('.meal-header, .combined-totals-header'))
         : [];
 
       if (sections.length === 0) {
@@ -176,18 +176,18 @@ export class TableHeader {
       }
 
       const allSectionsCollapsed = sections.every((section) => {
-        const headerCell = section.querySelector('.meal-header-cell');
+        const headerCell = section.classList.contains('combined-totals-header')
+          ? section.querySelector(`.${CLASS_NAMES.TABLE.COLLAPSIBLE}`)
+          : section.querySelector('.meal-header-cell');
         return Boolean(headerCell && headerCell.classList.contains('collapsed'));
       });
 
       if (allSectionsCollapsed) {
         this.isCollapsed = true;
         this.setCollapseState();
-        this.toggleDashboardElements(true);
       } else {
         this.isCollapsed = false;
         this.setExpandState();
-        this.toggleDashboardElements(false);
       }
 
       this.plugin.logger.debug(

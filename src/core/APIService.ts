@@ -1,7 +1,7 @@
 import MacrosPlugin from '../main';
 
 export class APIService {
-  private static instance: APIService;
+  private static instance: APIService | null = null;
   private plugin: MacrosPlugin;
 
   private constructor(plugin: MacrosPlugin) {
@@ -11,6 +11,8 @@ export class APIService {
   static init(plugin: MacrosPlugin): APIService {
     if (!this.instance) {
       this.instance = new APIService(plugin);
+    } else {
+      this.instance.plugin = plugin;
     }
     return this.instance;
   }

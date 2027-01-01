@@ -75,10 +75,14 @@ export function registerMacrosCalcProcessor(plugin: MacrosPlugin): void {
       const prefix = idsLine.toLowerCase().startsWith('id:') ? 'id:' : 'ids:';
       idsLine = idsLine.substring(prefix.length).trim();
 
-      const ids = idsLine
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
+      const ids = Array.from(
+        new Set(
+          idsLine
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0)
+        )
+      );
 
       if (ids.length === 0) {
         el.createDiv({ text: t('calculator.errors.noTableIds') });

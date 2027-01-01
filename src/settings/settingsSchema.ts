@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   mealTemplates: [],
   fatSecretApiKey: '', // Users must configure their own API credentials
   fatSecretApiSecret: '', // Users must configure their own API credentials
-  fatSecretEnabled: true, // Enable FatSecret by default if credentials are present
+  fatSecretEnabled: false, // Disabled until credentials are configured (auto-enabled on upgrade if credentials exist)
   usdaEnabled: false, // USDA disabled by default
   usdaApiKey: '', // Users must configure their own USDA API key
   // NEW: Open Food Facts settings

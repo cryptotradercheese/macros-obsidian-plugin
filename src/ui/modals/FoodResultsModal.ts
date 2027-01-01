@@ -1,4 +1,4 @@
-import { App, Modal, Component } from 'obsidian';
+import { App, Modal, Component, Notice } from 'obsidian';
 import { extractServingSize } from '../../utils/nutritionUtils';
 import { fetchFoodData, FoodItem } from '../../core/api';
 import MacrosPlugin from '../../main';
@@ -10,7 +10,10 @@ export class FoodResultsModal extends Modal {
   results: FoodItem[] = [];
   selectedIndex = -1;
   private component: Component;
-  private plugin: MacrosPlugin;
+  private plugin?: MacrosPlugin;
+  private isLoading = false;
+  private requestGen = 0;
+  private isClosed = false;
 
   constructor(
     public app: App,
@@ -26,19 +29,37 @@ export class FoodResultsModal extends Modal {
   }
 
   async loadPage(page: number) {
-    this.currentPage = page;
-    this.results = await fetchFoodData(
-      this.app,
-      this.searchTerm,
-      page,
-      this.maxResults,
-      this.apiKey,
-      this.apiSecret
-    );
-    this.renderContent();
+    if (this.isLoading || page < 0) return;
+    const gen = ++this.requestGen;
+    this.isLoading = true;
+    this.selectedIndex = -1;
+
+    try {
+      const results = await fetchFoodData(
+        this.app,
+        this.searchTerm,
+        page,
+        this.maxResults,
+        this.apiKey,
+        this.apiSecret
+      );
+      if (this.isClosed || gen !== this.requestGen) return;
+      this.currentPage = page;
+      this.results = results;
+      this.renderContent();
+    } catch (error) {
+      if (this.isClosed || gen !== this.requestGen) return;
+      this.plugin?.logger?.error('Error loading food results page:', error);
+      new Notice(t('food.search.error.fetchFailed'));
+    } finally {
+      if (gen === this.requestGen) {
+        this.isLoading = false;
+      }
+    }
   }
 
   onOpen() {
+    this.isClosed = false;
     void this.loadPage(0);
 
     // Add document-level event handling - register with component for cleanup
@@ -46,9 +67,22 @@ export class FoodResultsModal extends Modal {
   }
 
   onClose() {
+    this.isClosed = true;
+    this.requestGen++;
     // Component cleanup will handle the document event listener
     this.component.unload();
     this.contentEl.empty();
+  }
+
+  private updateHighlight() {
+    const items = this.contentEl.querySelectorAll('.food-result-item');
+    items.forEach((item, index) => {
+      item.toggleClass('highlighted-result', index === this.selectedIndex);
+    });
+    const selected = this.contentEl.querySelector('.food-result-item.highlighted-result');
+    if (selected) {
+      selected.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
   }
 
   handleKeyNav = (event: KeyboardEvent) => {
@@ -56,18 +90,19 @@ export class FoodResultsModal extends Modal {
     if (displayed.length === 0) return;
 
     if (event.key === 'ArrowDown') {
+      event.preventDefault();
       this.selectedIndex = (this.selectedIndex + 1) % displayed.length;
-      this.renderContent();
-      event.preventDefault();
+      this.updateHighlight();
     } else if (event.key === 'ArrowUp') {
-      this.selectedIndex = (this.selectedIndex - 1 + displayed.length) % displayed.length;
-      this.renderContent();
       event.preventDefault();
+      this.selectedIndex = (this.selectedIndex - 1 + displayed.length) % displayed.length;
+      this.updateHighlight();
     } else if (
       event.key === 'Enter' &&
       this.selectedIndex >= 0 &&
       this.selectedIndex < displayed.length
     ) {
+      event.preventDefault();
       this.onSelect(displayed[this.selectedIndex]);
       this.close();
     }
@@ -124,7 +159,7 @@ export class FoodResultsModal extends Modal {
           foodDiv.addClass('highlighted-result');
         }
 
-        this.component.registerDomEvent(foodDiv, 'click', () => {
+        foodDiv.addEventListener('click', () => {
           this.onSelect(food);
           this.close();
         });
@@ -137,7 +172,9 @@ export class FoodResultsModal extends Modal {
       const prevBtn = navDiv.createEl('button', { text: `< ${t('general.previous')}` });
       prevBtn.addClass('mod-button');
 
-      this.component.registerDomEvent(prevBtn, 'click', () => this.loadPage(this.currentPage - 1));
+      prevBtn.addEventListener('click', () => {
+        void this.loadPage(this.currentPage - 1);
+      });
     }
 
     navDiv.createSpan({ text: ` ${t('general.page')} ${this.currentPage + 1} ` });
@@ -146,7 +183,9 @@ export class FoodResultsModal extends Modal {
       const nextBtn = navDiv.createEl('button', { text: `${t('general.next')} >` });
       nextBtn.addClass('mod-button');
 
-      this.component.registerDomEvent(nextBtn, 'click', () => this.loadPage(this.currentPage + 1));
+      nextBtn.addEventListener('click', () => {
+        void this.loadPage(this.currentPage + 1);
+      });
     }
   }
 }

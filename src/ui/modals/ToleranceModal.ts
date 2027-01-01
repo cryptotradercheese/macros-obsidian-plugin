@@ -16,6 +16,8 @@ export class ToleranceModal extends Modal {
   private isEditing: boolean;
   private targetType: 'meal' | 'food-item';
   private targetName: string;
+  private isSubmitting = false;
+  private focusTimer: number | null = null;
 
   constructor(
     app: App,
@@ -152,7 +154,7 @@ export class ToleranceModal extends Modal {
 
     // Character count
     const charCount = symptomsContainer.createDiv({
-      cls: 'tolerance-char-count',
+      cls: `tolerance-char-count${textarea.value.length > 180 ? ' char-count-warning' : ''}`,
       text: `${textarea.value.length}/200`,
     });
 
@@ -191,11 +193,14 @@ export class ToleranceModal extends Modal {
       });
 
       this.component.registerDomEvent(removeBtn, 'click', async () => {
+        if (this.isSubmitting) return;
+        this.isSubmitting = true;
         try {
           await this.onSubmit(null); // null removes the tolerance
           new Notice(t('tolerances.toleranceRemoved'));
           this.close();
         } catch (error) {
+          this.isSubmitting = false;
           this.plugin.logger.error('Error removing tolerance:', error);
           new Notice(t('tolerances.removeError', { error: (error as Error).message }));
         }
@@ -208,6 +213,7 @@ export class ToleranceModal extends Modal {
     });
 
     this.component.registerDomEvent(saveBtn, 'click', async () => {
+      if (this.isSubmitting) return;
       const symptoms = textarea.value.trim();
 
       if (symptoms.length > 200) {
@@ -225,11 +231,12 @@ export class ToleranceModal extends Modal {
         return;
       }
 
+      this.isSubmitting = true;
       try {
         const toleranceData: ToleranceData = {
           severity: selectedSeverity,
           symptoms: symptoms,
-          dateAdded: new Date().toISOString(),
+          dateAdded: this.currentTolerance?.dateAdded || new Date().toISOString(),
         };
 
         await this.onSubmit(toleranceData);
@@ -241,6 +248,7 @@ export class ToleranceModal extends Modal {
         new Notice(successMsg);
         this.close();
       } catch (error) {
+        this.isSubmitting = false;
         this.plugin.logger.error('Error saving tolerance:', error);
         new Notice(t('tolerances.saveError', { error: (error as Error).message }));
       }
@@ -257,15 +265,22 @@ export class ToleranceModal extends Modal {
     });
 
     // Focus the textarea
-    window.setTimeout(() => {
-      textarea.focus();
-      if (this.isEditing) {
-        textarea.select();
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (textarea.isConnected) {
+        textarea.focus();
+        if (this.isEditing) {
+          textarea.select();
+        }
       }
     }, 100);
   }
 
   onClose() {
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

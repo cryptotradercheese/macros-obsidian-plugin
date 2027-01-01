@@ -24,7 +24,7 @@ interface MacrosCalcRenderer {
  */
 export class MacroService {
   private plugin: MacrosPlugin;
-  private static instance: MacroService;
+  private static instance: MacroService | null = null;
 
   // Tracking for active renderers with proper typing
   _activeMacrosCalcRenderers: Set<MacrosCalcRenderer> = new Set();
@@ -40,6 +40,8 @@ export class MacroService {
   static init(plugin: MacrosPlugin): MacroService {
     if (!this.instance) {
       this.instance = new MacroService(plugin);
+    } else {
+      this.instance.plugin = plugin;
     }
     return this.instance;
   }
@@ -48,7 +50,10 @@ export class MacroService {
    * Clean up resources when plugin is unloaded
    */
   static unload(): void {
-    this.instance = null;
+    if (this.instance) {
+      this.instance._activeMacrosCalcRenderers.clear();
+      this.instance = null;
+    }
   }
 
   /**
@@ -96,25 +101,25 @@ export class MacroService {
     const macroLines = this.macroTables.get(id);
     if (!macroLines) return 0;
 
-    let currentMeal = '';
+    let inSection = false;
 
     macroLines.forEach((line) => {
       const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) {
+        return;
+      }
       const lower = trimmed.toLowerCase();
       if (lower.startsWith('meal:') || lower.startsWith('group:')) {
-        // Track meal or group section context
-        currentMeal = trimmed.substring(lower.startsWith('group:') ? 6 : 5).trim();
-      } else if (trimmed.startsWith('-') && currentMeal) {
-        // Process meal/group item
+        inSection = true;
+      } else if ((trimmed.startsWith('-') || trimmed.startsWith('*')) && inSection) {
         const itemText = trimmed.substring(1).trim();
         const macroData = this.processSingleFoodItem(itemText);
 
         if (macroData) {
           total += macroData.calories;
         }
-      } else if (trimmed && !trimmed.startsWith('-') && !lower.startsWith('id:')) {
-        // Process individual food item
-        currentMeal = ''; // Reset meal/group context
+      } else if (!trimmed.startsWith('-') && !trimmed.startsWith('*') && !lower.startsWith('id:')) {
+        inSection = false;
         const macroData = this.processSingleFoodItem(trimmed);
 
         if (macroData) {
@@ -138,19 +143,19 @@ export class MacroService {
       totalCarbs = 0,
       totalCalories = 0;
 
-    // SIMPLIFIED: No complex merging needed since we handle duplicates at write time
     this.plugin.logger.debug(`Processing ${lines.length} lines`);
 
-    // Track the current meal context
-    let currentMeal = '';
+    let inSection = false;
 
     for (const line of lines) {
       const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) {
+        continue;
+      }
       const lower = trimmed.toLowerCase();
       if (lower.startsWith('meal:') || lower.startsWith('group:')) {
-        currentMeal = trimmed.substring(lower.startsWith('group:') ? 6 : 5).trim();
-      } else if (trimmed.startsWith('-') && currentMeal) {
-        // Process bullet point (meal/group item)
+        inSection = true;
+      } else if ((trimmed.startsWith('-') || trimmed.startsWith('*')) && inSection) {
         const itemText = trimmed.substring(1).trim();
         const macroData = this.processSingleFoodItem(itemText);
 
@@ -160,9 +165,8 @@ export class MacroService {
           totalCarbs += macroData.carbs;
           totalCalories += macroData.calories;
         }
-      } else if (trimmed && !trimmed.startsWith('-') && !lower.startsWith('id:')) {
-        // Regular food item (not under a meal/group)
-        currentMeal = '';
+      } else if (!trimmed.startsWith('-') && !trimmed.startsWith('*') && !lower.startsWith('id:')) {
+        inSection = false;
 
         const macroData = this.processSingleFoodItem(trimmed);
 
@@ -252,16 +256,18 @@ export class MacroService {
 
       this.plugin.logger.debug(`MacroService processing ${tableLines.length} lines for ID: ${id}`);
 
-      let currentMeal = '';
+      let inSection = false;
 
-      // Process lines directly, supporting both meal: and group: sections
+      // Process lines directly, supporting meal:/group: sections, -/* bullets, and comments
       for (const line of tableLines) {
         const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) {
+          continue;
+        }
         const lower = trimmed.toLowerCase();
         if (lower.startsWith('meal:') || lower.startsWith('group:')) {
-          currentMeal = trimmed.substring(lower.startsWith('group:') ? 6 : 5).trim();
-        } else if (trimmed.startsWith('-') && currentMeal) {
-          // Process meal/group item
+          inSection = true;
+        } else if ((trimmed.startsWith('-') || trimmed.startsWith('*')) && inSection) {
           const itemText = trimmed.substring(1).trim();
           const macroData = this.processSingleFoodItem(itemText);
 
@@ -271,9 +277,12 @@ export class MacroService {
             total.carbs += macroData.carbs;
             total.calories += macroData.calories;
           }
-        } else if (trimmed && !trimmed.startsWith('-') && !lower.startsWith('id:')) {
-          // Process individual food item
-          currentMeal = '';
+        } else if (
+          !trimmed.startsWith('-') &&
+          !trimmed.startsWith('*') &&
+          !lower.startsWith('id:')
+        ) {
+          inSection = false;
           const macroData = this.processSingleFoodItem(trimmed);
 
           if (macroData) {

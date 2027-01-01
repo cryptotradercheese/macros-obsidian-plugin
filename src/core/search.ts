@@ -7,8 +7,13 @@
  */
 
 import { App } from 'obsidian';
-import { fetchFatSecretFoodById, fetchFoodData, FoodItem } from './api';
-import { getUsdaFoodById, searchFoods, searchFoodsWithFallback, UsdaFoodResult } from './usda';
+import {
+  fetchFatSecretFoodById,
+  fetchFoodData,
+  FoodItem,
+  parseFatSecretDescriptionGrams,
+} from './api';
+import { getUsdaFoodById, searchFoodsWithFallback, UsdaFoodResult } from './usda';
 import { getOffProductDetails, OffFoodResult, searchOpenFoodFacts } from './openFoodFacts';
 
 /**
@@ -30,6 +35,7 @@ export interface UnifiedFoodResult {
   dataType?: string; // USDA data type (Foundation, SR Legacy, Survey (FNDDS), Experimental, Branded)
   // Structured per-serving macros; undefined when not reported by the source API
   calories?: number;
+  kj?: number;
   protein?: number;
   fat?: number;
   carbs?: number;
@@ -59,6 +65,7 @@ export function usdaResultToUnified(item: UsdaFoodResult): UnifiedFoodResult {
     source: 'usda' as const,
     sourceUrl: item.sourceUrl,
     brandName: item.brandName,
+    categories: item.categories,
     ingredients: item.ingredients,
     isFoundation: item.isFoundation,
     isBranded: item.isBranded,
@@ -67,6 +74,7 @@ export function usdaResultToUnified(item: UsdaFoodResult): UnifiedFoodResult {
     isExperimental: item.isExperimental,
     dataType: item.dataType,
     calories: item.calories,
+    kj: item.kj,
     protein: item.protein,
     fat: item.fat,
     carbs: item.carbs,
@@ -88,6 +96,7 @@ export function offResultToUnified(item: OffFoodResult): UnifiedFoodResult {
     sourceUrl: item.sourceUrl,
     brandName: item.brands,
     calories: item.calories,
+    kj: item.kj,
     protein: item.protein,
     fat: item.fat,
     carbs: item.carbs,
@@ -156,54 +165,55 @@ export async function searchFatSecret(
   try {
     const results = await fetchFoodData(app, query, page, pageSize, apiKey, apiSecret);
 
-    return results.map((item: FoodItem) => {
-      // Extract original serving size in grams and normalize all nutrients to per 100g
-      const servingMatch = item.food_description.match(/Per\s*(\d+(?:\.\d+)?)\s*g\b/i);
-      const originalGrams = servingMatch ? parseFloat(servingMatch[1]) : 100;
-      const scaleTo100g = originalGrams > 0 && originalGrams !== 100 ? 100 / originalGrams : 1;
+    return results
+      .map((item: FoodItem): UnifiedFoodResult | null => {
+        const originalGrams = parseFatSecretDescriptionGrams(item.food_description);
+        if (originalGrams === null || originalGrams <= 0) return null;
+        const scaleTo100g = originalGrams !== 100 ? 100 / originalGrams : 1;
 
-      // Generate a consistent unique ID for FatSecret items using food_id when available
-      const id = item.food_id
-        ? `fs_${item.food_id}`
-        : `fs_${item.food_name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '_')}`;
+        const id = item.food_id
+          ? `fs_${item.food_id}`
+          : `fs_${item.food_name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '_')}`;
 
-      const parseMacroMatch = (pattern: RegExp, decimals: number): number | undefined => {
-        const match = item.food_description.match(pattern);
-        if (!match) return undefined;
-        const parsed = parseFloat(match[1]);
-        if (!Number.isFinite(parsed)) return undefined;
-        if (scaleTo100g === 1) return parsed;
-        const factor = Math.pow(10, decimals);
-        return Math.round(parsed * scaleTo100g * factor) / factor;
-      };
+        const parseMacroMatch = (pattern: RegExp, decimals: number): number | undefined => {
+          const match = item.food_description.match(pattern);
+          if (!match) return undefined;
+          const parsed = parseFloat(match[1].replace(/,/g, ''));
+          if (!Number.isFinite(parsed)) return undefined;
+          if (scaleTo100g === 1) return parsed;
+          const factor = Math.pow(10, decimals);
+          return Math.round(parsed * scaleTo100g * factor) / factor;
+        };
 
-      const calories = parseMacroMatch(/Calories:\s*(\d+(?:\.\d+)?)kcal/i, 1);
-      const fat = parseMacroMatch(/Fat:\s*(\d+(?:\.\d+)?)g/i, 2);
-      const carbs = parseMacroMatch(/Carbs:\s*(\d+(?:\.\d+)?)g/i, 2);
-      const protein = parseMacroMatch(/Protein:\s*(\d+(?:\.\d+)?)g/i, 2);
+        const calories = parseMacroMatch(/Calories:\s*([\d,]+(?:\.\d+)?)kcal/i, 1);
+        const fat = parseMacroMatch(/Fat:\s*([\d,]+(?:\.\d+)?)g/i, 2);
+        const carbs = parseMacroMatch(/Carbs:\s*([\d,]+(?:\.\d+)?)g/i, 2);
+        const protein = parseMacroMatch(/Protein:\s*([\d,]+(?:\.\d+)?)g/i, 2);
 
-      const descParts: string[] = [];
-      if (calories !== undefined) descParts.push(`Calories: ${calories}kcal`);
-      if (fat !== undefined) descParts.push(`Fat: ${fat}g`);
-      if (carbs !== undefined) descParts.push(`Carbs: ${carbs}g`);
-      if (protein !== undefined) descParts.push(`Protein: ${protein}g`);
-      const normalizedDescription =
-        descParts.length > 0 ? `Per 100g - ${descParts.join(' | ')}` : 'Per 100g';
+        const descParts: string[] = [];
+        if (calories !== undefined) descParts.push(`Calories: ${calories}kcal`);
+        if (fat !== undefined) descParts.push(`Fat: ${fat}g`);
+        if (carbs !== undefined) descParts.push(`Carbs: ${carbs}g`);
+        if (protein !== undefined) descParts.push(`Protein: ${protein}g`);
+        const normalizedDescription =
+          descParts.length > 0 ? `Per 100g - ${descParts.join(' | ')}` : 'Per 100g';
 
-      return {
-        id,
-        name: item.food_name,
-        description: normalizedDescription,
-        gramsServing: 100,
-        source: 'fatsecret' as const,
-        sourceUrl: item.food_url,
-        calories,
-        fat,
-        carbs,
-        protein,
-        raw: item,
-      };
-    });
+        return {
+          id,
+          name: item.food_name,
+          brandName: item.brand_name?.trim() || undefined,
+          description: normalizedDescription,
+          gramsServing: 100,
+          source: 'fatsecret' as const,
+          sourceUrl: item.food_url,
+          calories,
+          fat,
+          carbs,
+          protein,
+          raw: item,
+        };
+      })
+      .filter((r): r is UnifiedFoodResult => r !== null);
   } catch {
     return [];
   }
@@ -286,6 +296,8 @@ export async function searchFatSecretById(
         source: 'fatsecret' as const,
         sourceUrl: detail.foodUrl,
         brandName: detail.brandName,
+        categories: detail.categories,
+        imageUrl: detail.imageUrl,
         calories: detail.calories,
         protein: detail.protein,
         fat: detail.fat,
@@ -313,10 +325,14 @@ export async function searchOpenFoodFactsById(
       return [offResultToUnified(direct)];
     }
 
-    // Try UPC-A / EAN-13 leading-zero variants when 12–13 digits
+    // Try UPC-A <-> EAN-13 leading-zero variants (including US/Canada 12-digit UPC-A starting with 0)
     const variants: string[] = [];
-    if (id.length === 12 && !id.startsWith('0')) variants.push(`0${id}`);
+    if (id.length === 12) variants.push(`0${id}`);
     if (id.length === 13 && id.startsWith('0')) variants.push(id.slice(1));
+    if (id.length === 14 && id.startsWith('0')) {
+      variants.push(id.slice(1));
+      if (id.startsWith('00')) variants.push(id.slice(2));
+    }
     for (const variant of variants) {
       const alt = await getOffProductDetails(app, variant, userLocale);
       if (alt) {
@@ -434,50 +450,45 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
     }
   }
 
-  // Convert back to array and sort by enhanced priority
+  // Convert back to array and sort by enhanced priority while preserving API relevance order within tiers
   const deduped = Array.from(resultMap.values());
+  const originalOrder = new Map<UnifiedFoodResult, number>();
+  deduped.forEach((r, idx) => originalOrder.set(r, idx));
 
-  // Enhanced sorting with Open Food Facts considerations
+  const getPriority = (r: UnifiedFoodResult): number => {
+    if (r.source === 'usda' && r.isFoundation) return 8;
+    if (r.source === 'usda' && r.isSrLegacy) return 7;
+    if (r.source === 'usda' && r.isSurvey) return 6;
+    if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 5;
+    if (r.source === 'fatsecret') return 4;
+    if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 3;
+    if (r.source === 'usda' && r.isBranded) return 2;
+    if (r.source === 'usda' && r.isExperimental) return 1;
+    return 0;
+  };
+
   return deduped.sort((a, b) => {
-    // Primary sort: Enhanced source and type priority
-    const getPriority = (r: UnifiedFoodResult): number => {
-      if (r.source === 'usda' && r.isFoundation) return 7;
-      if (r.source === 'usda' && r.isSrLegacy) return 6;
-      if (r.source === 'usda' && r.isSurvey) return 5;
-      if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 4;
-      if (r.source === 'fatsecret') return 3;
-      if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 2;
-      if (r.source === 'usda' && r.isBranded) return 1;
-      return 0;
-    };
-
     const priorityDiff = getPriority(b) - getPriority(a);
     if (priorityDiff !== 0) return priorityDiff;
 
-    // Secondary sort for Open Food Facts: nutrition grade and completeness
     if (a.source === 'openfoodfacts' && b.source === 'openfoodfacts') {
-      // Prefer better nutrition grades (A > B > C > D > E)
-      if (a.nutritionGrade && b.nutritionGrade) {
-        const gradeDiff = a.nutritionGrade.localeCompare(b.nutritionGrade);
-        if (gradeDiff !== 0) return gradeDiff;
-      }
+      const aGrade = (a.nutritionGrade ?? 'z').toLowerCase();
+      const bGrade = (b.nutritionGrade ?? 'z').toLowerCase();
+      const gradeDiff = aGrade.localeCompare(bGrade);
+      if (gradeDiff !== 0) return gradeDiff;
 
-      // Then by completeness
       const aCompleteness = a.completeness || 0;
       const bCompleteness = b.completeness || 0;
       if (bCompleteness !== aCompleteness) return bCompleteness - aCompleteness;
     }
 
-    // Final sort: alphabetical by name
-    return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    return (originalOrder.get(a) ?? 0) - (originalOrder.get(b) ?? 0);
   });
 }
 
 /**
- * Enhanced name normalization for better deduplication
- * @param name Food name
- * @param brand Optional brand name
- * @returns string Normalized key for deduplication
+ * Enhanced name normalization for better deduplication.
+ * Preserves nutrition-critical preparation states (raw, cooked, dried, fried, etc.).
  */
 function normalizeNameForDedupe(name: string, brand?: string): string {
   // Convert to lowercase and remove punctuation while preserving Unicode letters/numbers
@@ -487,14 +498,9 @@ function normalizeNameForDedupe(name: string, brand?: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Remove common prefixes/suffixes that might cause duplicates
+  // Remove corporate / source-specific descriptors only (NEVER strip raw/cooked/dried/etc.)
   normalized = normalized
-    .replace(/^(organic|natural|fresh|raw|cooked|baked|fried|grilled|dried|frozen)\s+/i, '')
-    .replace(/\s+(organic|natural|fresh|raw|cooked|baked|fried|grilled|dried|frozen)$/i, '')
-    .replace(/\s+(brand|foods?|products?|company|inc|llc|corp)$/i, '');
-
-  // Remove source-specific descriptors that might cause over-deduplication
-  normalized = normalized
+    .replace(/\s+(brand|foods?|products?|company|inc|llc|corp)$/i, '')
     .replace(/\s+(foundation|branded|sr\s*legacy|usda|fdc|open\s*food\s*facts|off)\s*/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -602,10 +608,13 @@ export async function searchFoundationFoodsOnly(
   app: App,
   query: string,
   pageSize: number,
-  apiKey: string
+  apiKey: string,
+  page = 0
 ): Promise<UnifiedFoodResult[]> {
   try {
-    const results = await searchFoods(app, query, 0, pageSize, apiKey, ['Foundation']);
+    const results = await searchFoodsWithFallback(app, query, page, pageSize, apiKey, [
+      'Foundation',
+    ]);
 
     // Filter to only Foundation Foods
     const foundationResults = results.filter((item) => item.isFoundation).map(usdaResultToUnified);

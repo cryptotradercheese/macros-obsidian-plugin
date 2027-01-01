@@ -116,18 +116,38 @@ export class BarcodeScanner extends Component {
           reject(new Error('Video element not available'));
           return;
         }
+        const video = this.video;
 
-        if (this.video.readyState >= 1) {
-          this.video
+        if (video.readyState >= 2) {
+          video
             .play()
             .then(() => resolve())
             .catch(reject);
           return;
         }
 
-        this.video.addEventListener('loadedmetadata', () => resolve(), { once: true });
-        this.video.addEventListener('error', reject, { once: true });
-        this.video.play().catch(reject);
+        const onReady = () => {
+          video.removeEventListener('error', onError);
+          video
+            .play()
+            .then(() => resolve())
+            .catch(reject);
+        };
+        const onError = (ev: Event) => {
+          video.removeEventListener('loadeddata', onReady);
+          const err =
+            ev instanceof ErrorEvent && ev.error instanceof Error
+              ? ev.error
+              : new Error('Video load error');
+          reject(err);
+        };
+
+        video.addEventListener('loadeddata', onReady, { once: true });
+        video.addEventListener('error', onError, { once: true });
+        // Trigger playback load on browsers that require play() to fetch frames
+        video.play().catch(() => {
+          // Ignore premature play rejection; onReady will call play() once data is loaded
+        });
       });
 
       await this.initializeDecoder();
@@ -249,25 +269,23 @@ export class BarcodeScanner extends Component {
               }
             }
             return;
-          } finally {
-            this.isDecoding = false;
           }
 
           if (result) {
+            const rawFormat = result.getBarcodeFormat ? result.getBarcodeFormat() : result.format;
             this.plugin.logger.debug('Barcode detected', {
               code: result.getText ? result.getText() : result.text,
-              format: result.getBarcodeFormat ? result.getBarcodeFormat() : result.format,
+              format: rawFormat,
             });
 
             const barcodeResult: BarcodeResult = {
               code: result.getText ? result.getText() : result.text || result.code || '',
-              format: result.getBarcodeFormat
-                ? result.getBarcodeFormat().toString()
-                : result.format || 'Unknown',
+              format: BarcodeUtils.formatZxingBarcodeFormat(rawFormat),
             };
 
             this.stopScanning();
             this.onBarcodeDetected(barcodeResult);
+            return;
           }
 
           // Debug: Check if we're getting valid image data
@@ -290,7 +308,8 @@ export class BarcodeScanner extends Component {
               });
             }
           }
-          // NotFoundException is normal when no barcode is detected
+        } finally {
+          this.isDecoding = false;
         }
       })();
     }, 300);
@@ -314,6 +333,7 @@ export class BarcodeScanner extends Component {
 
   stopScanning(): void {
     this.scanning = false;
+    this.isDecoding = false;
 
     if (this.scanInterval) {
       window.clearInterval(this.scanInterval);
@@ -339,7 +359,10 @@ export class BarcodeScanner extends Component {
         fileSize: file.size,
       });
 
-      if (!file.type.startsWith('image/')) {
+      const isImageType =
+        file.type.startsWith('image/') ||
+        (!file.type && /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name));
+      if (!isImageType) {
         throw new Error('Please select a valid image file (JPG, PNG, etc.)');
       }
 
@@ -601,7 +624,8 @@ export class BarcodeScannerModal extends Modal {
   private controlsContainer: HTMLElement;
   private statusElement: HTMLElement;
   private isScanning = false;
-  private cameraButton: HTMLButtonElement;
+  private closed = false;
+  private cameraButton?: HTMLButtonElement;
   private uploadButton: HTMLButtonElement;
   private uploadInput: HTMLInputElement;
 
@@ -753,18 +777,28 @@ export class BarcodeScannerModal extends Modal {
   }
 
   private async startCameraScanning(): Promise<void> {
-    if (this.isScanning) return;
+    if (this.isScanning || this.closed) return;
 
     try {
       this.statusElement.textContent = 'Requesting camera access...';
-      this.cameraButton.textContent = '⏳ Initializing...';
-      this.cameraButton.disabled = true;
+      if (this.cameraButton) {
+        this.cameraButton.textContent = '⏳ Initializing...';
+        this.cameraButton.disabled = true;
+      }
 
       const cameraReady = await this.scanner.initializeCamera();
 
+      // If modal was closed while awaiting camera permission, release stream immediately
+      if (this.closed) {
+        this.scanner.stopScanning();
+        return;
+      }
+
       if (!cameraReady) {
-        this.cameraButton.textContent = '📷 Start camera scan';
-        this.cameraButton.disabled = false;
+        if (this.cameraButton) {
+          this.cameraButton.textContent = '📷 Start camera scan';
+          this.cameraButton.disabled = false;
+        }
         return;
       }
 
@@ -782,14 +816,24 @@ export class BarcodeScannerModal extends Modal {
       this.statusElement.textContent = 'Point camera at barcode... Hold steady for best results.';
 
       await this.scanner.startScanning(video);
+      if (this.closed) {
+        this.scanner.stopScanning();
+        return;
+      }
       this.isScanning = true;
 
       this.updateControlButtons(true);
     } catch (error: unknown) {
+      if (this.closed) {
+        this.scanner?.stopScanning();
+        return;
+      }
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.handleScanError(`Camera scanning failed: ${errorMessage}`);
-      this.cameraButton.textContent = '📷 Start camera scan';
-      this.cameraButton.disabled = false;
+      if (this.cameraButton) {
+        this.cameraButton.textContent = '📷 Start camera scan';
+        this.cameraButton.disabled = false;
+      }
     }
   }
 
@@ -821,16 +865,19 @@ export class BarcodeScannerModal extends Modal {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
       this.handleScanError(`Image scan failed: ${errorMessage}`);
     } finally {
-      this.uploadButton.textContent = '🖼️ upload image';
-      this.uploadButton.disabled = false;
-      this.uploadInput.value = '';
+      if (this.uploadButton) {
+        this.uploadButton.textContent = '🖼️ Upload image';
+        this.uploadButton.disabled = false;
+      }
+      if (this.uploadInput) {
+        this.uploadInput.value = '';
+      }
     }
   }
 
   private showManualEntry(): void {
     const modal = new ManualBarcodeEntryModal(this.app, (barcode) => {
       this.onBarcodeScanned(barcode);
-      this.close();
     });
 
     modal.open();
@@ -862,17 +909,26 @@ export class BarcodeScannerModal extends Modal {
 
   private updateControlButtons(scanning: boolean): void {
     if (scanning) {
-      this.cameraButton.textContent = '⏹️ stop scanning';
-      this.cameraButton.disabled = false;
-      this.uploadButton.disabled = true;
+      if (this.cameraButton) {
+        this.cameraButton.textContent = '⏹️ Stop scanning';
+        this.cameraButton.disabled = false;
+      }
+      if (this.uploadButton) {
+        this.uploadButton.disabled = true;
+      }
     } else {
-      this.cameraButton.textContent = '📷 Start camera scan';
-      this.cameraButton.disabled = false;
-      this.uploadButton.disabled = false;
+      if (this.cameraButton) {
+        this.cameraButton.textContent = '📷 Start camera scan';
+        this.cameraButton.disabled = false;
+      }
+      if (this.uploadButton) {
+        this.uploadButton.disabled = false;
+      }
     }
   }
 
   onClose(): void {
+    this.closed = true;
     if (this.scanner) {
       this.scanner.stopScanning();
       this.scanner.unload();

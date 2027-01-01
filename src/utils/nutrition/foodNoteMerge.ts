@@ -15,6 +15,7 @@ export interface ParsedFrontmatterResult {
   hasFrontmatter: boolean;
   props: Record<string, unknown>;
   body: string;
+  parseError?: string;
 }
 
 export interface MergeFrontmatterResult {
@@ -29,6 +30,30 @@ export interface MergeFoodNoteResult {
   skippedKeys: string[];
 }
 
+const hasOwn = (obj: Record<string, unknown>, key: string): boolean =>
+  Boolean(Object.prototype.hasOwnProperty.call(obj, key));
+
+/**
+ * Built-in equivalence groups so merging between default snake_case notes and
+ * Templater camelCase notes (e.g. `Food.md`) merges into existing keys instead
+ * of duplicating metadata or legacy keys.
+ */
+const BUILTIN_EQUIVALENCE_GROUPS: readonly (readonly string[])[] = [
+  ['sugar', 'sugars'],
+  ['brand', 'brands', 'brand_name'],
+  ['ecoscore', 'ecoScore'],
+  ['source_url', 'sourceUrl'],
+  ['fdc_id', 'fdcId'],
+  ['data_type', 'dataType'],
+  ['foundation_food', 'foundationFood'],
+  ['off_code', 'offCode'],
+  ['nutrition_grade', 'nutritionGrade'],
+  ['nova_group', 'novaGroup'],
+  ['data_quality', 'dataQuality'],
+  ['image_url', 'imageUrl'],
+  ['default_serving_size', 'defaultServingSize'],
+];
+
 /**
  * Determine whether a YAML frontmatter value counts as present (non-empty).
  * Explicit `0` and `false` are real reported values and count as present.
@@ -39,7 +64,7 @@ export function isPropertyValuePresent(value: unknown): boolean {
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value === 'boolean') return true;
   if (value instanceof Date) return !Number.isNaN(value.getTime());
-  if (Array.isArray(value)) return value.length > 0;
+  if (Array.isArray(value)) return value.some(isPropertyValuePresent);
   if (typeof value === 'object') return Object.keys(value).length > 0;
   return true;
 }
@@ -49,7 +74,7 @@ export function isPropertyValuePresent(value: unknown): boolean {
  */
 export function splitFrontmatter(markdown: string): SplitFrontmatterResult {
   const normalized = markdown.replace(/^\uFEFF/, '');
-  const match = normalized.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const match = normalized.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   if (match) {
     return {
       hasFrontmatter: true,
@@ -57,7 +82,7 @@ export function splitFrontmatter(markdown: string): SplitFrontmatterResult {
       body: normalized.slice(match[0].length),
     };
   }
-  const emptyMatch = normalized.match(/^---\r?\n---(?:\r?\n|$)/);
+  const emptyMatch = normalized.match(/^---[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/);
   if (emptyMatch) {
     return {
       hasFrontmatter: true,
@@ -74,75 +99,121 @@ export function splitFrontmatter(markdown: string): SplitFrontmatterResult {
 
 /**
  * Parse the leading YAML frontmatter of a Markdown document into a plain record.
+ * Never silently discards existing frontmatter on YAML syntax errors (sets `parseError`).
  */
 export function parseFrontmatterRecord(markdown: string): ParsedFrontmatterResult {
   const { hasFrontmatter, yamlText, body } = splitFrontmatter(markdown);
-  if (!hasFrontmatter || !yamlText.trim()) {
-    return { hasFrontmatter, props: {}, body };
+  if (!hasFrontmatter) {
+    return { hasFrontmatter: false, props: {}, body };
+  }
+  if (!yamlText.trim()) {
+    return { hasFrontmatter: true, props: {}, body };
   }
   try {
     const parsed: unknown = parseYaml(yamlText);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    if (parsed === null || parsed === undefined) {
+      return { hasFrontmatter: true, props: {}, body };
+    }
+    if (typeof parsed === 'object' && !Array.isArray(parsed)) {
       return {
         hasFrontmatter: true,
         props: { ...(parsed as Record<string, unknown>) },
         body,
       };
     }
-  } catch {
-    // Fall through to empty record if YAML cannot be parsed
+    // Non-object (e.g. Markdown horizontal rules `---\n# Heading\n---`):
+    // treat as plain body so no document text is ever lost.
+    return {
+      hasFrontmatter: false,
+      props: {},
+      body: markdown.replace(/^\uFEFF/, ''),
+    };
+  } catch (err) {
+    return {
+      hasFrontmatter: true,
+      props: {},
+      body,
+      parseError: err instanceof Error ? err.message : 'Invalid YAML frontmatter',
+    };
   }
-  return { hasFrontmatter, props: {}, body };
 }
 
 /**
- * Resolve which key in `existingProps` an incoming key should map to:
- *  1. Exact match in `existingProps`
- *  2. Matching property alias (bidirectional: canonical <-> configured alias)
- *  3. Otherwise the incoming key itself (will be appended)
+ * Collect all equivalent key names for `incomingKey` (case-insensitive + user
+ * propertyAliases + built-in metadata equivalence groups).
+ */
+function getEquivalentKeys(incomingKey: string, propertyAliases?: PropertyAliasesMap): string[] {
+  const candidates: string[] = [incomingKey];
+  const lowerSet = new Set<string>([incomingKey.toLowerCase()]);
+  const add = (k: string) => {
+    const low = k.toLowerCase();
+    if (!lowerSet.has(low)) {
+      lowerSet.add(low);
+      candidates.push(k);
+    }
+  };
+
+  for (const group of BUILTIN_EQUIVALENCE_GROUPS) {
+    if (group.some((k) => lowerSet.has(k.toLowerCase()))) {
+      for (const k of group) add(k);
+    }
+  }
+
+  if (propertyAliases) {
+    for (const [canonicalKey, aliases] of Object.entries(propertyAliases)) {
+      if (!Array.isArray(aliases)) continue;
+      const matchesCanonical = lowerSet.has(canonicalKey.toLowerCase());
+      const matchesAlias = aliases.some((a) => lowerSet.has(a.toLowerCase()));
+      if (matchesCanonical || matchesAlias) {
+        add(canonicalKey);
+        for (const a of aliases) add(a);
+      }
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Resolve which key in `existingProps` an incoming key should map to, AND report
+ * whether ANY equivalent alias key already holds a present value (avoiding shadowed nulls).
  */
 function resolveTargetKey(
   existingProps: Record<string, unknown>,
   incomingKey: string,
   propertyAliases?: PropertyAliasesMap
-): string {
-  if (incomingKey in existingProps) {
-    return incomingKey;
-  }
+): { targetKey: string; anyEquivalentPresent: boolean } {
+  const equivalents = getEquivalentKeys(incomingKey, propertyAliases);
+  const existingKeys = Object.keys(existingProps);
 
-  if (propertyAliases) {
-    const existingKeys = Object.keys(existingProps);
-    const findExisting = (candidate: string): string | undefined => {
-      if (candidate in existingProps) return candidate;
-      const lower = candidate.toLowerCase();
-      return existingKeys.find((k) => k.toLowerCase() === lower);
-    };
-
-    // Case A: incomingKey is a canonical key with configured aliases
-    const aliasesForIncoming = propertyAliases[incomingKey];
-    if (Array.isArray(aliasesForIncoming)) {
-      for (const alias of aliasesForIncoming) {
-        const hit = findExisting(alias);
-        if (hit !== undefined) return hit;
-      }
+  const matchedExistingKeys: string[] = [];
+  for (const candidate of equivalents) {
+    if (hasOwn(existingProps, candidate) && !matchedExistingKeys.includes(candidate)) {
+      matchedExistingKeys.push(candidate);
+      continue;
     }
-
-    // Case B: incomingKey is itself a configured alias for some canonical key
-    const incomingLower = incomingKey.toLowerCase();
-    for (const [canonicalKey, aliases] of Object.entries(propertyAliases)) {
-      if (!Array.isArray(aliases)) continue;
-      if (aliases.some((a) => a.toLowerCase() === incomingLower)) {
-        const canonicalHit = findExisting(canonicalKey);
-        if (canonicalHit !== undefined) return canonicalHit;
-        for (const siblingAlias of aliases) {
-          const siblingHit = findExisting(siblingAlias);
-          if (siblingHit !== undefined) return siblingHit;
-        }
+    const lower = candidate.toLowerCase();
+    for (const ek of existingKeys) {
+      if (ek.toLowerCase() === lower && !matchedExistingKeys.includes(ek)) {
+        matchedExistingKeys.push(ek);
       }
     }
   }
 
-  return incomingKey;
+  const presentMatch = matchedExistingKeys.find((k) => isPropertyValuePresent(existingProps[k]));
+  if (presentMatch !== undefined) {
+    return { targetKey: presentMatch, anyEquivalentPresent: true };
+  }
+  if (matchedExistingKeys.length > 0) {
+    return { targetKey: matchedExistingKeys[0], anyEquivalentPresent: false };
+  }
+  return { targetKey: incomingKey, anyEquivalentPresent: false };
+}
+
+function areValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  return false;
 }
 
 /**
@@ -151,7 +222,7 @@ function resolveTargetKey(
  *   and present in `incomingProps`.
  * - `'update-existing'`: write all properties that are present in `incomingProps`
  *   into `existingProps`, preserving all other existing properties (including ones
- *   absent in `incomingProps` or custom properties).
+ *   absent in `incomingProps`, existing `created` timestamp, and custom properties).
  */
 export function mergeFrontmatterProperties(
   existingProps: Record<string, unknown>,
@@ -168,19 +239,32 @@ export function mergeFrontmatterProperties(
       continue;
     }
 
-    const targetKey = resolveTargetKey(merged, incomingKey, propertyAliases);
-    const existingPresent = isPropertyValuePresent(merged[targetKey]);
+    const { targetKey, anyEquivalentPresent } = resolveTargetKey(
+      merged,
+      incomingKey,
+      propertyAliases
+    );
+
+    // Never overwrite an existing note's original `created` timestamp on merge
+    if (targetKey.toLowerCase() === 'created' && anyEquivalentPresent) {
+      skippedKeys.push(targetKey);
+      continue;
+    }
 
     if (mode === 'fill-missing') {
-      if (!existingPresent) {
+      if (!anyEquivalentPresent) {
         merged[targetKey] = incomingVal;
         writtenKeys.push(targetKey);
       } else {
         skippedKeys.push(targetKey);
       }
     } else {
-      merged[targetKey] = incomingVal;
-      writtenKeys.push(targetKey);
+      if (areValuesEqual(merged[targetKey], incomingVal)) {
+        skippedKeys.push(targetKey);
+      } else {
+        merged[targetKey] = incomingVal;
+        writtenKeys.push(targetKey);
+      }
     }
   }
 
@@ -189,7 +273,7 @@ export function mergeFrontmatterProperties(
 
 /**
  * Serialize merged frontmatter properties back into Markdown with:
- * - Clean empty YAML properties (`property:` rather than `property: null`)
+ * - Clean empty YAML properties (`property:` rather than `property: null`), safe on CRLF & multiline scalars
  * - Plain decimal numbers (no scientific notation like `2e-7`)
  * - Untouched original Markdown body
  */
@@ -201,13 +285,15 @@ export function serializeMergedMarkdown(
   for (const [k, v] of Object.entries(mergedProps)) {
     sanitizedProps[k] = v === undefined ? null : v;
   }
-  const rawYaml = stringifyYaml(sanitizedProps);
-  const cleanYaml = normalizeScientificNotation(rawYaml.replace(/: null$/gm, ':'));
-  const yamlBlock = cleanYaml.endsWith('\n') ? cleanYaml : `${cleanYaml}\n`;
-  if (originalBody.length === 0) {
-    return `---\n${yamlBlock}---\n`;
+  if (Object.keys(sanitizedProps).length === 0) {
+    return originalBody;
   }
-  return `---\n${yamlBlock}---\n${originalBody}`;
+  const rawYaml = stringifyYaml(sanitizedProps);
+  const cleanYaml = rawYaml.replace(/^([^\s#:][^:\r\n]*): null(\r?)$/gm, '$1:$2');
+  const yamlBlock = cleanYaml.endsWith('\n') ? cleanYaml : `${cleanYaml}\n`;
+  const combined =
+    originalBody.length === 0 ? `---\n${yamlBlock}---\n` : `---\n${yamlBlock}---\n${originalBody}`;
+  return normalizeScientificNotation(combined);
 }
 
 /**
@@ -220,6 +306,11 @@ export function previewFoodMergeCounts(
   propertyAliases?: PropertyAliasesMap
 ): { fillMissingCount: number; updateExistingCount: number } {
   const existing = parseFrontmatterRecord(existingMarkdown);
+  if (existing.parseError) {
+    throw new Error(
+      `Cannot merge: existing note has invalid YAML frontmatter (${existing.parseError})`
+    );
+  }
   const incoming = parseFrontmatterRecord(incomingMarkdown);
   const fillRes = mergeFrontmatterProperties(
     existing.props,
@@ -251,6 +342,11 @@ export async function mergeFoodNoteFile(
 ): Promise<MergeFoodNoteResult> {
   const existingContent = await app.vault.read(existingFile);
   const existing = parseFrontmatterRecord(existingContent);
+  if (existing.parseError) {
+    throw new Error(
+      `Cannot merge: existing note has invalid YAML frontmatter (${existing.parseError})`
+    );
+  }
   const incoming = parseFrontmatterRecord(incomingMarkdown);
 
   const { merged, writtenKeys, skippedKeys } = mergeFrontmatterProperties(

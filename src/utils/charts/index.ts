@@ -5,6 +5,7 @@
  */
 
 import { ChartLoader } from '../ChartLoader';
+import { t } from '../../lang/I18nManager';
 
 // Make Chart.js available on the window object in a type-safe way
 declare global {
@@ -44,7 +45,10 @@ export function renderMacronutrientPieChart(
   fatColor: string,
   carbsColor: string
 ): boolean {
-  const sumMacros = protein + fat + carbs;
+  const safeProtein = Number.isFinite(protein) ? Math.max(0, protein) : 0;
+  const safeFat = Number.isFinite(fat) ? Math.max(0, fat) : 0;
+  const safeCarbs = Number.isFinite(carbs) ? Math.max(0, carbs) : 0;
+  const sumMacros = safeProtein + safeFat + safeCarbs;
   if (sumMacros <= 0) return false;
 
   // Get the ChartLoader instance
@@ -68,10 +72,10 @@ export function renderMacronutrientPieChart(
   const chart = new window.Chart(ctx, {
     type: 'pie',
     data: {
-      labels: ['Protein', 'Fat', 'Carbs'],
+      labels: [t('table.headers.protein'), t('table.headers.fat'), t('table.headers.carbs')],
       datasets: [
         {
-          data: [protein, fat, carbs],
+          data: [safeProtein, safeFat, safeCarbs],
           backgroundColor: [proteinColor, fatColor, carbsColor],
           borderColor: 'rgba(255, 255, 255, 0.4)',
           borderWidth: 1,
@@ -160,11 +164,16 @@ export function createPieChartLegend(
  * This should be called during plugin unload to prevent memory leaks
  */
 export function cleanupMacroCharts(): void {
+  const chartLoader = ChartLoader.getInstance();
   if (window.macroCharts) {
-    // FIX: Use underscore prefix for unused parameter
-    Object.entries(window.macroCharts).forEach(([_id, chart]) => {
+    Object.entries(window.macroCharts).forEach(([id, chart]) => {
+      chartLoader.destroyChart(id);
       if (chart && typeof chart.destroy === 'function') {
-        chart.destroy();
+        try {
+          chart.destroy();
+        } catch {
+          // Already destroyed via ChartLoader
+        }
       }
     });
     window.macroCharts = {};

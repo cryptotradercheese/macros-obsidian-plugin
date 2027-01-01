@@ -25,28 +25,42 @@ export async function searchByBarcode(
     throw new Error(`Invalid barcode format: ${barcode}`);
   }
 
-  // Try Open Food Facts first (best barcode database)
+  const tasks: Promise<UnifiedFoodResult[]>[] = [];
+
+  // Run Open Food Facts and USDA in parallel with per-source timeout (preserving OFF-first order)
+  const BARCODE_TIMEOUT_MS = 8000;
+  const withTimeout = (p: Promise<UnifiedFoodResult[]>): Promise<UnifiedFoodResult[]> => {
+    let timerId: number | undefined;
+    const timeoutPromise = new Promise<UnifiedFoodResult[]>((resolve) => {
+      timerId = window.setTimeout(() => resolve([]), BARCODE_TIMEOUT_MS);
+    });
+    return Promise.race([
+      p.finally(() => {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+      }),
+      timeoutPromise,
+    ]);
+  };
+
   if (sources.openFoodFacts?.enabled !== false) {
-    try {
-      const offResult = await searchOpenFoodFactsByBarcode(app, cleanedBarcode, userLocale);
-      if (offResult) {
-        results.push(offResult);
-      }
-    } catch {
-      // Silent fallback to next source
-    }
+    tasks.push(
+      withTimeout(
+        searchOpenFoodFactsByBarcode(app, cleanedBarcode, userLocale)
+          .then((r) => (r ? [r] : []))
+          .catch(() => [])
+      )
+    );
   }
 
-  // Try USDA (limited barcode support, mainly for branded foods)
   if (sources.usda?.enabled && sources.usda.apiKey) {
-    try {
-      const usdaResults = await searchUsdaByBarcode(app, cleanedBarcode, sources.usda.apiKey);
-      if (usdaResults.length > 0) {
-        results.push(...usdaResults);
-      }
-    } catch {
-      // Silent fallback - USDA barcode support is limited anyway
-    }
+    tasks.push(
+      withTimeout(searchUsdaByBarcode(app, cleanedBarcode, sources.usda.apiKey).catch(() => []))
+    );
+  }
+
+  const settled = await Promise.all(tasks);
+  for (const batch of settled) {
+    results.push(...batch);
   }
 
   return results;
@@ -78,9 +92,11 @@ async function searchOpenFoodFactsByBarcode(
       }
     }
 
-    // Method 3: Search by barcode text and require an exact barcode match
+    // Method 3: Search by barcode text (skipDirectLookup avoids repeating getOffProductDetails)
     const { searchOpenFoodFacts } = await import('./openFoodFacts');
-    const searchResults = await searchOpenFoodFacts(app, barcode, 0, 5, userLocale);
+    const searchResults = await searchOpenFoodFacts(app, barcode, 0, 5, userLocale, {
+      skipDirectLookup: true,
+    });
 
     if (searchResults.length > 0) {
       const exactMatch = searchResults.find(
@@ -105,31 +121,26 @@ function convertToUnifiedResult(product: OffFoodResult): UnifiedFoodResult {
 }
 
 /**
- * Generate alternative barcode formats to try
+ * Generate valid alternative barcode formats to try (UPC-A <-> EAN-13 <-> GTIN-14).
  */
 function generateBarcodeAlternatives(barcode: string): string[] {
   const alternatives: string[] = [];
 
-  // Remove leading zeros
-  if (barcode.startsWith('0')) {
-    alternatives.push(barcode.substring(1));
-  }
-
-  // Add leading zero if not present
-  if (!barcode.startsWith('0') && barcode.length === 12) {
+  if (barcode.length === 12) {
+    // UPC-A -> EAN-13 (including US/Canada codes starting with 0)
     alternatives.push('0' + barcode);
-  }
-
-  // Try with different lengths for UPC/EAN conversion
-  if (barcode.length === 13 && barcode.startsWith('0')) {
-    // EAN-13 to UPC-A conversion
+  } else if (barcode.length === 13 && barcode.startsWith('0')) {
+    // EAN-13 -> UPC-A
     alternatives.push(barcode.substring(1));
-  } else if (barcode.length === 12) {
-    // UPC-A to EAN-13 conversion
-    alternatives.push('0' + barcode);
+  } else if (barcode.length === 14 && barcode.startsWith('0')) {
+    // GTIN-14 -> EAN-13 (and UPC-A if leading 00)
+    alternatives.push(barcode.substring(1));
+    if (barcode.startsWith('00')) {
+      alternatives.push(barcode.substring(2));
+    }
   }
 
-  return Array.from(new Set(alternatives)).filter((alt) => alt !== barcode); // Remove duplicates
+  return Array.from(new Set(alternatives)).filter((alt) => alt !== barcode);
 }
 
 /**
@@ -142,24 +153,34 @@ async function searchUsdaByBarcode(
   apiKey: string
 ): Promise<UnifiedFoodResult[]> {
   try {
-    // Import USDA search function
     const { searchFoods } = await import('./usda');
 
     // Try searching by UPC number (original and alternate EAN/UPC form)
     const upcQuery = formatBarcodeForUsda(barcode);
     const candidateCodes = Array.from(new Set([barcode, upcQuery]));
+    const stripLeadingZeros = (code: string) => code.replace(/^0+/, '');
+    const normalizedCandidates = new Set(candidateCodes.map(stripLeadingZeros));
 
-    const results = await searchFoods(app, barcode, 0, 10, apiKey, ['Branded']);
+    const matchResults = (items: Awaited<ReturnType<typeof searchFoods>>) =>
+      items.filter((result) => {
+        const normalizedUpc = result.gtinUpc ? result.gtinUpc.replace(/[^\d]/g, '') : '';
+        if (
+          normalizedUpc &&
+          (candidateCodes.includes(normalizedUpc) ||
+            normalizedCandidates.has(stripLeadingZeros(normalizedUpc)))
+        ) {
+          return true;
+        }
+        const searchText = `${result.description} ${result.ingredients || ''}`.toLowerCase();
+        return candidateCodes.some((c) => searchText.includes(c.toLowerCase()));
+      });
 
-    // Match against USDA gtinUpc field (or fallback to description/ingredients)
-    const matchingResults = results.filter((result) => {
-      const normalizedUpc = result.gtinUpc ? result.gtinUpc.replace(/[^\d]/g, '') : '';
-      if (normalizedUpc && candidateCodes.some((c) => normalizedUpc === c)) {
-        return true;
-      }
-      const searchText = `${result.description} ${result.ingredients || ''}`.toLowerCase();
-      return candidateCodes.some((c) => searchText.includes(c.toLowerCase()));
-    });
+    let matchingResults = matchResults(await searchFoods(app, barcode, 0, 10, apiKey, ['Branded']));
+
+    // If querying original barcode found nothing and alternate UPC/EAN differs, query USDA with it too
+    if (matchingResults.length === 0 && upcQuery !== barcode) {
+      matchingResults = matchResults(await searchFoods(app, upcQuery, 0, 10, apiKey, ['Branded']));
+    }
 
     // Convert to UnifiedFoodResult format
     return matchingResults.map(usdaResultToUnified);
@@ -224,19 +245,57 @@ function formatBarcodeForUsda(barcode: string): string {
 export function validateBarcodeChecksum(barcode: string): boolean {
   const cleaned = cleanBarcode(barcode);
 
-  if (cleaned.length === 13) {
-    // EAN-13 checksum validation
+  if (cleaned.length === 14) {
+    return validateGtin14Checksum(cleaned);
+  } else if (cleaned.length === 13) {
     return validateEan13Checksum(cleaned);
   } else if (cleaned.length === 12) {
-    // UPC-A checksum validation
     return validateUpcAChecksum(cleaned);
   } else if (cleaned.length === 8) {
-    // EAN-8 checksum validation
-    return validateEan8Checksum(cleaned);
+    // Accept valid EAN-8 OR valid 8-digit UPC-E (expanded to UPC-A)
+    return validateEan8Checksum(cleaned) || validateUpcEChecksum(cleaned);
   }
 
-  // For other formats, just check if it's all digits
   return /^\d+$/.test(cleaned);
+}
+
+function validateGtin14Checksum(gtin: string): boolean {
+  if (gtin.length !== 14 || !/^\d+$/.test(gtin)) return false;
+  let sum = 0;
+  for (let i = 0; i < 13; i++) {
+    const digit = parseInt(gtin[i], 10);
+    sum += i % 2 === 0 ? digit * 3 : digit;
+  }
+  const checksum = (10 - (sum % 10)) % 10;
+  return checksum === parseInt(gtin[13], 10);
+}
+
+export function expandUpcEToUpcA(upce: string): string | null {
+  if (upce.length !== 8 || !/^[01]\d{7}$/.test(upce)) return null;
+  const ns = upce[0];
+  const d1 = upce[1];
+  const d2 = upce[2];
+  const d3 = upce[3];
+  const d4 = upce[4];
+  const d5 = upce[5];
+  const d6 = upce[6];
+  const check = upce[7];
+  let body: string;
+  if (d6 === '0' || d6 === '1' || d6 === '2') {
+    body = `${d1}${d2}${d6}0000${d3}${d4}${d5}`;
+  } else if (d6 === '3') {
+    body = `${d1}${d2}${d3}00000${d4}${d5}`;
+  } else if (d6 === '4') {
+    body = `${d1}${d2}${d3}${d4}00000${d5}`;
+  } else {
+    body = `${d1}${d2}${d3}${d4}${d5}0000${d6}`;
+  }
+  return `${ns}${body}${check}`;
+}
+
+function validateUpcEChecksum(upce: string): boolean {
+  const expanded = expandUpcEToUpcA(upce);
+  return expanded ? validateUpcAChecksum(expanded) : false;
 }
 
 function validateEan13Checksum(ean: string): boolean {

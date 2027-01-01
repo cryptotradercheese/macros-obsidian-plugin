@@ -41,7 +41,7 @@ export class TotalsAndAveragesMetric implements MacroscalcMetric {
     // Format time range
     const timeRange = range
       ? MetricsCalculator.formatDateRange(range.start, range.end)
-      : `${dayCount} ${dayCount === 1 ? 'day' : 'days'}`;
+      : `${dayCount} ${dayCount === 1 ? t('metrics.adherence.day') : t('metrics.adherence.days')}`;
 
     // Energy unit handling
     const currentEnergyUnit = getCurrentEnergyUnitString();

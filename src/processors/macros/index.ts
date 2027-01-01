@@ -45,6 +45,15 @@ class MacrosBlockChild extends MarkdownRenderChild implements LiveMacrosBlock {
   /** Redraw with current settings and food data (block source unchanged). */
   async rerender(): Promise<void> {
     this.renderer.invalidateCache();
+    if (this.id) {
+      // Re-read the block source; if the block still exists accept its
+      // (possibly empty) content so deleted items are not resurrected.
+      const current = await this.plugin.dataManager.getMacrosBlockContent(this.id, true);
+      if (current !== null) {
+        const id = this.id;
+        this.lines = [`id: ${id}`, ...current.filter((l) => !l.toLowerCase().startsWith('id:'))];
+      }
+    }
     await this.render();
   }
 }

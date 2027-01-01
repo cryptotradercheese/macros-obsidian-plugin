@@ -1,10 +1,16 @@
 import { Notice, TFolder, TFile, normalizePath } from 'obsidian';
 import MacrosPlugin from '../main';
 import { processNutritionalData } from '../utils/nutritionUtils';
-import { parseMacroFoodLine } from '../utils/parsing';
-import { fetchFatSecretMicronutrients, FoodItem } from '../core/api';
+import { parseMacroFoodLine, sanitizeFoodFileName } from '../utils/parsing/index';
+import {
+  fetchFatSecretMicronutrients,
+  FoodItem,
+  parseFatSecretDescriptionGrams,
+} from '../core/api';
 import { UnifiedFoodResult } from '../core/search';
 import { OffFoodResult } from '../core/openFoodFacts';
+import { isPathInFolder } from '../utils/rename';
+import { hasFrontmatterProperty } from '../utils/nutrition/propertyAliases';
 import {
   buildFoodTemplateContext,
   createFoodNoteWithTemplater,
@@ -48,26 +54,6 @@ interface NewItemsStructure {
   individualItems: Map<string, StructuredFoodItem>;
 }
 
-// FIX: Add proper type for active renderers instead of any
-interface MacroTotals {
-  calories: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-}
-
-interface CalcBreakdown {
-  id: string;
-  totals: MacroTotals;
-}
-
-interface MacrosCalcRenderer {
-  el: HTMLElement;
-  getIds: () => string[];
-  render: (aggregate: MacroTotals, breakdown: CalcBreakdown[]) => Promise<void>;
-  setNeedsRefresh?: () => void;
-}
-
 /**
  * DataManager
  * -----------
@@ -82,8 +68,6 @@ export class DataManager {
   macroTables: Map<string, string[]> = new Map();
   macrospcContainers: Map<string, Set<HTMLElement>> = new Map();
   macrocalcContainers: Set<HTMLElement> = new Set();
-  // FIX: Use proper type instead of any
-  _activeMacrosCalcRenderers: Set<MacrosCalcRenderer> = new Set();
   _registeredDomElements: { el: HTMLElement; type: string; handler: EventListener }[] = [];
 
   // File cache system
@@ -95,7 +79,6 @@ export class DataManager {
 
   constructor(plugin: MacrosPlugin) {
     this.plugin = plugin;
-    this._activeMacrosCalcRenderers = new Set();
     this.additionalMacros = new Map();
   }
 
@@ -168,10 +151,9 @@ export class DataManager {
     try {
       const files = this.plugin.app.vault.getMarkdownFiles();
 
-      // Escape special characters in the ID to ensure accurate regex matching (case-insensitive id:)
       const safeId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = new RegExp(
-        '```\\s*macros\\s+id:\\s*' + safeId + '\\s*\\n([\\s\\S]*?)```',
+        '```[\\t ]*macros\\s+id:[\\t ]*' + safeId + '[\\t ]*\\r?\\n([\\s\\S]*?)```',
         'mi'
       );
 
@@ -186,7 +168,7 @@ export class DataManager {
           if (match) {
             // Get all lines from the match
             const lines = match[1]
-              .split('\n')
+              .split(/\r?\n/)
               .map((line) => line.trim())
               .filter((line) => line !== '');
 
@@ -197,7 +179,9 @@ export class DataManager {
               );
               return lines;
             } else {
-              const filteredLines = lines.filter((line) => !line.startsWith('-'));
+              const filteredLines = lines.filter(
+                (line) => !line.startsWith('-') && !line.startsWith('*')
+              );
               this.plugin.logger.debug(
                 `Found ${filteredLines.length} lines for ID: ${id} (excluding bullets)`
               );
@@ -224,41 +208,46 @@ export class DataManager {
    * @returns Whether the update was successful
    */
   async updateMacrosBlock(id: string, newLines: string[]): Promise<boolean> {
+    let updated = false;
     try {
-      const files = this.plugin.app.vault.getMarkdownFiles();
-      const safeId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(
-        '```\\s*macros\\s+id:\\s*' + safeId + '\\s*\\n([\\s\\S]*?)```',
-        'mi'
-      );
+      await this.queueUpdate(async () => {
+        const files = this.plugin.app.vault.getMarkdownFiles();
+        const safeId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const regex = new RegExp(
+          '```[\\t ]*macros\\s+id:[\\t ]*' + safeId + '[\\t ]*\\r?\\n([\\s\\S]*?)```',
+          'mi'
+        );
 
-      for (const file of files) {
-        const content = await this.readFileContent(file, true);
-        const match = content.match(regex);
+        for (const file of files) {
+          const content = await this.readFileContent(file, true);
+          if (!regex.test(content)) continue;
 
-        if (match) {
-          // Create the updated block
-          const newBlock = '```macros\nid: ' + id + '\n' + newLines.join('\n') + '\n```';
+          const newBlock =
+            '```macros\nid: ' +
+            id +
+            (newLines.length > 0 ? '\n' + newLines.join('\n') : '') +
+            '\n```';
 
-          // Replace the old block safely (function replacer prevents $ token corruption)
-          const newContent = content.replace(match[0], () => newBlock);
+          let replacedInProcess = false;
+          await this.plugin.app.vault.process(file, (liveContent) => {
+            const liveMatch = liveContent.match(regex);
+            if (!liveMatch) return liveContent;
+            replacedInProcess = true;
+            return liveContent.replace(liveMatch[0], () => newBlock);
+          });
 
-          // Update the file
-          await this.plugin.app.vault.modify(file, newContent);
-
-          // Invalidate caches
-          this.invalidateFileCache();
-
-          // Update the macroTables cache
-          this.macroTables.set(id, newLines);
-
-          this.plugin.logger.debug(`Updated macros block for ID: ${id}`);
-          return true;
+          if (replacedInProcess) {
+            this.invalidateFileCache();
+            this.macroTables.set(id, newLines);
+            this.plugin.logger.debug(`Updated macros block for ID: ${id}`);
+            updated = true;
+            return;
+          }
         }
-      }
 
-      this.plugin.logger.debug(`Could not find macros block for ID: ${id} to update`);
-      return false;
+        this.plugin.logger.debug(`Could not find macros block for ID: ${id} to update`);
+      });
+      return updated;
     } catch (error) {
       this.plugin.logger.error(`Error updating macros block for ID ${id}:`, error);
       return false;
@@ -275,8 +264,10 @@ export class DataManager {
       try {
         let foodName: string;
         let servingSize: string;
+        let rawDescriptionForServing = '';
         let nutritionalData: {
           calories: string;
+          kj?: string;
           protein: string;
           fat: string;
           carbs: string;
@@ -315,21 +306,25 @@ export class DataManager {
                 : undefined;
             const hasStructuredOff =
               selectedFood.calories !== undefined ||
+              selectedFood.kj !== undefined ||
               selectedFood.protein !== undefined ||
               selectedFood.fat !== undefined ||
               selectedFood.carbs !== undefined ||
               (offData &&
                 (typeof offData.calories === 'number' ||
+                  typeof offData.kj === 'number' ||
                   typeof offData.protein === 'number' ||
                   typeof offData.fat === 'number' ||
                   typeof offData.carbs === 'number'));
             if (hasStructuredOff) {
               const cal = selectedFood.calories ?? offData?.calories;
+              const kjVal = selectedFood.kj ?? offData?.kj;
               const prot = selectedFood.protein ?? offData?.protein;
               const f = selectedFood.fat ?? offData?.fat;
               const c = selectedFood.carbs ?? offData?.carbs;
               nutritionalData = {
                 calories: cal != null && Number.isFinite(cal) ? cal.toString() : '',
+                kj: kjVal != null && Number.isFinite(kjVal) ? kjVal.toString() : undefined,
                 protein: prot != null && Number.isFinite(prot) ? prot.toString() : '',
                 fat: f != null && Number.isFinite(f) ? f.toString() : '',
                 carbs: c != null && Number.isFinite(c) ? c.toString() : '',
@@ -364,6 +359,7 @@ export class DataManager {
               selectedFood.raw && typeof selectedFood.raw === 'object'
                 ? (selectedFood.raw as {
                     calories?: number;
+                    kj?: number;
                     protein?: number;
                     fat?: number;
                     carbs?: number;
@@ -371,18 +367,26 @@ export class DataManager {
                 : undefined;
             const hasStructuredUsda =
               selectedFood.calories !== undefined ||
+              selectedFood.kj !== undefined ||
               selectedFood.protein !== undefined ||
               selectedFood.fat !== undefined ||
               selectedFood.carbs !== undefined ||
-              usdaRaw !== undefined;
+              (usdaRaw !== undefined &&
+                (typeof usdaRaw.calories === 'number' ||
+                  typeof usdaRaw.kj === 'number' ||
+                  typeof usdaRaw.protein === 'number' ||
+                  typeof usdaRaw.fat === 'number' ||
+                  typeof usdaRaw.carbs === 'number'));
 
             if (hasStructuredUsda) {
               const cal = selectedFood.calories ?? usdaRaw?.calories;
+              const kjVal = selectedFood.kj ?? usdaRaw?.kj;
               const prot = selectedFood.protein ?? usdaRaw?.protein;
               const f = selectedFood.fat ?? usdaRaw?.fat;
               const c = selectedFood.carbs ?? usdaRaw?.carbs;
               nutritionalData = {
                 calories: cal != null && Number.isFinite(cal) ? cal.toString() : '',
+                kj: kjVal != null && Number.isFinite(kjVal) ? kjVal.toString() : undefined,
                 fat: f != null && Number.isFinite(f) ? f.toString() : '',
                 carbs: c != null && Number.isFinite(c) ? c.toString() : '',
                 protein: prot != null && Number.isFinite(prot) ? prot.toString() : '',
@@ -396,6 +400,7 @@ export class DataManager {
             additionalMetadata = {
               source: 'usda',
               ...(selectedFood.brandName && { brands: selectedFood.brandName }),
+              ...(selectedFood.categories && { categories: selectedFood.categories }),
               ...(selectedFood.ingredients && { ingredients: selectedFood.ingredients }),
             };
           } else {
@@ -412,6 +417,10 @@ export class DataManager {
                   selectedFood.calories != null && Number.isFinite(selectedFood.calories)
                     ? selectedFood.calories.toString()
                     : '',
+                kj:
+                  selectedFood.kj != null && Number.isFinite(selectedFood.kj)
+                    ? selectedFood.kj.toString()
+                    : undefined,
                 protein:
                   selectedFood.protein != null && Number.isFinite(selectedFood.protein)
                     ? selectedFood.protein.toString()
@@ -428,9 +437,11 @@ export class DataManager {
             } else {
               const fsRaw = selectedFood.raw as { food_description?: string } | undefined;
               if (fsRaw && fsRaw.food_description) {
+                rawDescriptionForServing = fsRaw.food_description;
                 servingSize = this.extractServingSize(fsRaw.food_description);
                 nutritionalData = this.extractNutritionalData(fsRaw.food_description);
               } else {
+                rawDescriptionForServing = selectedFood.description || '';
                 servingSize = `${selectedFood.gramsServing}g`;
                 nutritionalData = this.extractNutritionalDataFromDescription(
                   selectedFood.description
@@ -440,15 +451,20 @@ export class DataManager {
 
             additionalMetadata = {
               source: 'fatsecret',
+              ...(selectedFood.brandName && { brands: selectedFood.brandName }),
+              ...(selectedFood.categories && { categories: selectedFood.categories }),
+              ...(selectedFood.imageUrl && { imageUrl: selectedFood.imageUrl }),
             };
           }
         } else {
           // Handle legacy FoodItem format (existing code)
           foodName = selectedFood.food_name;
+          rawDescriptionForServing = selectedFood.food_description || '';
           servingSize = this.extractServingSize(selectedFood.food_description);
           nutritionalData = this.extractNutritionalData(selectedFood.food_description);
           additionalMetadata = {
             source: 'fatsecret',
+            ...(selectedFood.brand_name && { brands: selectedFood.brand_name }),
           };
         }
 
@@ -465,14 +481,15 @@ export class DataManager {
 
         // ---- Resolve micronutrients ----------------------------------------
         // USDA and Open Food Facts attach canonical micronutrients (per 100g)
-        // directly to the unified result. FatSecret only returns macros from
-        // search, so fetch detailed per-serving data on demand via food.get.v4.
+        // directly to the unified result. FatSecret text search only returns macros,
+        // whereas ID search already populated unified.micronutrients.
         let micronutrients: Record<string, number> = {};
+        const hasPrepopulatedMicros = unified?.micronutrients !== undefined;
         if (unified?.micronutrients && typeof unified.micronutrients === 'object') {
           micronutrients = { ...unified.micronutrients };
         }
 
-        if (Object.keys(micronutrients).length === 0 && additionalMetadata.source === 'fatsecret') {
+        if (!hasPrepopulatedMicros && additionalMetadata.source === 'fatsecret') {
           const foodId: string | undefined =
             (unified?.raw as { food_id?: string } | undefined)?.food_id ?? legacyItem?.food_id;
           const fsKey = this.plugin.settings.fatSecretApiKey?.trim();
@@ -494,34 +511,56 @@ export class DataManager {
           }
         }
 
-        // Standardize all saved macros and micronutrients to per 100g.
-        // Source micronutrients from USDA, OFF, and FatSecret (food.get.v4) are already per 100g.
+        // Standardize saved macros to per 100g whenever a valid mass serving is known.
+        // If a legacy FatSecret serving cannot be converted to grams (e.g. "1 cup" with no "(Xg)"),
+        // never mislabel per-serving macros as per-100g.
         const servingStr = String(servingSize).trim();
-        const isGramServing =
-          /^\d+(?:\.\d+)?$/.test(servingStr) || /\d+(?:\.\d+)?\s*g\b/i.test(servingStr);
-        const sourceServingGrams = isGramServing ? parseFloat(servingStr) : NaN;
-        if (
-          Number.isFinite(sourceServingGrams) &&
-          sourceServingGrams > 0 &&
-          sourceServingGrams !== 100
-        ) {
-          const scaleTo100g = 100 / sourceServingGrams;
-          const scaleStr = (raw: string, decimals: number): string => {
-            if (!raw) return '';
-            const n = parseFloat(raw);
-            if (!Number.isFinite(n)) return '';
-            const factor = Math.pow(10, decimals);
-            return (Math.round(n * scaleTo100g * factor) / factor).toString();
-          };
+        let sourceServingGrams: number | null = null;
+        if (rawDescriptionForServing) {
+          sourceServingGrams = parseFatSecretDescriptionGrams(rawDescriptionForServing);
+        }
+        if (sourceServingGrams === null) {
+          if (/^\d+(?:\.\d+)?$/.test(servingStr) || /^\d+(?:\.\d+)?\s*g$/i.test(servingStr)) {
+            const parsed = parseFloat(servingStr);
+            if (Number.isFinite(parsed) && parsed > 0) sourceServingGrams = parsed;
+          } else {
+            sourceServingGrams = parseFatSecretDescriptionGrams(`Per ${servingStr}`);
+          }
+        }
+
+        if (sourceServingGrams !== null && sourceServingGrams > 0) {
+          if (sourceServingGrams !== 100) {
+            const scaleTo100g = 100 / sourceServingGrams;
+            const scaleStr = (raw: string | undefined, decimals: number): string => {
+              if (!raw) return '';
+              const n = parseFloat(raw);
+              if (!Number.isFinite(n)) return '';
+              const factor = Math.pow(10, decimals);
+              return (Math.round(n * scaleTo100g * factor) / factor).toString();
+            };
+            nutritionalData = {
+              ...nutritionalData,
+              calories: scaleStr(nutritionalData.calories, 1),
+              kj: nutritionalData.kj ? scaleStr(nutritionalData.kj, 1) : undefined,
+              protein: scaleStr(nutritionalData.protein, 2),
+              fat: scaleStr(nutritionalData.fat, 2),
+              carbs: scaleStr(nutritionalData.carbs, 2),
+            };
+          }
+          servingSize = '100g';
+        } else {
+          // Cannot convert non-mass serving (e.g. "1 cup") to per-100g; clear unscalable macros
+          // rather than mislabeling per-serving values as per 100g.
           nutritionalData = {
             ...nutritionalData,
-            calories: scaleStr(nutritionalData.calories, 1),
-            protein: scaleStr(nutritionalData.protein, 2),
-            fat: scaleStr(nutritionalData.fat, 2),
-            carbs: scaleStr(nutritionalData.carbs, 2),
+            calories: '',
+            kj: undefined,
+            protein: '',
+            fat: '',
+            carbs: '',
           };
+          servingSize = '100g';
         }
-        servingSize = '100g';
 
         // Merge optional Open Food Facts fiber/sugar/salt into micronutrients so
         // every tracked nutrient flows through the single canonical MICRONUTRIENT_KEYS loop.
@@ -545,13 +584,19 @@ export class DataManager {
 
         // Enhanced frontmatter (all nutrients stored per 100g; serving_size omitted as redundant)
         let frontmatter = `---
-calories:${formatYamlVal(nutritionalData.calories)}
+calories:${formatYamlVal(nutritionalData.calories)}${nutritionalData.kj ? `\nkj: ${nutritionalData.kj}` : ''}
 protein:${formatYamlVal(nutritionalData.protein)}
 fat:${formatYamlVal(nutritionalData.fat)}
 carbs:${formatYamlVal(nutritionalData.carbs)}`;
 
         // Track emitted optional keys to prevent duplicate YAML keys
-        const emittedFrontmatterKeys = new Set<string>(['calories', 'protein', 'fat', 'carbs']);
+        const emittedFrontmatterKeys = new Set<string>([
+          'calories',
+          'kj',
+          'protein',
+          'fat',
+          'carbs',
+        ]);
 
         // Add micronutrient keys in grams (read back by extractMicronutrients()).
         // Preserve explicit 0 reported by the API; only skip absent/non-finite keys.
@@ -566,11 +611,11 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
         // Resolve concrete per-food source URL (USDA food-details, OFF product page, FatSecret food_url)
         const fdcId =
           additionalMetadata.source === 'usda' && unified?.id
-            ? unified.id.replace('usda_', '')
+            ? unified.id.replace(/^usda_/i, '')
             : undefined;
         const offCode =
           additionalMetadata.source === 'openfoodfacts' && unified?.id
-            ? unified.id.replace('off_', '')
+            ? unified.id.replace(/^off_/i, '')
             : undefined;
         const fsUrl =
           (unified?.raw as { food_url?: string } | undefined)?.food_url ?? legacyItem?.food_url;
@@ -583,48 +628,19 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
               : additionalMetadata.source === 'fatsecret' && fsUrl
                 ? fsUrl
                 : '');
-        // Add source-specific metadata
+        // Add source-specific metadata (unified canonical YAML keys)
         frontmatter += `\nsource: ${additionalMetadata.source}`;
         if (resolvedSourceUrl) {
-          frontmatter += `\nsource_url: ${resolvedSourceUrl}`;
+          frontmatter += `\nsource_url: ${JSON.stringify(resolvedSourceUrl)}`;
         }
 
         if (additionalMetadata.source === 'openfoodfacts') {
-          // Add Open Food Facts specific fields (YAML-escaped)
-          if (unified?.id) {
-            frontmatter += `\noff_code: ${JSON.stringify(unified.id.replace('off_', ''))}`;
-          }
-          if (additionalMetadata.brands) {
-            frontmatter += `\nbrands: ${JSON.stringify(additionalMetadata.brands)}`;
-          }
-          if (additionalMetadata.categories) {
-            frontmatter += `\ncategories: ${JSON.stringify(additionalMetadata.categories)}`;
-          }
-          if (additionalMetadata.ingredients) {
-            frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
-          }
-          if (additionalMetadata.nutritionGrade) {
-            frontmatter += `\nnutrition_grade: ${JSON.stringify(additionalMetadata.nutritionGrade)}`;
-          }
-          if (additionalMetadata.novaGroup) {
-            frontmatter += `\nnova_group: ${additionalMetadata.novaGroup}`;
-          }
-          if (additionalMetadata.ecoscore) {
-            frontmatter += `\necoScore: ${JSON.stringify(additionalMetadata.ecoscore)}`;
-          }
-          if (additionalMetadata.dataQuality) {
-            frontmatter += `\ndata_quality: ${JSON.stringify(additionalMetadata.dataQuality)}`;
-          }
-          if (additionalMetadata.completeness) {
-            frontmatter += `\ncompleteness: ${additionalMetadata.completeness}`;
-          }
-          if (additionalMetadata.imageUrl) {
-            frontmatter += `\nimage_url: ${JSON.stringify(additionalMetadata.imageUrl)}`;
+          if (offCode) {
+            frontmatter += `\noff_code: ${JSON.stringify(offCode)}`;
           }
         } else if (additionalMetadata.source === 'usda') {
-          // Add USDA specific fields (YAML-escaped)
-          if (unified?.id) {
-            frontmatter += `\nfdc_id: ${unified.id.replace('usda_', '')}`;
+          if (fdcId) {
+            frontmatter += `\nfdc_id: ${fdcId}`;
           }
           if (unified?.dataType) {
             frontmatter += `\ndata_type: ${JSON.stringify(unified.dataType)}`;
@@ -632,12 +648,42 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
           if (unified?.isFoundation) {
             frontmatter += `\nfoundation_food: true`;
           }
-          if (unified?.brandName) {
-            frontmatter += `\nbrand_name: ${JSON.stringify(unified.brandName)}`;
-          }
-          if (additionalMetadata.ingredients) {
-            frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
-          }
+        }
+
+        if (additionalMetadata.brands) {
+          frontmatter += `\nbrand: ${JSON.stringify(additionalMetadata.brands)}`;
+        }
+        if (additionalMetadata.categories) {
+          frontmatter += `\ncategories: ${JSON.stringify(additionalMetadata.categories)}`;
+        }
+        if (additionalMetadata.ingredients) {
+          frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
+        }
+        if (additionalMetadata.nutritionGrade) {
+          frontmatter += `\nnutrition_grade: ${JSON.stringify(additionalMetadata.nutritionGrade)}`;
+        }
+        if (
+          typeof additionalMetadata.novaGroup === 'number' &&
+          Number.isInteger(additionalMetadata.novaGroup) &&
+          additionalMetadata.novaGroup >= 1 &&
+          additionalMetadata.novaGroup <= 4
+        ) {
+          frontmatter += `\nnova_group: ${additionalMetadata.novaGroup}`;
+        }
+        if (additionalMetadata.ecoscore) {
+          frontmatter += `\necoscore: ${JSON.stringify(additionalMetadata.ecoscore)}`;
+        }
+        if (additionalMetadata.dataQuality) {
+          frontmatter += `\ndata_quality: ${JSON.stringify(additionalMetadata.dataQuality)}`;
+        }
+        if (
+          typeof additionalMetadata.completeness === 'number' &&
+          Number.isFinite(additionalMetadata.completeness)
+        ) {
+          frontmatter += `\ncompleteness: ${additionalMetadata.completeness}`;
+        }
+        if (additionalMetadata.imageUrl) {
+          frontmatter += `\nimage_url: ${JSON.stringify(additionalMetadata.imageUrl)}`;
         }
 
         frontmatter += `\ncreated: ${new Date().toISOString()}
@@ -660,7 +706,12 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
           if (additionalMetadata.nutritionGrade) {
             frontmatter += `**Nutrition Grade:** ${additionalMetadata.nutritionGrade.toUpperCase()} (Nutri-Score)  \n`;
           }
-          if (additionalMetadata.novaGroup) {
+          if (
+            typeof additionalMetadata.novaGroup === 'number' &&
+            Number.isInteger(additionalMetadata.novaGroup) &&
+            additionalMetadata.novaGroup >= 1 &&
+            additionalMetadata.novaGroup <= 4
+          ) {
             const novaLabels = [
               '',
               'Unprocessed or minimally processed',
@@ -742,7 +793,7 @@ ${additionalMetadata.ingredients}`;
         const filePath = normalizePath(`${folderPath}/${safeFileName}.md`);
 
         const buildFoodContext = () => {
-          const parseOptNum = (s: string): number | undefined => {
+          const parseOptNum = (s: string | undefined): number | undefined => {
             if (!s) return undefined;
             const n = parseFloat(s);
             return Number.isFinite(n) ? n : undefined;
@@ -753,6 +804,7 @@ ${additionalMetadata.ingredients}`;
             source: additionalMetadata.source,
             sourceUrl: resolvedSourceUrl || undefined,
             calories: parseOptNum(nutritionalData.calories),
+            kj: parseOptNum(nutritionalData.kj),
             protein: parseOptNum(nutritionalData.protein),
             fat: parseOptNum(nutritionalData.fat),
             carbs: parseOptNum(nutritionalData.carbs),
@@ -774,7 +826,19 @@ ${additionalMetadata.ingredients}`;
           });
         };
 
-        const existingAbstract = this.plugin.app.vault.getAbstractFileByPath?.(filePath);
+        let existingAbstract = this.plugin.app.vault.getAbstractFileByPath?.(filePath);
+        if (!(existingAbstract instanceof TFile)) {
+          const targetLower = safeFileName.toLowerCase();
+          existingAbstract =
+            this.plugin.app.vault
+              .getMarkdownFiles()
+              .find(
+                (f) =>
+                  isPathInFolder(f.path, folderPath) &&
+                  f.parent?.path === (folderPath === '/' ? '' : folderPath) &&
+                  f.basename.toLowerCase() === targetLower
+              ) ?? null;
+        }
         if (existingAbstract instanceof TFile) {
           const incomingMarkdown = shouldUseTemplater(this.plugin.settings)
             ? await renderFoodNoteWithTemplater(
@@ -850,6 +914,7 @@ ${additionalMetadata.ingredients}`;
             createdFile = await this.plugin.app.vault.create(filePath, frontmatter);
           }
           this.invalidateFileCache();
+          this.plugin.refreshMacrosTables?.();
           await openCreatedFoodNote(
             this.plugin.app,
             createdFile,
@@ -963,12 +1028,7 @@ ${additionalMetadata.ingredients}`;
    * FIXED: More robust filename sanitization
    */
   private createSafeFileName(foodName: string): string {
-    return foodName
-      .replace(/[<>:"/\\|?*]/g, '') // Remove invalid filename characters
-      .replace(/\s+/g, ' ') // Normalize spaces
-      .replace(/^\s+|\s+$/g, '') // Trim whitespace
-      .substring(0, 100) // Limit length
-      .replace(/\.$/, ''); // Remove trailing period if present
+    return sanitizeFoodFileName(foodName);
   }
 
   /**
@@ -1026,10 +1086,51 @@ ${additionalMetadata.ingredients}`;
     }
 
     const folderPath = normalizePath(this.plugin.settings.storageFolder);
-    const files = this.getFilesInFolder(folderPath);
+    let files = this.getFilesInFolder(folderPath);
+
+    // When storageFolder is the vault root, restrict to notes carrying food frontmatter
+    // so ordinary vault notes do not collide with or make food queries ambiguous.
+    if (folderPath === '/' || folderPath === '') {
+      const aliases = this.plugin.settings.propertyAliases;
+      files = files.filter((f) => {
+        const fm = this.plugin.app.metadataCache.getFileCache(f)?.frontmatter as
+          | Record<string, unknown>
+          | undefined;
+        if (!fm) return false;
+        return (
+          hasFrontmatterProperty(fm, 'calories', aliases) ||
+          hasFrontmatterProperty(fm, 'kj', aliases) ||
+          hasFrontmatterProperty(fm, 'protein', aliases) ||
+          hasFrontmatterProperty(fm, 'fat', aliases) ||
+          hasFrontmatterProperty(fm, 'carbs', aliases) ||
+          hasFrontmatterProperty(fm, 'default_serving_size', aliases) ||
+          hasFrontmatterProperty(fm, 'serving_size', aliases)
+        );
+      });
+    }
+
+    const trimmedQuery = foodQuery.trim();
+    const queryLower = trimmedQuery.toLowerCase();
+
+    // Support subfolder-qualified queries like "Brand/Milk" (relative to storageFolder)
+    if (trimmedQuery.includes('/')) {
+      const normalizedRelQuery = normalizePath(trimmedQuery).replace(/\.md$/i, '').toLowerCase();
+      const folderPrefix =
+        folderPath === '/' || folderPath === '' ? '' : `${folderPath.toLowerCase()}/`;
+      const pathMatch = files.find((f) => {
+        const fullNoExt = f.path.replace(/\.md$/i, '').toLowerCase();
+        const relNoExt =
+          folderPrefix && fullNoExt.startsWith(folderPrefix)
+            ? fullNoExt.substring(folderPrefix.length)
+            : fullNoExt;
+        return relNoExt === normalizedRelQuery || fullNoExt === normalizedRelQuery;
+      });
+      if (pathMatch) {
+        return pathMatch;
+      }
+    }
 
     // Look for exact basename match first (case insensitive)
-    const queryLower = foodQuery.trim().toLowerCase();
     const exactMatches = files.filter((f) => f.basename.toLowerCase() === queryLower);
     if (exactMatches.length >= 1) {
       return exactMatches[0];
@@ -1125,47 +1226,85 @@ ${additionalMetadata.ingredients}`;
    */
   async updateMacrosCodeBlock(): Promise<void> {
     await this.queueUpdate(async () => {
+      const pendingIds = Array.from(this.additionalMacros.entries())
+        .filter(([, items]) => items && items.length > 0)
+        .map(([id]) => id);
+      if (pendingIds.length === 0) return;
+
+      // Prefer the active file first, and fall back to locating each pending ID across the vault
+      const candidateFiles: TFile[] = [];
+      const seenPaths = new Set<string>();
       const activeFile = this.plugin.app.workspace.getActiveFile();
-      if (!activeFile) return;
+      if (activeFile) {
+        candidateFiles.push(activeFile);
+        seenPaths.add(activeFile.path);
+      }
+
+      const remainingIds = new Set(pendingIds);
+      const regex = /```[\t ]*macros\s+id:[\t ]*(\S+)[\t ]*\r?\n([\s\S]*?)```/gi;
 
       try {
-        const content = await this.readFileContent(activeFile, true);
-        const regex = /```macros\s+id:\s*(\S+)\s*([\s\S]*?)```/gi;
-        let newContent = content;
-        let updatedAny = false;
+        const updateFile = async (file: TFile): Promise<boolean> => {
+          const content = await this.readFileContent(file, true);
+          let newContent = content;
+          let updatedAny = false;
+          const updatedIdsInFile: string[] = [];
 
-        const processedIds = new Set<string>();
+          regex.lastIndex = 0;
+          let match: RegExpExecArray | null;
+          while ((match = regex.exec(content)) !== null) {
+            const id = match[1];
+            const blockContent = match[2];
 
-        let match: RegExpExecArray | null;
-        while ((match = regex.exec(content)) !== null) {
-          const id = match[1];
-          const blockContent = match[2];
-          processedIds.add(id);
+            const additionalMacrosForId = this.additionalMacros.get(id);
+            if (additionalMacrosForId && additionalMacrosForId.length > 0) {
+              const existingStructure = this.parseExistingMacrosContent(blockContent);
+              const newItems = this.processNewInteractiveItems(additionalMacrosForId);
+              const mergedStructure = this.mergeIntoExistingStructure(existingStructure, newItems);
+              const updatedContent = this.generateMacrosBlockContent(mergedStructure);
+              const updatedBlock = '```macros\nid: ' + id + '\n' + updatedContent + '\n```';
 
-          this.plugin.logger.debug(`Found macros block with ID: ${id}`);
+              newContent = newContent.replace(match[0], () => updatedBlock);
+              updatedAny = true;
+              updatedIdsInFile.push(id);
+            }
+          }
 
-          const additionalMacrosForId = this.additionalMacros.get(id);
-          if (
-            this.additionalMacros.has(id) &&
-            additionalMacrosForId &&
-            additionalMacrosForId.length > 0
-          ) {
-            const existingStructure = this.parseExistingMacrosContent(blockContent);
-            const newItems = this.processNewInteractiveItems(additionalMacrosForId);
-            const mergedStructure = this.mergeIntoExistingStructure(existingStructure, newItems);
-            const updatedContent = this.generateMacrosBlockContent(mergedStructure);
-            const updatedBlock = '```macros\nid: ' + id + '\n' + updatedContent + '\n```';
+          if (updatedAny) {
+            await this.plugin.app.vault.modify(file, newContent);
+            // Clear pending items ONLY AFTER vault.modify() succeeds
+            for (const id of updatedIdsInFile) {
+              this.additionalMacros.set(id, []);
+              remainingIds.delete(id);
+            }
+            this.invalidateFileCache();
+            this.updateGlobalMacroTableFromContent(newContent);
+          }
 
-            newContent = newContent.replace(match[0], () => updatedBlock);
-            updatedAny = true;
+          return updatedAny;
+        };
 
-            this.additionalMacros.set(id, []);
+        let anyModified = false;
+        for (const file of candidateFiles) {
+          if (await updateFile(file)) {
+            anyModified = true;
           }
         }
 
-        if (updatedAny) {
-          await this.plugin.app.vault.modify(activeFile, newContent);
-          this.updateGlobalMacroTableFromContent(newContent);
+        // If any pending ID wasn't in the active file (e.g. user switched pane), locate its file
+        if (remainingIds.size > 0) {
+          for (const id of [...remainingIds]) {
+            const ctx = await this.getDocumentContext(id);
+            if (ctx && !seenPaths.has(ctx.file.path)) {
+              seenPaths.add(ctx.file.path);
+              if (await updateFile(ctx.file)) {
+                anyModified = true;
+              }
+            }
+          }
+        }
+
+        if (anyModified) {
           this.plugin.refreshMacrosTables();
           await this.plugin.redrawAllMacrospc();
           await this.plugin.redrawAllMacrocalc();
@@ -1178,14 +1317,13 @@ ${additionalMetadata.ingredients}`;
   }
 
   private addFoodToMap(map: Map<string, StructuredFoodItem>, item: StructuredFoodItem): void {
-    const key = item.foodName.toLowerCase();
+    // Key by food name + timestamp + comment so distinct timestamped/commented entries are preserved
+    const key = `${item.foodName.toLowerCase()}|${item.timestamp || ''}|${item.comment || ''}`;
     const existing = map.get(key);
     if (!existing) {
       map.set(key, { ...item });
     } else {
-      existing.quantity += item.quantity;
-      if (!existing.timestamp && item.timestamp) existing.timestamp = item.timestamp;
-      if (!existing.comment && item.comment) existing.comment = item.comment;
+      existing.quantity = Math.round((existing.quantity + item.quantity) * 100) / 100;
     }
   }
 
@@ -1214,7 +1352,7 @@ ${additionalMetadata.ingredients}`;
    */
   private parseExistingMacrosContent(blockContent: string): MacrosStructure {
     const lines = blockContent
-      .split('\n')
+      .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l !== '' && !l.startsWith(INTERACTIVE_PREFIX));
 
@@ -1234,13 +1372,13 @@ ${additionalMetadata.ingredients}`;
         if (!structure.sections.has(currentSectionKey)) {
           structure.sections.set(currentSectionKey, { type, name, items: new Map() });
         }
-      } else if (line.startsWith('-') && currentSectionKey) {
+      } else if ((line.startsWith('-') || line.startsWith('*')) && currentSectionKey) {
         const item = this.parseItemText(line.substring(1).trim());
         const section = structure.sections.get(currentSectionKey);
         if (item.foodName && section) {
           this.addFoodToMap(section.items, item);
         }
-      } else if (!line.startsWith('-') && !lower.startsWith('id:')) {
+      } else if (!line.startsWith('-') && !line.startsWith('*') && !lower.startsWith('id:')) {
         currentSectionKey = null;
         const item = this.parseItemText(line);
         if (item.foodName) {
@@ -1279,7 +1417,14 @@ ${additionalMetadata.ingredients}`;
         : item;
       const lower = cleanItem.toLowerCase();
 
-      if (lower.startsWith('meal:')) {
+      if (lower.startsWith('food:')) {
+        // Explicit food prefix eliminates collision with foods named "meal" or "group"
+        finalizeCurrentGroup();
+        const parsed = this.parseItemText(cleanItem.substring(5).trim());
+        if (parsed.foodName) {
+          this.addFoodToMap(newItems.individualItems, parsed);
+        }
+      } else if (lower.startsWith('meal:')) {
         finalizeCurrentGroup();
         const mealName = cleanItem.substring(5).trim();
         const mealTemplate = this.plugin.settings.mealTemplates.find(
@@ -1407,14 +1552,14 @@ ${additionalMetadata.ingredients}`;
    */
   updateGlobalMacroTableFromContent(content: string): void {
     try {
-      const regex = /```[\t ]*macros\s+id:[\t ]*(\S+)[\t ]*\n([\s\S]*?)```/gi;
+      const regex = /```[\t ]*macros\s+id:[\t ]*(\S+)[\t ]*\r?\n([\s\S]*?)```/gi;
       let match: RegExpExecArray | null;
 
       while ((match = regex.exec(content)) !== null) {
         const id = match[1];
         const blockContent = match[2]
           .trim()
-          .split('\n')
+          .split(/\r?\n/)
           .map((l) => l.trim())
           .filter((l) => l !== '');
 
@@ -1459,10 +1604,10 @@ ${additionalMetadata.ingredients}`;
       // Find all markdown files that might contain the block
       const files = this.plugin.app.vault.getMarkdownFiles();
 
-      // Create a safe regex pattern from the ID (case-insensitive id:)
+      // Create a safe regex pattern from the ID (case-insensitive id:, CRLF-safe)
       const safeId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = new RegExp(
-        '```\\s*macros\\s+id:\\s*' + safeId + '\\s*\\n([\\s\\S]*?)```',
+        '```[\\t ]*macros\\s+id:[\\t ]*' + safeId + '[\\t ]*\\r?\\n([\\s\\S]*?)```',
         'mi'
       );
 
@@ -1477,7 +1622,7 @@ ${additionalMetadata.ingredients}`;
           if (match) {
             // Get all lines from the match
             const allLines = match[1]
-              .split('\n')
+              .split(/\r?\n/)
               .map((line) => line.trim())
               .filter((line) => line !== '');
 
@@ -1521,7 +1666,6 @@ ${additionalMetadata.ingredients}`;
     this.macroTables.clear();
     this.macrospcContainers.clear();
     this.macrocalcContainers.clear();
-    this._activeMacrosCalcRenderers.clear();
     this.fileCache.clear();
     this.contentCache.clear();
   }

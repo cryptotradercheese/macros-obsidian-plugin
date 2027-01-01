@@ -170,16 +170,19 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
     }
   }
 
+  const finiteOrUndef = (v: number | undefined): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
   const ctx: FoodTemplateContext = {
     title: input.title,
     description: input.description,
     source: input.source,
     ...(input.sourceUrl ? { source_url: input.sourceUrl, sourceUrl: input.sourceUrl } : {}),
-    calories: input.calories,
-    kj: input.kj,
-    protein: input.protein,
-    fat: input.fat,
-    carbs: input.carbs,
+    calories: finiteOrUndef(input.calories),
+    kj: finiteOrUndef(input.kj),
+    protein: finiteOrUndef(input.protein),
+    fat: finiteOrUndef(input.fat),
+    carbs: finiteOrUndef(input.carbs),
     micronutrients: cleanMicros,
     created: input.created ?? new Date().toISOString(),
     raw: input.raw,
@@ -218,7 +221,7 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
     ctx.nutrition_grade = input.nutritionGrade;
     ctx.nutritionGrade = input.nutritionGrade;
   }
-  if (input.novaGroup != null) {
+  if (input.novaGroup != null && Number.isFinite(input.novaGroup)) {
     ctx.nova_group = input.novaGroup;
     ctx.novaGroup = input.novaGroup;
   }
@@ -227,7 +230,9 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
     ctx.data_quality = input.dataQuality;
     ctx.dataQuality = input.dataQuality;
   }
-  if (input.completeness != null) ctx.completeness = input.completeness;
+  if (input.completeness != null && Number.isFinite(input.completeness)) {
+    ctx.completeness = input.completeness;
+  }
   if (input.imageUrl) {
     ctx.image_url = input.imageUrl;
     ctx.imageUrl = input.imageUrl;
@@ -349,18 +354,44 @@ async function ensureParentFolder(app: App, filePath: string): Promise<void> {
 }
 
 /**
- * Convert negative-exponent scientific-notation numbers (e.g. `2.7e-7`, `1e-6`)
- * produced by JS number stringification / YAML serialization into normal plain
- * decimal numbers (`0.00000027`, `0.000001`).
+ * Safely serialize `foodContext` for embedding inside a `<%* ... %>` Templater block:
+ * strips non-serializable values in `raw` and escapes `%>` so template parsing can never
+ * break or allow template injection.
+ */
+function safeSerializeFoodContext(foodContext: FoodTemplateContext): string {
+  const seen = new WeakSet<object>();
+  const json = JSON.stringify(foodContext, (_key, value: unknown) => {
+    if (typeof value === 'bigint') return Number(value);
+    if (value && typeof value === 'object') {
+      if (seen.has(value)) return undefined;
+      seen.add(value);
+    }
+    return value;
+  });
+  return (json || '{}').replace(/%>/g, '%\\u003e').replace(/<%/g, '\\u003c%');
+}
+
+/**
+ * Convert scientific-notation numeric scalars (e.g. `2.7e-7`, `1e-6`, `1.5e+3`)
+ * ONLY on unquoted YAML property lines inside leading frontmatter into plain decimal
+ * numbers (`0.00000027`, `0.000001`, `1500`). Never modifies quoted strings, URLs,
+ * or Markdown body text.
  */
 export function normalizeScientificNotation(text: string): string {
-  return text.replace(
-    /(^|[^A-Za-z0-9_])(-?\d+(?:\.\d+)?[eE]-\d+)(?![0-9])/g,
-    (match, prefix: string, numStr: string) => {
+  const fmMatch = text.match(/^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/);
+  if (!fmMatch) {
+    return text;
+  }
+  const [, openDelim, yamlBody, closeDelim] = fmMatch;
+  const rest = text.slice(fmMatch[0].length);
+  const fixedYaml = yamlBody.replace(
+    /^([ \t]*[^:\r\n]+:[ \t]*)(-?\d+(?:\.\d+)?[eE][+-]\d+)([ \t]*)$/gm,
+    (match, prefix: string, numStr: string, suffix: string) => {
       const num = Number(numStr);
-      return Number.isFinite(num) ? `${prefix}${formatGramAmount(num)}` : match;
+      return Number.isFinite(num) ? `${prefix}${formatGramAmount(num)}${suffix}` : match;
     }
   );
+  return `${openDelim}${fixedYaml}${closeDelim}${rest}`;
 }
 
 /**
@@ -387,6 +418,7 @@ export async function renderFoodNoteWithTemplater(
   }
 
   const beforeOnDisk = await app.vault.read(referenceFile);
+  const previousFunctionsObject = templater.current_functions_object;
   templater.start_templater_task?.(referenceFile.path);
 
   try {
@@ -398,21 +430,19 @@ export async function renderFoodNoteWithTemplater(
       const functionsObject = await templater.functions_generator.generate_object(runningConfig, 1);
       functionsObject.food = foodContext;
       templater.current_functions_object = functionsObject;
-      const wrappedTemplate = `<%* const food = tp.food; %>${rawTemplate}`;
+      const wrappedTemplate = `<%* var food = tp.food; %>${rawTemplate}`;
       rendered = await templater.parser.parse_commands(wrappedTemplate, functionsObject);
     } else {
-      const serializedFood = JSON.stringify(foodContext);
-      const wrappedTemplate = `<%* const food = ${serializedFood}; %>${rawTemplate}`;
+      const serializedFood = safeSerializeFoodContext(foodContext);
+      const wrappedTemplate = `<%* var food = ${serializedFood}; if (typeof tp !== "undefined") tp.food = food; %>${rawTemplate}`;
       rendered = await templater.parse_template(runningConfig, wrappedTemplate);
     }
 
     // If the template mutated `referenceFile` directly via processFrontMatter(),
-    // capture the written frontmatter and restore the untouched original content
-    // so the merge engine controls what gets written.
+    // capture the written frontmatter (restoration also runs in `finally`).
     const afterOnDisk = await app.vault.read(referenceFile);
     let finalContent = rendered;
     if (afterOnDisk !== beforeOnDisk) {
-      await app.vault.modify(referenceFile, beforeOnDisk);
       if (afterOnDisk.startsWith('---') && !rendered.trimStart().startsWith('---')) {
         finalContent = afterOnDisk;
       }
@@ -420,6 +450,15 @@ export async function renderFoodNoteWithTemplater(
 
     return normalizeScientificNotation(finalContent);
   } finally {
+    templater.current_functions_object = previousFunctionsObject;
+    try {
+      const afterOnDisk = await app.vault.read(referenceFile);
+      if (afterOnDisk !== beforeOnDisk) {
+        await app.vault.modify(referenceFile, beforeOnDisk);
+      }
+    } catch {
+      // Ignore restore errors
+    }
     try {
       await templater.end_templater_task?.(referenceFile.path);
     } catch {
@@ -459,6 +498,7 @@ export async function createFoodNoteWithTemplater(
 
   // Register pending task BEFORE creating the file so Templater's
   // "Trigger Templater on new file creation" folder-template hook does not double-run.
+  const previousFunctionsObject = templater.current_functions_object;
   templater.start_templater_task?.(normalizedTarget);
 
   let targetFile: TFile | null = null;
@@ -475,12 +515,12 @@ export async function createFoodNoteWithTemplater(
       const functionsObject = await templater.functions_generator.generate_object(runningConfig, 1);
       functionsObject.food = foodContext;
       templater.current_functions_object = functionsObject;
-      const wrappedTemplate = `<%* const food = tp.food; %>${rawTemplate}`;
+      const wrappedTemplate = `<%* var food = tp.food; %>${rawTemplate}`;
       rendered = await templater.parser.parse_commands(wrappedTemplate, functionsObject);
     } else {
       // Fallback for Templater builds/mocks that only expose parse_template()
-      const serializedFood = JSON.stringify(foodContext);
-      const wrappedTemplate = `<%* const food = ${serializedFood}; %>${rawTemplate}`;
+      const serializedFood = safeSerializeFoodContext(foodContext);
+      const wrappedTemplate = `<%* var food = ${serializedFood}; if (typeof tp !== "undefined") tp.food = food; %>${rawTemplate}`;
       rendered = await templater.parse_template(runningConfig, wrappedTemplate);
     }
 
@@ -517,6 +557,7 @@ export async function createFoodNoteWithTemplater(
     }
     throw error;
   } finally {
+    templater.current_functions_object = previousFunctionsObject;
     try {
       await templater.end_templater_task?.(normalizedTarget);
     } catch {

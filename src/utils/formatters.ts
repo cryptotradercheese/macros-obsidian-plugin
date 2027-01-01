@@ -9,7 +9,7 @@ let formatterPlugin: MacrosPlugin | null = null;
  * Set the plugin instance for formatters to access settings
  * This should be called during plugin initialization
  */
-export function setFormatterPlugin(plugin: MacrosPlugin): void {
+export function setFormatterPlugin(plugin: MacrosPlugin | null): void {
   formatterPlugin = plugin;
 }
 
@@ -162,11 +162,20 @@ export function getSummaryHeader(id: string): string {
     return t('table.summary.macrosSummary');
   }
 
-  // Check if it's a date format (YYYY-MM-DD)
+  // Check if it's a valid calendar date (YYYY-MM-DD) without rollover
   const dateMatch = id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (dateMatch) {
-    const [, year, month, day] = dateMatch;
-    const date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
+    const yearNum = parseInt(dateMatch[1], 10);
+    const monthNum = parseInt(dateMatch[2], 10);
+    const dayNum = parseInt(dateMatch[3], 10);
+    const date = new Date(yearNum, monthNum - 1, dayNum);
+    const isValidDate =
+      date.getFullYear() === yearNum &&
+      date.getMonth() === monthNum - 1 &&
+      date.getDate() === dayNum;
+    if (!isValidDate) {
+      return t('table.summary.macrosSummaryFor', { id });
+    }
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
@@ -405,7 +414,7 @@ export function formatServing(serving: string): string {
  */
 export function getCurrentEnergyUnitString(): string {
   const unit = getCurrentEnergyUnit();
-  return unit === 'kJ' ? 'kJ' : 'kcal';
+  return unit === 'kJ' ? t('units.kj') : t('units.kcal');
 }
 
 /**
@@ -438,12 +447,13 @@ export function formatMealSummary(mealName: string, itemCount: number, calories:
  * @returns Formatted remaining/over string with proper spacing
  */
 export function formatRemaining(remaining: number, unit: string): string {
-  if (remaining < 0) {
-    return `${formatNumber(Math.abs(remaining))} ${unit} (${t('table.summary.over')})`;
-  } else if (remaining === 0) {
+  const rounded = Math.round(remaining * 10) / 10;
+  if (rounded < 0) {
+    return `${formatNumber(Math.abs(rounded))} ${unit} (${t('table.summary.over')})`;
+  } else if (rounded === 0) {
     return `0 ${unit}`;
   } else {
-    return `${formatNumber(remaining)} ${unit}`;
+    return `${formatNumber(rounded)} ${unit}`;
   }
 }
 
@@ -465,11 +475,20 @@ export function formatChartTitle(title?: string, ids?: string[]): string {
   if (ids.length === 1) {
     const id = ids[0];
 
-    // Check if it's a date format (YYYY-MM-DD)
+    // Check if it's a valid calendar date (YYYY-MM-DD) without rollover
     const dateMatch = id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (dateMatch) {
-      const [, year, month, day] = dateMatch;
-      const date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
+      const yearNum = parseInt(dateMatch[1], 10);
+      const monthNum = parseInt(dateMatch[2], 10);
+      const dayNum = parseInt(dateMatch[3], 10);
+      const date = new Date(yearNum, monthNum - 1, dayNum);
+      const isValidDate =
+        date.getFullYear() === yearNum &&
+        date.getMonth() === monthNum - 1 &&
+        date.getDate() === dayNum;
+      if (!isValidDate) {
+        return t('charts.titleDate', { date: id });
+      }
       const today = new Date();
       const yesterday = new Date(today);
       yesterday.setDate(today.getDate() - 1);

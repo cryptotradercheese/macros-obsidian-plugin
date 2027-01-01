@@ -267,12 +267,15 @@ describe('foodNoteMerge utilities', () => {
     expect(noopRes.writtenKeys).toEqual([]);
     expect(modifyMock).toHaveBeenCalledTimes(1);
 
-    // 3. Update existing overwrites present incoming keys while preserving customTag & original body
+    // 3. Update existing overwrites changed present incoming keys while skipping already-identical values
+    // and preserving customTag & original body
     const updateRes = await mergeFoodNoteFile(mockApp, file, incomingMd, 'update-existing');
-    expect(updateRes.writtenKeys).toEqual(['calories', 'protein', 'vitaminA', 'vitaminK']);
+    expect(updateRes.writtenKeys).toEqual(['calories', 'protein']);
     expect(modifyMock).toHaveBeenCalledTimes(2);
     expect(diskContent).toContain('calories: 95');
     expect(diskContent).toContain('protein: 1.2');
+    expect(diskContent).toContain('vitaminA: 0.000003');
+    expect(diskContent).toContain('vitaminK: 0.0000002');
     expect(diskContent).toContain('customTag: organic');
     expect(diskContent).toContain('Original body');
   });

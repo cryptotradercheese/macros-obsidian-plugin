@@ -37,8 +37,8 @@ export function registerCommands(plugin: MacrosPlugin): void {
     name: t('commands.forceReload'),
     callback: async () => {
       new Notice(t('notifications.reloadInProgress'));
-      await plugin.forceCompleteReload();
-      new Notice(t('notifications.reloadComplete'));
+      const ok = await plugin.forceCompleteReload();
+      new Notice(ok ? t('notifications.reloadComplete') : t('errors.unknownError'));
     },
   });
 

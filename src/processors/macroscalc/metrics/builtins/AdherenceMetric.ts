@@ -25,8 +25,9 @@ export class AdherenceMetric implements MacroscalcMetric {
           .setDesc(t('metrics.adherence.calorieToleranceDesc'))
           .addSlider((slider) => {
             slider
-              .setLimits(5, 25, 5)
-              .setValue((config.calorieTolerance as number) || 10)
+              .setLimits(0, 25, 5)
+              .setDynamicTooltip()
+              .setValue((config.calorieTolerance as number) ?? 10)
               .onChange((value) => {
                 config.calorieTolerance = value;
                 onChange(config);
@@ -38,8 +39,9 @@ export class AdherenceMetric implements MacroscalcMetric {
           .setDesc(t('metrics.adherence.proteinToleranceDesc'))
           .addSlider((slider) => {
             slider
-              .setLimits(5, 25, 5)
-              .setValue((config.proteinTolerance as number) || 10)
+              .setLimits(0, 25, 5)
+              .setDynamicTooltip()
+              .setValue((config.proteinTolerance as number) ?? 10)
               .onChange((value) => {
                 config.proteinTolerance = value;
                 onChange(config);
@@ -51,8 +53,9 @@ export class AdherenceMetric implements MacroscalcMetric {
           .setDesc(t('metrics.adherence.fatToleranceDesc'))
           .addSlider((slider) => {
             slider
-              .setLimits(5, 25, 5)
-              .setValue((config.fatTolerance as number) || 15)
+              .setLimits(0, 25, 5)
+              .setDynamicTooltip()
+              .setValue((config.fatTolerance as number) ?? 15)
               .onChange((value) => {
                 config.fatTolerance = value;
                 onChange(config);
@@ -64,8 +67,9 @@ export class AdherenceMetric implements MacroscalcMetric {
           .setDesc(t('metrics.adherence.carbsToleranceDesc'))
           .addSlider((slider) => {
             slider
-              .setLimits(5, 25, 5)
-              .setValue((config.carbsTolerance as number) || 15)
+              .setLimits(0, 25, 5)
+              .setDynamicTooltip()
+              .setValue((config.carbsTolerance as number) ?? 15)
               .onChange((value) => {
                 config.carbsTolerance = value;
                 onChange(config);
@@ -98,10 +102,10 @@ export class AdherenceMetric implements MacroscalcMetric {
       const adherenceConfig = data.configs.find((c) => c.id === 'adherence');
       if (adherenceConfig && adherenceConfig.settings) {
         config = {
-          calorieTolerance: (adherenceConfig.settings.calorieTolerance as number) || 10,
-          proteinTolerance: (adherenceConfig.settings.proteinTolerance as number) || 10,
-          fatTolerance: (adherenceConfig.settings.fatTolerance as number) || 15,
-          carbsTolerance: (adherenceConfig.settings.carbsTolerance as number) || 15,
+          calorieTolerance: (adherenceConfig.settings.calorieTolerance as number) ?? 10,
+          proteinTolerance: (adherenceConfig.settings.proteinTolerance as number) ?? 10,
+          fatTolerance: (adherenceConfig.settings.fatTolerance as number) ?? 15,
+          carbsTolerance: (adherenceConfig.settings.carbsTolerance as number) ?? 15,
         };
       }
     }
@@ -111,9 +115,9 @@ export class AdherenceMetric implements MacroscalcMetric {
     // Prepare data sorted by date for streak calculations
     const sortedData = breakdown
       .map((item) => {
-        const match = item.id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (match) {
-          const date = new Date(parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]));
+        // Non-date IDs are skipped for streak calculations (they still count toward adherence %)
+        const date = MetricsCalculator.parseDateId(item.id);
+        if (date) {
           return {
             date,
             calories: item.totals.calories,
@@ -211,7 +215,25 @@ export class AdherenceMetric implements MacroscalcMetric {
     const calorieTargetDisplay = isKj
       ? `${Math.round(convertEnergyUnit(targets.calories, 'kcal', 'kJ'))} ${t('units.kj')}`
       : targets.calories.toString();
-    const normalizeKjTooltip = (msg: string) => (isKj ? msg.replace(/\s*kcal\b/gi, '') : msg);
+    const kjUnit = t('units.kj');
+    const escapedKjUnit = kjUnit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const normalizeKjTooltip = (msg: string) => {
+      if (!isKj) return msg;
+      return (
+        msg
+          // Strip kcal units in any supported language
+          .replace(/\s*(?:kcal\b|ккал|千卡)/gi, '')
+          // Avoid wording like "2000 kJ calorie target"
+          .replace(
+            new RegExp(`(${escapedKjUnit})\\s+(?:calories?|calorías?|калори\\S*)`, 'gi'),
+            '$1'
+          )
+      );
+    };
+    const calorieTargetWithUnit = isKj
+      ? calorieTargetDisplay
+      : `${targets.calories} ${t('units.kcal')}`;
+    const grams = t('units.grams');
 
     // Add adherence metrics
     results.push({
@@ -351,7 +373,7 @@ export class AdherenceMetric implements MacroscalcMetric {
             )
           : normalizeKjTooltip(
               t('metrics.adherence.noStreakTooltip', {
-                target: calorieTargetDisplay,
+                target: calorieTargetWithUnit,
                 tolerance: config.calorieTolerance.toString(),
               })
             ),
@@ -385,7 +407,7 @@ export class AdherenceMetric implements MacroscalcMetric {
               ),
             })
           : t('metrics.adherence.noStreakTooltip', {
-              target: targets.protein.toString(),
+              target: `${targets.protein}${grams}`,
               tolerance: config.proteinTolerance.toString(),
             }),
     });
@@ -414,7 +436,7 @@ export class AdherenceMetric implements MacroscalcMetric {
               ),
             })
           : t('metrics.adherence.noStreakTooltip', {
-              target: targets.fat.toString(),
+              target: `${targets.fat}${grams}`,
               tolerance: config.fatTolerance.toString(),
             }),
     });
@@ -443,7 +465,7 @@ export class AdherenceMetric implements MacroscalcMetric {
               ),
             })
           : t('metrics.adherence.noStreakTooltip', {
-              target: targets.carbs.toString(),
+              target: `${targets.carbs}${grams}`,
               tolerance: config.carbsTolerance.toString(),
             }),
     });

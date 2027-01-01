@@ -42,13 +42,13 @@ function buildFoodLineRegex(foodName: string, caseSensitive: boolean): RegExp {
   const escapedFoodName = escapeRegExp(foodName);
   const flags = caseSensitive ? '' : 'i';
   return new RegExp(
-    `^(\\s*(?:[-*]\\s*)?)${escapedFoodName}((?:\\s*:\\s*|\\s+@\\d{1,2}:\\d{2}|\\s*\\/\\/|$).*)$`,
+    `^(\\s*(?:[-*]\\s*)?)${escapedFoodName}((?:\\s*:\\s*|\\s+@\\d{1,2}:\\d{2}|\\s*\\/\\/|\\s*$).*)$`,
     flags
   );
 }
 
 /**
- * Scan the vault for files containing references to a food name in macro blocks
+ * Scan the vault for files containing references to a food name in `macros` blocks
  */
 export async function scanVaultForFoodReferences(
   vault: Vault,
@@ -70,7 +70,7 @@ export async function scanVaultForFoodReferences(
 
     try {
       const content = await vault.cachedRead(file);
-      const lines = content.split('\n');
+      const lines = content.split(/\r?\n/);
       const matches: MatchResult[] = [];
 
       let inMacroBlock = false;
@@ -80,11 +80,11 @@ export async function scanVaultForFoodReferences(
         const line = lines[i];
         const lineNumber = i + 1;
 
-        // Check for start of macro block
-        const fenceMatch = line.match(/^\s*(```|~~~)\s*(macros|macroscalc)\b.*$/i);
+        // Only scan exact `macros` code blocks (NOT `macroscalc`, `macrospc`, `macros-*`, etc.)
+        const fenceMatch = line.match(/^\s*(```|~~~)\s*macros\s*$/i);
         if (fenceMatch && !inMacroBlock) {
           inMacroBlock = true;
-          blockType = fenceMatch[1]; // Store the fence type (``` or ~~~)
+          blockType = fenceMatch[1];
           continue;
         }
 
@@ -120,16 +120,17 @@ export async function scanVaultForFoodReferences(
 }
 
 /**
- * Create a backup of a file before modification
+ * Create a backup of a file before modification (with timestamp to avoid same-day overwrites)
  */
 export async function createBackup(vault: Vault, file: TFile): Promise<void> {
   try {
     const now = new Date();
-    const dateStr = now.toISOString().split('T')[0]; // YYYY-MM-DD format
+    const dateStr = now.toISOString().split('T')[0]; // YYYY-MM-DD
+    const timeStr = now.toISOString().split('T')[1].replace(/[:.]/g, '-').replace(/Z$/, '');
 
     // Create backup path
     const backupDir = '.macros-backups';
-    const dateDirPath = normalizePath(`${backupDir}/${dateStr}`);
+    const dateDirPath = normalizePath(`${backupDir}/${dateStr}/${timeStr}`);
     const backupPath = normalizePath(`${dateDirPath}/${file.path}`);
 
     // Ensure backup directory structure exists
@@ -187,8 +188,8 @@ export function isInMacroBlock(
   for (let i = 0; i <= targetLineIndex; i++) {
     const line = lines[i];
 
-    // Check for start of macro block
-    const fenceMatch = line.match(/^\s*(```|~~~)\s*(macros|macroscalc)\b.*$/i);
+    // Check for start of exact `macros` code block
+    const fenceMatch = line.match(/^\s*(```|~~~)\s*macros\s*$/i);
     if (fenceMatch && !inBlock) {
       inBlock = true;
       blockType = fenceMatch[1];

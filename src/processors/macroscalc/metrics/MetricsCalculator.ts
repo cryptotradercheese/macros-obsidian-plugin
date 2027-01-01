@@ -1,17 +1,28 @@
 import { t } from '../../../lang/I18nManager';
 
 export class MetricsCalculator {
+  /**
+   * Strictly parse a YYYY-MM-DD id into a local Date. Returns null for invalid
+   * calendar dates (e.g. 2026-02-30) instead of rolling over.
+   */
+  static parseDateId(id: string): Date | null {
+    const match = id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return null;
+    const year = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10);
+    const day = parseInt(match[3], 10);
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+      return null;
+    }
+    return date;
+  }
+
   static calculateDateRange(
     dateIds: string[]
   ): { start: Date; end: Date; dayCount: number } | null {
     const validDates = dateIds
-      .map((id) => {
-        const match = id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (match) {
-          return new Date(parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]));
-        }
-        return null;
-      })
+      .map((id) => MetricsCalculator.parseDateId(id))
       .filter((date): date is Date => date !== null)
       .sort((a, b) => a.getTime() - b.getTime());
 
@@ -64,7 +75,7 @@ export class MetricsCalculator {
     target: number,
     tolerancePercent: number
   ): number {
-    if (data.length === 0) return 0;
+    if (data.length === 0 || target <= 0) return 0;
 
     const tolerance = target * (tolerancePercent / 100);
     const withinTarget = data.filter((item) => Math.abs(item.value - target) <= tolerance).length;
@@ -83,7 +94,13 @@ export class MetricsCalculator {
     target: number,
     tolerancePercent = 0
   ): number {
-    if (data.length === 0) return 0;
+    if (data.length === 0 || target <= 0) return 0;
+
+    // Sort data by date (when available) to ensure chronological order
+    const sorted = [...data].sort((a, b) => {
+      if (a.date && b.date) return a.date.getTime() - b.date.getTime();
+      return 0;
+    });
 
     // Calculate the tolerance range based on the percentage
     const tolerance = target * (tolerancePercent / 100);
@@ -93,10 +110,12 @@ export class MetricsCalculator {
     let streak = 0;
 
     // Count from the end (most recent) backwards, requiring consecutive calendar days when dates exist
-    for (let i = data.length - 1; i >= 0; i--) {
-      if (data[i].value >= minAcceptable && data[i].value <= maxAcceptable) {
-        if (streak > 0 && data[i].date && data[i + 1]?.date) {
-          if (!this.isNextCalendarDay(data[i].date, data[i + 1].date)) {
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      if (sorted[i].value >= minAcceptable && sorted[i].value <= maxAcceptable) {
+        const currentDate = sorted[i].date;
+        const nextDate = sorted[i + 1]?.date;
+        if (streak > 0 && currentDate && nextDate) {
+          if (!this.isNextCalendarDay(currentDate, nextDate)) {
             break;
           }
         }
@@ -121,7 +140,7 @@ export class MetricsCalculator {
     target: number,
     tolerancePercent = 0
   ): { length: number; startDate: Date | null; endDate: Date | null } {
-    if (data.length === 0) {
+    if (data.length === 0 || target <= 0) {
       return { length: 0, startDate: null, endDate: null };
     }
 

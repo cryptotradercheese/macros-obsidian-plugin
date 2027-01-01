@@ -1,4 +1,4 @@
-import { App, Modal, Component } from 'obsidian';
+import { App, Modal, Component, Notice } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { t } from '../../lang/I18nManager';
 
@@ -18,13 +18,40 @@ export class FoodSearchModal extends Modal {
     const inputEl = contentEl.createEl('input', { type: 'text' });
     inputEl.placeholder = t('food.search.placeholder');
 
+    const submit = () => {
+      const trimmed = inputEl.value.trim();
+      if (!trimmed) {
+        new Notice(t('validation.required'));
+        inputEl.focus();
+        return;
+      }
+      this.onSubmit(trimmed);
+      this.close();
+    };
+
     this.component.registerDomEvent(inputEl, 'keydown', (event: KeyboardEvent) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        this.onSubmit(inputEl.value);
+        submit();
+      } else if (event.key === 'Escape') {
         this.close();
       }
     });
+
+    const buttonRow = contentEl.createDiv({ cls: 'modal-button-container' });
+    const cancelBtn = buttonRow.createEl('button', {
+      type: 'button',
+      text: t('general.cancel'),
+      cls: 'mod-button',
+    });
+    const searchBtn = buttonRow.createEl('button', {
+      type: 'button',
+      text: t('general.search'),
+      cls: 'mod-button mod-cta',
+    });
+
+    this.component.registerDomEvent(cancelBtn, 'click', () => this.close());
+    this.component.registerDomEvent(searchBtn, 'click', submit);
 
     inputEl.focus();
   }

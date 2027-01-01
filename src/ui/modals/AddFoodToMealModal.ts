@@ -12,6 +12,8 @@ export class AddFoodToMealModal extends Modal {
   files: string[] = [];
   itemListEl: HTMLElement | null = null;
   private component: Component;
+  private modified = false;
+  private isMutating = false;
 
   constructor(plugin: MacrosPlugin, meal: MealTemplate) {
     super(plugin.app);
@@ -44,44 +46,51 @@ export class AddFoodToMealModal extends Modal {
     });
     this.component.registerDomEvent(addBtn, 'click', async () => {
       const selected = dropdown.value;
+      if (!selected) {
+        new Notice(t('validation.selectAtLeastOne'));
+        return;
+      }
+
       const alreadyInMeal = this.meal.items.some((item) => {
         const itemFood = item.split(':')[0].trim().toLowerCase();
         return itemFood === selected.toLowerCase();
       });
-      if (selected && !alreadyInMeal) {
-        const matchingFile = findMatchingFoodFile(fileList, selected);
-        if (!matchingFile) {
-          new Notice(t('errors.fileNotFound'));
-          return;
-        }
-
-        const nutrition = processNutritionalData(this.app, matchingFile);
-        if (!nutrition || !nutrition.serving) {
-          new Notice(t('errors.noNutritionData'));
-          return;
-        }
-
-        const defaultServing = parseGrams(nutrition.serving);
-        if (isNaN(defaultServing)) {
-          new Notice(t('errors.invalidServing'));
-          return;
-        }
-
-        new CustomServingSizeModal(
-          this.app,
-          selected,
-          defaultServing,
-          async (customServing: number) => {
-            this.meal.items.push(`${selected}:${customServing}g`);
-            await this.plugin.saveSettings();
-            this.refreshItemList();
-            new Notice(t('notifications.itemsAdded', { count: '1' }));
-          },
-          this.plugin
-        ).open();
-      } else {
-        new Notice(t('validation.selectAtLeastOne'));
+      if (alreadyInMeal) {
+        new Notice(`"${selected}" is already in "${this.meal.name}".`);
+        return;
       }
+
+      const matchingFile = findMatchingFoodFile(fileList, selected);
+      if (!matchingFile) {
+        new Notice(t('errors.fileNotFound'));
+        return;
+      }
+
+      const nutrition = processNutritionalData(this.app, matchingFile);
+      if (!nutrition || !nutrition.serving) {
+        new Notice(t('errors.noNutritionData'));
+        return;
+      }
+
+      const defaultServing = parseGrams(nutrition.serving);
+      if (!Number.isFinite(defaultServing) || defaultServing <= 0) {
+        new Notice(t('errors.invalidServing'));
+        return;
+      }
+
+      new CustomServingSizeModal(
+        this.app,
+        selected,
+        defaultServing,
+        async (customServing: number) => {
+          this.meal.items.push(`${selected}:${customServing}g`);
+          this.modified = true;
+          await this.plugin.saveSettings();
+          this.refreshItemList();
+          new Notice(t('notifications.itemsAdded', { count: '1' }));
+        },
+        this.plugin
+      ).open();
     });
 
     this.itemListEl = contentEl.createEl('ul');
@@ -91,7 +100,6 @@ export class AddFoodToMealModal extends Modal {
     const finishBtn = contentEl.createEl('button', { text: t('general.close') });
     this.component.registerDomEvent(finishBtn, 'click', () => {
       this.close();
-      this.plugin.nutritionalSettingTab.display();
     });
   }
 
@@ -107,11 +115,21 @@ export class AddFoodToMealModal extends Modal {
       const removeBtn = li.createEl('button', { text: '×' });
       removeBtn.classList.add('mod-button', 'mod-warning', 'remove-meal-item-button');
 
-      this.component.registerDomEvent(removeBtn, 'click', async () => {
-        this.meal.items.splice(index, 1);
-        await this.plugin.saveSettings();
-        this.refreshItemList();
-        new Notice(t('general.remove') + ` "${item}" ${t('general.from')} ${this.meal.name}`);
+      removeBtn.addEventListener('click', () => {
+        if (this.isMutating) return;
+        this.isMutating = true;
+        removeBtn.disabled = true;
+        void (async () => {
+          try {
+            this.meal.items.splice(index, 1);
+            this.modified = true;
+            await this.plugin.saveSettings();
+            this.refreshItemList();
+            new Notice(t('general.remove') + ` "${item}" ${t('general.from')} ${this.meal.name}`);
+          } finally {
+            this.isMutating = false;
+          }
+        })();
       });
     });
   }
@@ -119,5 +137,8 @@ export class AddFoodToMealModal extends Modal {
   onClose() {
     this.component.unload();
     this.contentEl.empty();
+    if (this.modified && this.plugin.nutritionalSettingTab?.containerEl?.isConnected) {
+      this.plugin.nutritionalSettingTab.display();
+    }
   }
 }

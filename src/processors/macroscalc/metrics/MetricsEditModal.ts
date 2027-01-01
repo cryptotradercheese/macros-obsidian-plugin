@@ -49,7 +49,7 @@ export class MetricsEditModal extends Modal {
         // unless it's explicitly marked as defaultEnabled
         const workingConfig = {
           id: metric.id,
-          enabled: false, // Default to false for unsaved metrics
+          enabled: metric.defaultEnabled, // Use the metric's declared default for unsaved metrics
           settings: metric.getConfigUI?.()?.getDefaultConfig() || {},
         };
         workingConfigs.push(workingConfig);
@@ -186,7 +186,7 @@ export class MetricsEditModal extends Modal {
     toggle.setAttribute('data-metric-id', metric.id);
 
     // Add toggle click handler
-    this.plugin.registerDomListener(toggle, 'click', () => {
+    toggle.addEventListener('click', () => {
       const currentConfig = this.workingConfigs.find((c) => c.id === metric.id);
       if (currentConfig) {
         // Toggle the state
@@ -252,11 +252,11 @@ export class MetricsEditModal extends Modal {
       cls: 'btn-primary',
     });
 
-    this.plugin.registerDomListener(cancelButton, 'click', () => {
+    cancelButton.addEventListener('click', () => {
       this.close();
     });
 
-    this.plugin.registerDomListener(saveButton, 'click', () => {
+    saveButton.addEventListener('click', () => {
       // Persist ALL metric configs (including enabled: false and their settings)
       // so disabling a metric doesn't erase its settings or reset defaults.
       this.onSave(this.workingConfigs.map((c) => ({ ...c, settings: { ...c.settings } })));

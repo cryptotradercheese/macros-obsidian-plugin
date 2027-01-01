@@ -1,4 +1,4 @@
-import { TFile, EventRef, Notice } from 'obsidian';
+import { TFile, EventRef, Notice, normalizePath } from 'obsidian';
 import MacrosPlugin from '../main';
 import { RenameConfirmationModal } from '../ui/modals/RenameConfirmationModal';
 import {
@@ -7,6 +7,7 @@ import {
   replaceFoodNameInLine,
   isPathInFolder,
 } from '../utils/rename';
+import { hasFrontmatterProperty } from '../utils/nutrition/propertyAliases';
 import { t } from '../lang/I18nManager';
 
 /**
@@ -70,6 +71,27 @@ export class RenameWatcher {
         return;
       }
 
+      // When storageFolder is vault root, require food frontmatter so ordinary note renames are ignored
+      const normalizedFolder = normalizePath(nutritionFolder || '/');
+      if (normalizedFolder === '/' || normalizedFolder === '') {
+        const fm = this.plugin.app.metadataCache.getFileCache(file)?.frontmatter as
+          | Record<string, unknown>
+          | undefined;
+        const aliases = this.plugin.settings.propertyAliases;
+        const isFoodNote =
+          fm != null &&
+          (hasFrontmatterProperty(fm, 'calories', aliases) ||
+            hasFrontmatterProperty(fm, 'kj', aliases) ||
+            hasFrontmatterProperty(fm, 'protein', aliases) ||
+            hasFrontmatterProperty(fm, 'fat', aliases) ||
+            hasFrontmatterProperty(fm, 'carbs', aliases) ||
+            hasFrontmatterProperty(fm, 'default_serving_size', aliases) ||
+            hasFrontmatterProperty(fm, 'serving_size', aliases));
+        if (!isFoodNote) {
+          return;
+        }
+      }
+
       // Extract old and new names (without extension)
       const oldName = this.getBaseName(oldPath);
       const newName = this.getBaseName(file.path);
@@ -90,8 +112,9 @@ export class RenameWatcher {
       );
 
       if (affectedFiles.length === 0) {
-        // Still update mealTemplates (and optional file aliases) if they reference oldName
+        // Still update mealTemplates, foodTolerances (and optional file aliases) if they reference oldName
         await this.updateMealTemplatesOnRename(oldName, newName);
+        await this.updateFoodTolerancesOnRename(oldName, newName);
         if (this.plugin.settings.includeAliasesOnRename) {
           await this.updateFileAliasesOnRename(file, oldName, newName);
         }
@@ -156,6 +179,27 @@ export class RenameWatcher {
   }
 
   /**
+   * Migrate food tolerance entry when a food file is renamed.
+   */
+  private async updateFoodTolerancesOnRename(oldName: string, newName: string): Promise<boolean> {
+    const tolerances = this.plugin.settings.foodTolerances;
+    if (!tolerances || typeof tolerances !== 'object') return false;
+
+    const oldKey = oldName.toLowerCase();
+    const newKey = newName.toLowerCase();
+    if (oldKey === newKey || !Object.prototype.hasOwnProperty.call(tolerances, oldKey)) {
+      return false;
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(tolerances, newKey)) {
+      tolerances[newKey] = tolerances[oldKey];
+    }
+    delete tolerances[oldKey];
+    await this.plugin.saveSettings();
+    return true;
+  }
+
+  /**
    * Update frontmatter `aliases` on the renamed food file when `includeAliasesOnRename` is enabled.
    */
   private async updateFileAliasesOnRename(
@@ -170,9 +214,9 @@ export class RenameWatcher {
     let updated = false;
     try {
       await this.plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-        const raw = fm['aliases'] ?? fm['alias'];
-        const key = 'aliases' in fm ? 'aliases' : 'alias' in fm ? 'alias' : null;
-        if (!key || raw == null) return;
+        const key = fm['aliases'] != null ? 'aliases' : fm['alias'] != null ? 'alias' : null;
+        if (!key) return;
+        const raw = fm[key];
 
         if (typeof raw === 'string') {
           if (matchesOld(raw.trim())) {
@@ -216,7 +260,7 @@ export class RenameWatcher {
       let errorCount = 0;
       const caseSensitive = this.plugin.settings.caseSensitiveFoodMatch;
 
-      for (const { file, matches } of affectedFiles) {
+      for (const { file } of affectedFiles) {
         try {
           // Create backup if enabled
           if (shouldBackup) {
@@ -224,21 +268,36 @@ export class RenameWatcher {
           }
 
           let modified = false;
-          // Use atomic vault.process(file, (data) => ...) so edits never clobber concurrent writes
+          // Re-scan exact `macros` code blocks inside atomic vault.process() so edits
+          // never rely on stale line numbers and always preserve original CRLF/LF endings.
           await this.plugin.app.vault.process(file, (data) => {
-            const lines = data.split('\n');
-            for (const match of matches) {
-              const lineIndex = match.line - 1;
-              if (lineIndex >= 0 && lineIndex < lines.length) {
-                const oldLine = lines[lineIndex];
-                const newLine = replaceFoodNameInLine(oldLine, oldName, newName, caseSensitive);
-                if (newLine !== oldLine) {
-                  lines[lineIndex] = newLine;
+            const eol = data.includes('\r\n') ? '\r\n' : '\n';
+            const lines = data.split(/\r?\n/);
+            let inMacroBlock = false;
+            let fenceToken = '';
+
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              const openMatch = line.match(/^\s*(```|~~~)\s*macros\s*$/i);
+              if (openMatch && !inMacroBlock) {
+                inMacroBlock = true;
+                fenceToken = openMatch[1];
+                continue;
+              }
+              if (inMacroBlock && line.trim() === fenceToken) {
+                inMacroBlock = false;
+                fenceToken = '';
+                continue;
+              }
+              if (inMacroBlock) {
+                const newLine = replaceFoodNameInLine(line, oldName, newName, caseSensitive);
+                if (newLine !== line) {
+                  lines[i] = newLine;
                   modified = true;
                 }
               }
             }
-            return modified ? lines.join('\n') : data;
+            return modified ? lines.join(eol) : data;
           });
 
           if (modified) {
@@ -250,13 +309,14 @@ export class RenameWatcher {
         }
       }
 
-      // Also update meal templates, optional file aliases, and refresh live views
+      // Also update meal templates, food tolerances, optional file aliases, and refresh live views
       const templatesUpdated = await this.updateMealTemplatesOnRename(oldName, newName);
+      const tolerancesUpdated = await this.updateFoodTolerancesOnRename(oldName, newName);
       if (this.plugin.settings.includeAliasesOnRename) {
         await this.updateFileAliasesOnRename(renamedFile, oldName, newName);
       }
       this.plugin.dataManager.invalidateFileCache();
-      if (successCount > 0 || templatesUpdated) {
+      if (successCount > 0 || templatesUpdated || tolerancesUpdated) {
         this.plugin.refreshMacrosTables();
       }
 
@@ -306,8 +366,11 @@ export class RenameWatcher {
         t('rename.revertError', { error: error instanceof Error ? error.message : String(error) })
       );
     } finally {
-      this.revertingPaths.delete(currentPath);
-      this.revertingPaths.delete(originalPath);
+      // Defer clearing so asynchronously dispatched vault 'rename' events are still ignored
+      window.setTimeout(() => {
+        this.revertingPaths.delete(currentPath);
+        this.revertingPaths.delete(originalPath);
+      }, 150);
     }
   }
 

@@ -2,6 +2,8 @@ import { App, Modal, Notice, Component, TFile, normalizePath } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { convertEnergyUnit } from '../../utils/energyUtils';
 import { openCreatedFoodNote } from '../../utils/file';
+import { sanitizeFoodFileName } from '../../utils/parsing/index';
+import { isPathInFolder } from '../../utils/rename';
 import { t } from '../../lang/I18nManager';
 import {
   MICRONUTRIENTS,
@@ -33,6 +35,8 @@ export class ManualFoodEntryModal extends Modal {
   private plugin: MacrosPlugin;
   private onFoodSelected: (item: { food_name: string; food_description: string }) => void;
   private component: Component;
+  private listComponent: Component | null = null;
+  private isSubmitting = false;
 
   // Form elements
   private foodNameInput: HTMLInputElement;
@@ -296,6 +300,12 @@ export class ManualFoodEntryModal extends Modal {
   private updateAddedItemsDisplay(): void {
     if (!this.addedItemsList) return;
 
+    if (this.listComponent) {
+      this.listComponent.unload();
+    }
+    this.listComponent = new Component();
+    this.listComponent.load();
+
     this.addedItemsList.empty();
 
     this.addedItems.forEach((itemName, index) => {
@@ -310,9 +320,10 @@ export class ManualFoodEntryModal extends Modal {
         attr: { title: t('general.remove') },
       });
 
-      this.component.registerDomEvent(removeBtn, 'click', () => {
+      this.listComponent.registerDomEvent(removeBtn, 'click', () => {
         this.addedItems.splice(index, 1);
         this.updateStatusSection();
+        this.updateButtonText();
         new Notice(t('food.manual.itemRemoved'));
       });
     });
@@ -492,12 +503,12 @@ export class ManualFoodEntryModal extends Modal {
       attr: { title: t('general.remove') },
     });
 
-    this.component.registerDomEvent(removeBtn, 'click', () => {
+    removeBtn.addEventListener('click', () => {
       this.removeMicronutrientField(key);
     });
 
     // Support Enter-to-save like the other inputs
-    this.component.registerDomEvent(input, 'keydown', (e: KeyboardEvent) => {
+    input.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         if (e.ctrlKey || e.metaKey) {
@@ -645,44 +656,63 @@ export class ManualFoodEntryModal extends Modal {
     const errors: string[] = [];
 
     if (!this.foodNameInput.value.trim()) {
-      errors.push(t('validation.required'));
+      errors.push(`${t('food.manual.foodName')}: ${t('validation.required')}`);
     }
 
     const servingSize = parseFloat(this.servingSizeInput.value);
-    if (isNaN(servingSize) || servingSize <= 0) {
-      errors.push(t('validation.invalidServing'));
+    if (!Number.isFinite(servingSize) || servingSize <= 0) {
+      errors.push(`${t('food.manual.servingSize')}: ${t('validation.invalidServing')}`);
     }
 
     // Validate default serving size if provided
     const defaultServingStr = this.defaultServingSizeInput.value.trim();
     if (defaultServingStr) {
       const defaultServing = parseFloat(defaultServingStr);
-      if (isNaN(defaultServing) || defaultServing <= 0) {
-        errors.push('Invalid default serving size. Must be greater than 0 or left empty.');
+      if (!Number.isFinite(defaultServing) || defaultServing <= 0) {
+        errors.push('Default serving size: must be greater than 0 or left empty.');
       }
     }
 
     const calories = parseFloat(this.caloriesInput.value);
-    if (isNaN(calories) || calories < 0) {
-      errors.push(t('validation.invalidNumber'));
+    if (!Number.isFinite(calories) || calories < 0) {
+      errors.push(`${t('food.manual.calories')}: ${t('validation.invalidNumber')}`);
+    }
+
+    const kjStr = this.kjInput.value.trim();
+    if (kjStr !== '') {
+      const kjVal = parseFloat(kjStr);
+      if (!Number.isFinite(kjVal) || kjVal < 0) {
+        errors.push(`${t('food.manual.energy')} (kJ): ${t('validation.invalidNumber')}`);
+      }
     }
 
     const protein = parseFloat(this.proteinInput.value);
-    if (isNaN(protein) || protein < 0) {
-      errors.push(t('validation.invalidNumber'));
+    if (!Number.isFinite(protein) || protein < 0) {
+      errors.push(`${t('food.manual.protein')}: ${t('validation.invalidNumber')}`);
     }
 
     const fat = parseFloat(this.fatInput.value);
-    if (isNaN(fat) || fat < 0) {
-      errors.push(t('validation.invalidNumber'));
+    if (!Number.isFinite(fat) || fat < 0) {
+      errors.push(`${t('food.manual.fat')}: ${t('validation.invalidNumber')}`);
     }
 
     const carbs = parseFloat(this.carbsInput.value);
-    if (isNaN(carbs) || carbs < 0) {
-      errors.push(t('validation.invalidNumber'));
+    if (!Number.isFinite(carbs) || carbs < 0) {
+      errors.push(`${t('food.manual.carbs')}: ${t('validation.invalidNumber')}`);
     }
 
-    // Check if a food note with this name already exists (will prompt merge/update options)
+    // Validate any non-empty micronutrient inputs
+    for (const [key, input] of this.micronutrientInputs.entries()) {
+      const raw = input.value.trim();
+      if (raw === '') continue;
+      const val = parseFloat(raw);
+      if (!Number.isFinite(val) || val < 0) {
+        const def = MICRONUTRIENT_MAP[key];
+        errors.push(`${def ? def.label : key}: ${t('validation.invalidNumber')}`);
+      }
+    }
+
+    // Check if a food note with this name already exists (case-insensitive inside storageFolder)
     let existingFile: TFile | null = null;
     const foodName = this.foodNameInput.value.trim();
     if (foodName) {
@@ -693,6 +723,19 @@ export class ManualFoodEntryModal extends Modal {
         const found = this.plugin.app.vault.getAbstractFileByPath(filePath);
         if (found instanceof TFile) {
           existingFile = found;
+        } else {
+          const targetLower = safeFileName.toLowerCase();
+          const ciFound = this.plugin.app.vault
+            .getMarkdownFiles()
+            .find(
+              (f) =>
+                isPathInFolder(f.path, folderPath) &&
+                f.parent?.path === (folderPath === '/' ? '' : folderPath) &&
+                f.basename.toLowerCase() === targetLower
+            );
+          if (ciFound) {
+            existingFile = ciFound;
+          }
         }
       } catch {
         // File doesn't exist
@@ -707,6 +750,8 @@ export class ManualFoodEntryModal extends Modal {
   }
 
   private async handleSave(): Promise<void> {
+    if (this.isSubmitting) return;
+    this.isSubmitting = true;
     try {
       const validation = await this.validateForm();
       if (!validation.isValid) {
@@ -739,10 +784,14 @@ export class ManualFoodEntryModal extends Modal {
           error: (error as Error).message || t('errors.unknownError'),
         })
       );
+    } finally {
+      this.isSubmitting = false;
     }
   }
 
   private async handleAddMore(): Promise<void> {
+    if (this.isSubmitting) return;
+    this.isSubmitting = true;
     try {
       const validation = await this.validateForm();
       if (!validation.isValid) {
@@ -774,18 +823,13 @@ export class ManualFoodEntryModal extends Modal {
           error: (error as Error).message || t('errors.unknownError'),
         })
       );
+    } finally {
+      this.isSubmitting = false;
     }
   }
 
   private sanitizeFileName(name: string): string {
-    return (
-      name
-        .replace(/[<>:"/\\|?*]/g, '-')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .substring(0, 100)
-        .replace(/\.$/, '') || 'Food Item'
-    );
+    return sanitizeFoodFileName(name);
   }
 
   private buildCurrentItemPayload(): {
@@ -823,8 +867,12 @@ export class ManualFoodEntryModal extends Modal {
     const fat = roundVal(rawFat, 2);
     const carbs = roundVal(rawCarbs, 2);
 
-    // Parse default serving size if provided
-    const defaultServing = defaultServingStr ? parseFloat(defaultServingStr) : null;
+    // Parse default serving size; if omitted and entered serving size != 100g, use entered serving size
+    const defaultServing = defaultServingStr
+      ? parseFloat(defaultServingStr)
+      : enteredServingSize !== 100
+        ? enteredServingSize
+        : null;
 
     const fileName = `${safeFileName}.md`;
     let frontmatter = `---
@@ -988,6 +1036,7 @@ created: ${new Date().toISOString()}
 
     this.addedItems.push(foodName);
     this.plugin.dataManager.invalidateFileCache();
+    this.plugin.refreshMacrosTables?.();
     return { file: createdFile, merged: false };
   }
 
@@ -1046,6 +1095,10 @@ created: ${new Date().toISOString()}
   }
 
   onClose() {
+    if (this.listComponent) {
+      this.listComponent.unload();
+      this.listComponent = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

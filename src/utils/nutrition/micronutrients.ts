@@ -1,5 +1,5 @@
 import { App, TFile } from 'obsidian';
-import { parseGrams } from '../parsing';
+import { parseStrictServingGrams } from '../parsing';
 import { PropertyAliasesMap, resolveFrontmatterValue } from './propertyAliases';
 
 /**
@@ -889,6 +889,12 @@ export function getRecommendedValue(
   const group = resolveLifeStageGroup(profile);
   if (def.dri[group] != null) return def.dri[group];
 
+  // For infant brackets without explicit DRI entries, fall back to the youngest defined child bracket
+  if (group === 'infant_0_6' || group === 'infant_7_12') {
+    if (def.dri['child_1_3'] != null) return def.dri['child_1_3'];
+    if (def.dri['child_4_8'] != null) return def.dri['child_4_8'];
+  }
+
   // Fallback chain: same-sex adult brackets, then any value.
   const fallbackOrder: LifeStageGroup[] =
     profile.sex === 'female'
@@ -961,12 +967,25 @@ export function extractMicronutrients(
   if (!storedServing) {
     storedServingGrams = 100;
   } else {
-    storedServingGrams = parseGrams(storedServing);
-    if (isNaN(storedServingGrams) || storedServingGrams <= 0) return result;
+    const parsedServing = parseStrictServingGrams(storedServing);
+    if (parsedServing === null) return result;
+    storedServingGrams = parsedServing;
   }
 
-  const quantity =
-    specifiedQuantity != null && !isNaN(specifiedQuantity) ? specifiedQuantity : storedServingGrams;
+  if (specifiedQuantity != null && (!Number.isFinite(specifiedQuantity) || specifiedQuantity < 0)) {
+    return result;
+  }
+
+  let defaultQuantity = storedServingGrams;
+  if (specifiedQuantity == null) {
+    const defSv = resolveFrontmatterValue(fm, 'default_serving_size', propertyAliases);
+    const parsedDef = parseStrictServingGrams(defSv);
+    if (parsedDef !== null) {
+      defaultQuantity = parsedDef;
+    }
+  }
+
+  const quantity = specifiedQuantity != null ? specifiedQuantity : defaultQuantity;
   const scale = quantity / storedServingGrams;
 
   for (const key of MICRONUTRIENT_KEYS) {
@@ -978,13 +997,29 @@ export function extractMicronutrients(
       key === 'sugar' ? ['sugars'] : undefined
     );
     if (rawVal == null) continue;
-    const rawGrams =
-      typeof rawVal === 'number' || typeof rawVal === 'string' ? parseFloat(String(rawVal)) : NaN;
-    if (isNaN(rawGrams)) continue;
+
+    let rawAmount = NaN;
+    let fromUnit = 'g';
+    if (typeof rawVal === 'number') {
+      rawAmount = rawVal;
+    } else if (typeof rawVal === 'string') {
+      const trimmed = rawVal.trim();
+      const unitMatch = trimmed.match(
+        /^(\d+(?:\.\d+)?|\.\d+)(?:\s*(g|grams?|mg|milligrams?|µg|μg|ug|mcg|micrograms?))?$/i
+      );
+      if (unitMatch) {
+        rawAmount = parseFloat(unitMatch[1]);
+        if (unitMatch[2]) {
+          fromUnit = unitMatch[2];
+        }
+      }
+    }
+
+    if (!Number.isFinite(rawAmount) || rawAmount < 0) continue;
     const def = MICRONUTRIENT_MAP[key];
     const scaledInDisplayUnit = def
-      ? convertNutrientAmount(rawGrams * scale, 'g', def.unit)
-      : rawGrams * scale;
+      ? convertNutrientAmount(rawAmount * scale, fromUnit, def.unit)
+      : convertNutrientAmount(rawAmount * scale, fromUnit, 'g');
     if (scaledInDisplayUnit == null) continue;
     result[key] = scaledInDisplayUnit;
   }
@@ -1110,7 +1145,14 @@ export function toCanonicalMicronutrient(
 export function formatMicroAmount(value: number): string {
   if (!Number.isFinite(value)) return '0';
   if (value === 0) return '0';
-  if (Math.abs(value) >= 100) return value.toFixed(0);
-  if (Math.abs(value) >= 10) return value.toFixed(1);
-  return value.toFixed(2).replace(/\.?0+$/, '');
+  if (Math.abs(value) >= 100) {
+    const out = value.toFixed(0);
+    return out === '-0' ? '0' : out;
+  }
+  if (Math.abs(value) >= 10) {
+    const out = value.toFixed(1);
+    return out === '-0.0' ? '0.0' : out;
+  }
+  const out = value.toFixed(2).replace(/\.?0+$/, '');
+  return out === '-0' ? '0' : out;
 }

@@ -938,7 +938,7 @@ export const zhCNTranslations: LocaleData = {
     over: '超额 {over}g',
     targetExceeded: '（超出目标）',
     approachingTarget: '（接近目标）',
-    calories: '{value} 千卡 • 占每日目标 {percent}% • 剩余热量',
+    calories: '{value} 千卡 • 占每日目标 {percent}% • 剩余 {remaining} 千卡',
     caloriesOver: '{value} 千卡 • 占每日目标 {percent}% • 超出 {over} 千卡',
     caloriePercent: '{value} 千卡 • 占每日目标 {percent}%',
     macroComposition: '{value}g {macro}（占总营养素 {percent}%）',

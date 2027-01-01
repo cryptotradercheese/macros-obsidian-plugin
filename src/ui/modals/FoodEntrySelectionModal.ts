@@ -46,6 +46,7 @@ export class FoodEntrySelectionModal extends Modal {
     // Live Search Option
     const liveSearchOption = buttonContainer.createDiv({
       cls: 'food-entry-option live-search-option',
+      attr: { tabindex: '0', role: 'button' },
     });
 
     const liveSearchIcon = liveSearchOption.createDiv({ cls: 'option-icon' });
@@ -72,6 +73,7 @@ export class FoodEntrySelectionModal extends Modal {
     // Manual Entry Option
     const manualEntryOption = buttonContainer.createDiv({
       cls: 'food-entry-option manual-entry-option',
+      attr: { tabindex: '0', role: 'button' },
     });
 
     const manualEntryIcon = manualEntryOption.createDiv({ cls: 'option-icon' });
@@ -89,13 +91,25 @@ export class FoodEntrySelectionModal extends Modal {
       cls: 'status-indicator macros-status-indicator status-success',
     });
 
-    // Add click handlers
+    // Add click & keyboard handlers
     this.component.registerDomEvent(liveSearchOption, 'click', () => {
       this.handleLiveSearchClick();
+    });
+    this.component.registerDomEvent(liveSearchOption, 'keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.handleLiveSearchClick();
+      }
     });
 
     this.component.registerDomEvent(manualEntryOption, 'click', () => {
       this.handleManualEntryClick();
+    });
+    this.component.registerDomEvent(manualEntryOption, 'keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.handleManualEntryClick();
+      }
     });
 
     // Add hover effects

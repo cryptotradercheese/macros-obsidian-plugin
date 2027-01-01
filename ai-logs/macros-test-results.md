@@ -135,3 +135,33 @@ Full 36-food 3-way table and findings logged in `/home/noname/Documents/macros-u
   - `Support` tab clean Buy Me a Coffee link (0 broken iframes) verified.
   - Obsidian core General Settings CSS isolation (`fontStyle: "normal"`) verified.
   - `FoodEntrySelectionModal` side-by-side cards, `LiveFoodSearchModal` zero highlight word gap (`paddingLeft: 0px`), and `BarcodeScannerModal` Linux instructions + clean button bar verified.
+
+
+---
+
+## 8. Full-Codebase Audit Verification (`2027-01-01`)
+
+- **TypeScript (`npm run typecheck`):** **0 errors**
+- **ESLint (`npm run lint`):** **0 errors** (60 pre-existing upstream sentence-case/deprecation warnings, 0 new warnings)
+- **Jest Unit Suite (`npm test`):** **6/6 suites, 76/76 tests passed**, including new `src/__tests__/audit-regressions.test.ts` covering `parseGrams`/`parseStrictServingGrams`, `sanitizeFoodFileName`, `parseMacroFoodLine`, `mergeMacroLines`, `default_serving_size` + `kj` fallback + explicit micronutrient units, infant DRI mapping, `mergeFoodNoteFile` invalid-YAML abort & camelCase/snake_case equivalence groups, GTIN-14/UPC-E checksum validation, `parseFatSecretDescriptionGrams`, `generateSearchVariants`, CRLF/exact-fence rename scanning, and `MacroService` `*` bullets/unnamed sections/comments.
+- **Production Build & Vault Install:**
+  - `main.js` SHA-256: `ec9744689c2151a6da03e4970217b660f433746ae4ab6fcaf644b0576dc14478` (verified identical in `/home/noname/Documents/Obsidian Vault/.obsidian/plugins/macros/main.js`).
+- **Live Obsidian 1.16.2 CDP E2E Verification (`e2e_audit_verify.mjs`):** **18/18 passed, 0 failed, 0 uncaught page errors:**
+  1. Plugin cleanly disabled & re-enabled in Obsidian 1.16.2 (`v2.7.1`, USDA + FatSecret + Templater available).
+  2. `LiveFoodSearchModal` opened with `All` tab + all 5 USDA tabs + Open Food Facts + FatSecret.
+  3. Live USDA Branded ID `2511625` (`OREO CEREAL`) lookup verified.
+  4. Live USDA Foundation ID `1750340` (`Apples, fuji, with skin, raw`) lookup verified.
+  5. Live Open Food Facts barcode `3017620422003` (`Nutella`, `Grade E`, `NOVA 4`) lookup verified.
+  6. Live FatSecret ID `4346687` (`Chocolate Sandwich Cookies`) lookup verified.
+  7. Default frontmatter creation verified (`kj`, `brand`, `categories`, `ingredients`, quoted `source_url`, plain decimal `vitamin_b12`, explicit `fiber: 0`, no `serving_size`).
+  8. Templater `Templates/Food.md` creation verified (no `globalThis.food` leak, populated `categories`, empty `ingredients:`, no `: null`, no scientific notation in YAML).
+  9. Empty `macrospc` container registered for live refresh before data existed.
+  10. Bare food line (`E2E Yogurt`) in `macros` table rendered `default_serving_size` (`150 g`) and `kj -> kcal` (`150.0 kcal`, `15.0 g` protein).
+  11. Initially empty `macrospc` block auto-refreshed into a live rendered pie chart `<canvas>` once food was added.
+  12. `macrosmicro` block rendered scaled calcium (`180 mg`).
+  13. `macroscalc` block rendered summary & breakdown for `e2e-live-audit`.
+  14. `RenameWatcher` updated CRLF `macros` block (`E2E Yogurt -> E2E Greek Yogurt`), preserved CRLF endings, and migrated `foodTolerances` (`e2e yogurt -> e2e greek yogurt`).
+  15. Obsidian 1.16.2 Settings window rendered all 8 tabs cleanly (`general`, `display`, `food-sources`, `meal-templates`, `food-tolerances`, `micronutrients`, `advanced`, `support`).
+  16. Property Aliases included `kj` and omitted redundant `serving_size`.
+  17. `EditMealTemplateModal` displayed orphaned/missing meal items as `(missing)` and allowed removing them while keeping Save enabled.
+  18. Zero uncaught page errors across the entire run; all temporary files deleted and `data.json` restored cleanly.

@@ -20,10 +20,10 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = (lines[i] ?? '').trim();
 
     // Skip empty lines, invalid content, or stray id: directive lines
-    if (!line || line.trim() === '' || line.trim().toLowerCase().startsWith('id:')) {
+    if (line === '' || line.toLowerCase().startsWith('id:')) {
       continue;
     }
 
@@ -34,7 +34,7 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
         groups.push(group);
 
         // Skip over the bullet points for this meal
-        while (i + 1 < lines.length && lines[i + 1].trim().startsWith('-')) {
+        while (i + 1 < lines.length && (lines[i + 1] ?? '').trim().startsWith('-')) {
           i++;
         }
       }
@@ -45,7 +45,7 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
         groups.push(group);
 
         // Skip over the bullet points for this group
-        while (i + 1 < lines.length && lines[i + 1].trim().startsWith('-')) {
+        while (i + 1 < lines.length && (lines[i + 1] ?? '').trim().startsWith('-')) {
           i++;
         }
       }
@@ -100,10 +100,15 @@ export function processMealLineWithBullets(
   mealLineIndex: number,
   plugin: MacrosPlugin
 ): Group | null {
-  const mealLine = lines[mealLineIndex];
+  const mealLine = (lines[mealLineIndex] ?? '').trim();
 
-  // Extract meal name
-  const mealName = mealLine.substring(5).trim();
+  // Extract clean meal name (strip both // comments and @HH:MM timestamps)
+  let mealName = mealLine.substring(5).trim(); // Remove 'meal:' prefix
+  const commentIdx = mealName.indexOf('//');
+  if (commentIdx !== -1) {
+    mealName = mealName.substring(0, commentIdx).trim();
+  }
+  mealName = mealName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
 
   const group: Group = {
     name: mealName,
@@ -115,7 +120,7 @@ export function processMealLineWithBullets(
 
   // Process the bullet point items directly from the code block
   let currentIndex = mealLineIndex + 1;
-  while (currentIndex < lines.length && lines[currentIndex].trim().startsWith('-')) {
+  while (currentIndex < lines.length && (lines[currentIndex] ?? '').trim().startsWith('-')) {
     const bulletLine = lines[currentIndex].trim();
     const itemText = bulletLine.substring(1).trim(); // Remove the bullet
     const { foodQuery, specifiedQuantity } = parseMacroFoodLine(itemText);
@@ -148,7 +153,7 @@ export function processGroupLineWithBullets(
   groupLineIndex: number,
   plugin: MacrosPlugin
 ): Group | null {
-  const groupLine = lines[groupLineIndex];
+  const groupLine = (lines[groupLineIndex] ?? '').trim();
 
   // Extract clean group name (strip both // comments and @HH:MM timestamps)
   let groupName = groupLine.substring(6).trim(); // Remove 'group:' prefix
@@ -168,7 +173,7 @@ export function processGroupLineWithBullets(
 
   // Process the bullet point items directly from the code block
   let currentIndex = groupLineIndex + 1;
-  while (currentIndex < lines.length && lines[currentIndex].trim().startsWith('-')) {
+  while (currentIndex < lines.length && (lines[currentIndex] ?? '').trim().startsWith('-')) {
     const bulletLine = lines[currentIndex].trim();
     const itemText = bulletLine.substring(1).trim(); // Remove the bullet
     const { foodQuery, specifiedQuantity } = parseMacroFoodLine(itemText);

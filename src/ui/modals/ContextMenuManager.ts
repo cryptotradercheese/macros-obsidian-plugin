@@ -74,10 +74,11 @@ export class ContextMenuManager {
   }
 
   /**
-   * Parse timestamp from a macro line
+   * Parse timestamp from a macro line (ignoring any trailing // comment)
    */
   private parseTimestampFromLine(line: string): string {
-    const timestampMatch = line.match(/@(\d{2}:\d{2})/);
+    const codePart = this.removeCommentFromLine(line);
+    const timestampMatch = codePart.match(/@(\d{1,2}:\d{2})(?=\s|$)/);
     return timestampMatch ? timestampMatch[1] : '';
   }
 
@@ -93,15 +94,15 @@ export class ContextMenuManager {
    */
   private removeCommentFromLine(line: string): string {
     const commentIndex = line.indexOf('//');
-    if (commentIndex === -1) return line;
+    if (commentIndex === -1) return line.trim();
     return line.substring(0, commentIndex).trim();
   }
 
   /**
-   * Remove timestamp from a macro line
+   * Remove timestamp from a macro line (strip comment first if present)
    */
   private removeTimestampFromLine(line: string): string {
-    return line.replace(/@\d{2}:\d{2}/g, '').trim();
+    return line.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
   }
 
   /**
@@ -118,8 +119,9 @@ export class ContextMenuManager {
       newLine += ` @${timestamp}`;
     }
 
-    if (comment && comment.trim() !== '') {
-      newLine += ` // ${comment.trim()}`;
+    const sanitizedComment = comment ? comment.replace(/[\r\n]+/g, ' ').trim() : '';
+    if (sanitizedComment !== '') {
+      newLine += ` // ${sanitizedComment}`;
     }
 
     return newLine;
@@ -144,6 +146,67 @@ export class ContextMenuManager {
     }
 
     return newLine;
+  }
+
+  /**
+   * Display a context menu clamped to the active window's viewport and restore tooltips cleanly on hide.
+   */
+  private showAndTrackMenu(menu: Menu, event: MouseEvent, estimatedHeight: number): void {
+    const view = event.view || activeWindow || window;
+    const menuX = Math.max(0, Math.min(event.clientX, view.innerWidth - 200));
+    const menuY = Math.max(0, Math.min(event.clientY, view.innerHeight - estimatedHeight));
+
+    const adjustedEvent = new MouseEvent('contextmenu', {
+      clientX: menuX,
+      clientY: menuY,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    menu.showAtMouseEvent(adjustedEvent);
+    this.applyMenuStyling();
+
+    let cleanedUp = false;
+    let checkTimer: number | null = null;
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        mutation.removedNodes.forEach((node) => {
+          if (
+            node.instanceOf(HTMLElement) &&
+            node.classList.contains('menu') &&
+            node.getAttribute('data-macros-plugin') === 'true'
+          ) {
+            cleanup();
+          }
+        });
+      }
+    });
+
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      observer.disconnect();
+      if (checkTimer !== null) {
+        window.clearTimeout(checkTimer);
+        checkTimer = null;
+      }
+      this.restoreTooltips();
+    };
+
+    const originalHide = menu.hide.bind(menu) as () => void;
+    (menu as unknown as { hide: () => void }).hide = () => {
+      cleanup();
+      originalHide();
+    };
+
+    observer.observe(activeDocument.body, { childList: true, subtree: true });
+
+    checkTimer = window.setTimeout(() => {
+      checkTimer = null;
+      if (!activeDocument.querySelector('.menu[data-macros-plugin="true"]')) {
+        cleanup();
+      }
+    }, 150);
   }
 
   /**
@@ -224,52 +287,7 @@ export class ContextMenuManager {
       );
     }
 
-    const menuX = Math.min(event.clientX, window.innerWidth - 200);
-    const menuY = Math.min(event.clientY, window.innerHeight - 150);
-
-    const adjustedEvent = new MouseEvent('contextmenu', {
-      clientX: menuX,
-      clientY: menuY,
-      bubbles: true,
-      cancelable: true,
-    });
-
-    menu.showAtMouseEvent(adjustedEvent);
-    this.applyMenuStyling();
-
-    const originalHide = menu.hide.bind(menu) as () => void;
-    (menu as unknown as { hide: () => void }).hide = () => {
-      this.restoreTooltips();
-      originalHide();
-    };
-
-    window.setTimeout(() => {
-      if (!activeDocument.querySelector('.menu[data-macros-plugin="true"]')) {
-        this.restoreTooltips();
-      }
-    }, 100);
-
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        mutation.removedNodes.forEach((node) => {
-          if (
-            node.instanceOf(HTMLElement) &&
-            node.classList.contains('menu') &&
-            node.getAttribute('data-macros-plugin') === 'true'
-          ) {
-            this.restoreTooltips();
-            observer.disconnect();
-          }
-        });
-      });
-    });
-
-    observer.observe(activeDocument.body, { childList: true, subtree: true });
-
-    window.setTimeout(() => {
-      observer.disconnect();
-      this.restoreTooltips();
-    }, 5000);
+    this.showAndTrackMenu(menu, event, 150);
   }
 
   /**
@@ -383,52 +401,7 @@ export class ContextMenuManager {
       );
     }
 
-    const menuX = Math.min(event.clientX, window.innerWidth - 200);
-    const menuY = Math.min(event.clientY, window.innerHeight - 250);
-
-    const adjustedEvent = new MouseEvent('contextmenu', {
-      clientX: menuX,
-      clientY: menuY,
-      bubbles: true,
-      cancelable: true,
-    });
-
-    menu.showAtMouseEvent(adjustedEvent);
-    this.applyMenuStyling();
-
-    const originalHide = menu.hide.bind(menu) as () => void;
-    (menu as unknown as { hide: () => void }).hide = () => {
-      this.restoreTooltips();
-      originalHide();
-    };
-
-    window.setTimeout(() => {
-      if (!activeDocument.querySelector('.menu[data-macros-plugin="true"]')) {
-        this.restoreTooltips();
-      }
-    }, 100);
-
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        mutation.removedNodes.forEach((node) => {
-          if (
-            node.instanceOf(HTMLElement) &&
-            node.classList.contains('menu') &&
-            node.getAttribute('data-macros-plugin') === 'true'
-          ) {
-            this.restoreTooltips();
-            observer.disconnect();
-          }
-        });
-      });
-    });
-
-    observer.observe(activeDocument.body, { childList: true, subtree: true });
-
-    window.setTimeout(() => {
-      observer.disconnect();
-      this.restoreTooltips();
-    }, 5000);
+    this.showAndTrackMenu(menu, event, 250);
   }
 
   /**
@@ -547,9 +520,9 @@ export class ContextMenuManager {
 
     menu.addSeparator();
 
-    const cleanItemName = this.removeCommentFromLine(this.removeTimestampFromLine(target.name));
-    const cleanContainerName = this.removeCommentFromLine(
-      this.removeTimestampFromLine(containerName)
+    const cleanItemName = this.removeTimestampFromLine(this.removeCommentFromLine(target.name));
+    const cleanContainerName = this.removeTimestampFromLine(
+      this.removeCommentFromLine(containerName)
     );
 
     const removeText = isMealItem
@@ -569,52 +542,7 @@ export class ContextMenuManager {
         })
     );
 
-    const menuX = Math.min(event.clientX, window.innerWidth - 200);
-    const menuY = Math.min(event.clientY, window.innerHeight - 300);
-
-    const adjustedEvent = new MouseEvent('contextmenu', {
-      clientX: menuX,
-      clientY: menuY,
-      bubbles: true,
-      cancelable: true,
-    });
-
-    menu.showAtMouseEvent(adjustedEvent);
-    this.applyMenuStyling();
-
-    const originalHide = menu.hide.bind(menu) as () => void;
-    (menu as unknown as { hide: () => void }).hide = () => {
-      this.restoreTooltips();
-      originalHide();
-    };
-
-    window.setTimeout(() => {
-      if (!activeDocument.querySelector('.menu[data-macros-plugin="true"]')) {
-        this.restoreTooltips();
-      }
-    }, 100);
-
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        mutation.removedNodes.forEach((node) => {
-          if (
-            node.instanceOf(HTMLElement) &&
-            node.classList.contains('menu') &&
-            node.getAttribute('data-macros-plugin') === 'true'
-          ) {
-            this.restoreTooltips();
-            observer.disconnect();
-          }
-        });
-      });
-    });
-
-    observer.observe(activeDocument.body, { childList: true, subtree: true });
-
-    window.setTimeout(() => {
-      observer.disconnect();
-      this.restoreTooltips();
-    }, 5000);
+    this.showAndTrackMenu(menu, event, 300);
   }
 
   private showCommentModal(target: CommentTarget, onCommentUpdate: () => Promise<void>): void {
@@ -708,6 +636,104 @@ export class ContextMenuManager {
     }
   }
 
+  /**
+   * Find the exact line index in a macros block for a meal/group or food-item target.
+   */
+  private findTargetLineIndex(lines: string[], target: CommentTarget): number {
+    const targetRaw = (target.macroLine || '').trim();
+    const targetRawLower = targetRaw.toLowerCase();
+
+    if (target.type === 'meal') {
+      // Exact macroLine match first (disambiguates meal: vs group: and duplicate names)
+      if (targetRaw) {
+        const exactIdx = lines.findIndex((line) => line.trim().toLowerCase() === targetRawLower);
+        if (exactIdx !== -1) return exactIdx;
+      }
+
+      const expectedPrefix = targetRawLower.startsWith('group:')
+        ? 'group:'
+        : targetRawLower.startsWith('meal:')
+          ? 'meal:'
+          : null;
+      const cleanTargetName = this.removeTimestampFromLine(
+        this.removeCommentFromLine(target.name)
+      ).toLowerCase();
+
+      for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        const lower = trimmed.toLowerCase();
+        if (!lower.startsWith('meal:') && !lower.startsWith('group:')) continue;
+        const prefix = lower.startsWith('meal:') ? 'meal:' : 'group:';
+        if (expectedPrefix && prefix !== expectedPrefix) continue;
+
+        const baseName = this.removeTimestampFromLine(
+          this.removeCommentFromLine(trimmed.substring(prefix.length).trim())
+        ).toLowerCase();
+        if (baseName === cleanTargetName) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    // Food item: distinguish exact bullet vs standalone match first
+    if (targetRaw) {
+      const targetIsBullet = targetRaw.startsWith('-') || targetRaw.startsWith('*');
+      const targetBody = targetIsBullet ? targetRaw.substring(1).trim() : targetRaw;
+
+      const exactIdx = lines.findIndex((line) => {
+        const trimmed = line.trim();
+        const lineIsBullet = trimmed.startsWith('-') || trimmed.startsWith('*');
+        if (targetIsBullet && !lineIsBullet) return false;
+        const lineBody = lineIsBullet ? trimmed.substring(1).trim() : trimmed;
+        return trimmed === targetRaw || lineBody === targetBody;
+      });
+      if (exactIdx !== -1) return exactIdx;
+    }
+
+    const cleanTargetName = this.removeTimestampFromLine(
+      this.removeCommentFromLine(target.name)
+    ).toLowerCase();
+
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      const lower = trimmed.toLowerCase();
+      if (trimmed.startsWith('-') || trimmed.startsWith('*')) {
+        const itemText = trimmed.substring(1).trim();
+        const baseFoodName = this.extractFoodName(
+          this.removeTimestampFromLine(this.removeCommentFromLine(itemText))
+        ).toLowerCase();
+        if (baseFoodName === cleanTargetName) {
+          return i;
+        }
+      } else if (
+        !lower.startsWith('meal:') &&
+        !lower.startsWith('group:') &&
+        !lower.startsWith('id:')
+      ) {
+        const baseFoodName = this.extractFoodName(
+          this.removeTimestampFromLine(this.removeCommentFromLine(trimmed))
+        ).toLowerCase();
+        if (baseFoodName === cleanTargetName) {
+          return i;
+        }
+      }
+    }
+    return -1;
+  }
+
+  private rewriteLinePreservingBullet(
+    originalLine: string,
+    transform: (body: string) => string
+  ): string {
+    const trimmed = originalLine.trim();
+    if (trimmed.startsWith('-') || trimmed.startsWith('*')) {
+      const bullet = trimmed[0];
+      return `${bullet} ${transform(trimmed.substring(1).trim())}`;
+    }
+    return transform(trimmed);
+  }
+
   private async updateComment(target: CommentTarget, newComment: string): Promise<void> {
     try {
       const context = await this.plugin.dataManager.getDocumentContext(target.macrosId);
@@ -717,95 +743,18 @@ export class ContextMenuManager {
       }
 
       const updatedLines = [...context.allLines];
-      let lineFound = false;
+      const idx = this.findTargetLineIndex(updatedLines, target);
 
-      if (target.type === 'meal') {
-        for (let i = 0; i < updatedLines.length; i++) {
-          const line = updatedLines[i];
-          if (line.toLowerCase().startsWith('meal:') || line.toLowerCase().startsWith('group:')) {
-            const prefix = line.toLowerCase().startsWith('meal:') ? 'meal:' : 'group:';
-            const baseName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(line.substring(prefix.length).trim())
-            );
-            const cleanTargetName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(target.name)
-            );
-
-            if (baseName.toLowerCase() === cleanTargetName.toLowerCase()) {
-              const newLine = this.addCommentToLine(line, newComment);
-              updatedLines[i] = newLine;
-              lineFound = true;
-              break;
-            }
-          }
-        }
-      } else {
-        // First try exact macroLine match so duplicate foods (e.g., Eggs:100g and Eggs:150g) edit the right row
-        const targetRaw = (target.macroLine || '').trim();
-        let exactIdx = -1;
-        if (targetRaw) {
-          exactIdx = updatedLines.findIndex((line) => {
-            const trimmed = line.trim();
-            const stripped = trimmed.startsWith('-') ? trimmed.substring(1).trim() : trimmed;
-            return stripped === targetRaw || trimmed === targetRaw;
-          });
-        }
-
-        if (exactIdx !== -1) {
-          const orig = updatedLines[exactIdx].trim();
-          if (orig.startsWith('-')) {
-            updatedLines[exactIdx] =
-              `- ${this.addCommentToLine(orig.substring(1).trim(), newComment)}`;
-          } else {
-            updatedLines[exactIdx] = this.addCommentToLine(orig, newComment);
-          }
-          lineFound = true;
-        }
-
-        for (let i = 0; !lineFound && i < updatedLines.length; i++) {
-          const line = updatedLines[i];
-
-          if (line.startsWith('-')) {
-            const itemText = line.substring(1).trim();
-            const baseFoodName = this.extractFoodName(
-              this.removeCommentFromLine(this.removeTimestampFromLine(itemText))
-            );
-            const cleanTargetName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(target.name)
-            );
-
-            if (baseFoodName.toLowerCase() === cleanTargetName.toLowerCase()) {
-              const newItemText = this.addCommentToLine(itemText, newComment);
-              const newLine = `- ${newItemText}`;
-              updatedLines[i] = newLine;
-              lineFound = true;
-              break;
-            }
-          } else if (
-            !line.toLowerCase().startsWith('meal:') &&
-            !line.toLowerCase().startsWith('group:') &&
-            !line.toLowerCase().startsWith('id:')
-          ) {
-            const baseFoodName = this.extractFoodName(
-              this.removeCommentFromLine(this.removeTimestampFromLine(line))
-            );
-            const cleanTargetName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(target.name)
-            );
-
-            if (baseFoodName.toLowerCase() === cleanTargetName.toLowerCase()) {
-              const newLine = this.addCommentToLine(line, newComment);
-              updatedLines[i] = newLine;
-              lineFound = true;
-              break;
-            }
-          }
-        }
-      }
-
-      if (!lineFound) {
+      if (idx === -1) {
         throw new Error(`Could not find ${target.type} "${target.name}" in macros block`);
       }
+
+      updatedLines[idx] =
+        target.type === 'meal'
+          ? this.addCommentToLine(updatedLines[idx].trim(), newComment)
+          : this.rewriteLinePreservingBullet(updatedLines[idx], (body) =>
+              this.addCommentToLine(body, newComment)
+            );
 
       const success = await this.plugin.dataManager.updateMacrosBlock(
         target.macrosId,
@@ -830,95 +779,18 @@ export class ContextMenuManager {
       }
 
       const updatedLines = [...context.allLines];
-      let lineFound = false;
+      const idx = this.findTargetLineIndex(updatedLines, target);
 
-      if (target.type === 'meal') {
-        for (let i = 0; i < updatedLines.length; i++) {
-          const line = updatedLines[i];
-          if (line.toLowerCase().startsWith('meal:') || line.toLowerCase().startsWith('group:')) {
-            const prefix = line.toLowerCase().startsWith('meal:') ? 'meal:' : 'group:';
-            const baseName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(line.substring(prefix.length).trim())
-            );
-            const cleanTargetName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(target.name)
-            );
-
-            if (baseName.toLowerCase() === cleanTargetName.toLowerCase()) {
-              const newLine = this.addTimestampToLine(line, newTimestamp);
-              updatedLines[i] = newLine;
-              lineFound = true;
-              break;
-            }
-          }
-        }
-      } else {
-        // First try exact macroLine match so duplicate foods edit the exact clicked row
-        const targetRaw = (target.macroLine || '').trim();
-        let exactIdx = -1;
-        if (targetRaw) {
-          exactIdx = updatedLines.findIndex((line) => {
-            const trimmed = line.trim();
-            const stripped = trimmed.startsWith('-') ? trimmed.substring(1).trim() : trimmed;
-            return stripped === targetRaw || trimmed === targetRaw;
-          });
-        }
-
-        if (exactIdx !== -1) {
-          const orig = updatedLines[exactIdx].trim();
-          if (orig.startsWith('-')) {
-            updatedLines[exactIdx] =
-              `- ${this.addTimestampToLine(orig.substring(1).trim(), newTimestamp)}`;
-          } else {
-            updatedLines[exactIdx] = this.addTimestampToLine(orig, newTimestamp);
-          }
-          lineFound = true;
-        }
-
-        for (let i = 0; !lineFound && i < updatedLines.length; i++) {
-          const line = updatedLines[i];
-
-          if (line.startsWith('-')) {
-            const itemText = line.substring(1).trim();
-            const baseFoodName = this.extractFoodName(
-              this.removeCommentFromLine(this.removeTimestampFromLine(itemText))
-            );
-            const cleanTargetName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(target.name)
-            );
-
-            if (baseFoodName.toLowerCase() === cleanTargetName.toLowerCase()) {
-              const newItemText = this.addTimestampToLine(itemText, newTimestamp);
-              const newLine = `- ${newItemText}`;
-              updatedLines[i] = newLine;
-              lineFound = true;
-              break;
-            }
-          } else if (
-            !line.toLowerCase().startsWith('meal:') &&
-            !line.toLowerCase().startsWith('group:') &&
-            !line.toLowerCase().startsWith('id:')
-          ) {
-            const baseFoodName = this.extractFoodName(
-              this.removeCommentFromLine(this.removeTimestampFromLine(line))
-            );
-            const cleanTargetName = this.removeCommentFromLine(
-              this.removeTimestampFromLine(target.name)
-            );
-
-            if (baseFoodName.toLowerCase() === cleanTargetName.toLowerCase()) {
-              const newLine = this.addTimestampToLine(line, newTimestamp);
-              updatedLines[i] = newLine;
-              lineFound = true;
-              break;
-            }
-          }
-        }
-      }
-
-      if (!lineFound) {
+      if (idx === -1) {
         throw new Error(`Could not find ${target.type} "${target.name}" in macros block`);
       }
+
+      updatedLines[idx] =
+        target.type === 'meal'
+          ? this.addTimestampToLine(updatedLines[idx].trim(), newTimestamp)
+          : this.rewriteLinePreservingBullet(updatedLines[idx], (body) =>
+              this.addTimestampToLine(body, newTimestamp)
+            );
 
       const success = await this.plugin.dataManager.updateMacrosBlock(
         target.macrosId,

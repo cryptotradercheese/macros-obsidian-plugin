@@ -70,8 +70,8 @@ export function aggregateMicronutrientsFromLines(
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line || line.trim() === '') continue;
+    const line = (lines[i] ?? '').trim();
+    if (line === '') continue;
 
     const lower = line.toLowerCase();
 
@@ -81,7 +81,7 @@ export function aggregateMicronutrientsFromLines(
     if (lower.startsWith('meal:') || lower.startsWith('group:')) {
       // Consume bullet items belonging to this meal/group
       let j = i + 1;
-      while (j < lines.length && lines[j].trim().startsWith('-')) {
+      while (j < lines.length && (lines[j] ?? '').trim().startsWith('-')) {
         const itemText = lines[j].trim().substring(1).trim();
         const { query, quantity } = parseFoodReference(itemText);
         accumulateFood(plugin, result, query, quantity);
@@ -114,7 +114,8 @@ export async function aggregateMicronutrientsForIds(
     hasAnyData: false,
   };
 
-  for (const id of ids) {
+  const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter((id) => id !== '')));
+  for (const id of uniqueIds) {
     const lines = await plugin.getFullMacrosData(id);
     if (!lines || lines.length === 0) continue;
 

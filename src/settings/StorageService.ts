@@ -6,6 +6,7 @@ import {
   normalizePath,
   Component,
   setIcon,
+  debounce,
 } from 'obsidian';
 import { ChartLoader } from '../utils/ChartLoader';
 import MacrosPlugin from '../main';
@@ -523,9 +524,13 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
     new FolderSuggest(this.app, folderInputEl, 'Nutrition');
 
-    const saveFolderSetting = () => {
+    const commitFolderSetting = (fallbackToDefault: boolean) => {
       const raw = folderInputEl.value.trim();
+      if (!raw && !fallbackToDefault) return;
       const nextFolder = raw ? normalizePath(raw) : 'Nutrition';
+      if (!raw && fallbackToDefault) {
+        folderInputEl.value = nextFolder;
+      }
       if (this.plugin.settings.storageFolder !== nextFolder) {
         this.plugin.settings.storageFolder = nextFolder;
         void this.plugin.saveSettings();
@@ -534,9 +539,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
       }
     };
 
-    folderInputEl.addEventListener('input', saveFolderSetting);
-    folderInputEl.addEventListener('change', saveFolderSetting);
-    folderInputEl.addEventListener('blur', saveFolderSetting);
+    const debouncedFolderSave = debounce(() => commitFolderSetting(false), 300, true);
+    folderInputEl.addEventListener('input', debouncedFolderSave);
+    folderInputEl.addEventListener('change', () => commitFolderSetting(true));
+    folderInputEl.addEventListener('blur', () => commitFolderSetting(true));
 
     // Open newly created food note behavior
     new Setting(containerEl)
@@ -936,11 +942,32 @@ export class NutritionalSettingTab extends PluginSettingTab {
       { id: 'other', labelKey: 'settings.propertyAliases.groupOther' },
     ];
 
-    const persistAliases = async () => {
-      await this.plugin.saveSettings();
-      this.plugin.dataManager.clearAllCaches();
-      this.plugin.refreshMacrosTables?.();
-      updateSummaryText();
+    const persistAliases = debounce(
+      async () => {
+        await this.plugin.saveSettings();
+        this.plugin.dataManager.invalidateFileCache();
+        this.plugin.refreshMacrosTables?.();
+        updateSummaryText();
+      },
+      250,
+      true
+    );
+
+    const checkAliasCollision = (currentKey: string, aliases: string[]): void => {
+      for (const alias of aliases) {
+        const lower = alias.toLowerCase();
+        for (const [otherKey, otherAliases] of Object.entries(
+          this.plugin.settings.propertyAliases
+        )) {
+          if (otherKey === currentKey || !Array.isArray(otherAliases)) continue;
+          if (otherAliases.some((a) => a.toLowerCase() === lower)) {
+            new Notice(
+              `Alias "${alias}" is already assigned to "${otherKey}". Remove the duplicate to avoid conflicts.`
+            );
+            return;
+          }
+        }
+      }
     };
 
     for (const group of groups) {
@@ -1003,19 +1030,20 @@ export class NutritionalSettingTab extends PluginSettingTab {
         inputEl.addEventListener('input', () => {
           const parsed = parseAliasInput(inputEl.value);
           if (parsed.length > 0) {
+            checkAliasCollision(def.key, parsed);
             this.plugin.settings.propertyAliases[def.key] = parsed;
           } else {
             delete this.plugin.settings.propertyAliases[def.key];
           }
           syncClearState();
-          void persistAliases();
+          persistAliases();
         });
 
         clearBtn.addEventListener('click', () => {
           delete this.plugin.settings.propertyAliases[def.key];
           inputEl.value = '';
           syncClearState();
-          void persistAliases();
+          persistAliases();
         });
 
         rowEntries.push({
@@ -1053,7 +1081,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
         entry.clearBtn.disabled = true;
         entry.clearBtn.addClass('is-empty');
       }
-      void persistAliases();
+      persistAliases();
       new Notice(t('settings.propertyAliases.resetAllDone'));
     });
   }
@@ -1355,6 +1383,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
       if (!hasFatSecretCredentials()) {
         fatSecretStatusEl.className = 'setting-item-description api-credentials-warning';
         fatSecretStatusEl.createEl('p', { text: t('settings.api.fatSecretNotConfigured') });
+        if (this.plugin.settings.fatSecretEnabled) {
+          this.plugin.settings.fatSecretEnabled = false;
+          void this.plugin.saveSettings();
+        }
         if (fatSecretToggleRef && fatSecretToggleRef.getValue()) {
           fatSecretToggleRef.setValue(false);
         }
@@ -1481,6 +1513,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
       if (!hasUsdaCredentials()) {
         usdaStatusEl.className = 'setting-item-description api-credentials-warning';
         usdaStatusEl.createEl('p', { text: t('settings.api.usdaNotConfigured') });
+        if (this.plugin.settings.usdaEnabled) {
+          this.plugin.settings.usdaEnabled = false;
+          void this.plugin.saveSettings();
+        }
         if (usdaToggleRef && usdaToggleRef.getValue()) {
           usdaToggleRef.setValue(false);
         }
@@ -1876,13 +1912,16 @@ export class NutritionalSettingTab extends PluginSettingTab {
           });
         }
 
-        // Add date added
-        toleranceItem.createDiv({
-          cls: 'tolerance-date',
-          text: t('settings.tolerances.dateAdded', {
-            date: new Date(toleranceData.dateAdded).toLocaleDateString(),
-          }),
-        });
+        // Add date added (guard invalid/missing timestamps)
+        const parsedDate = toleranceData.dateAdded ? new Date(toleranceData.dateAdded) : null;
+        if (parsedDate && !Number.isNaN(parsedDate.getTime())) {
+          toleranceItem.createDiv({
+            cls: 'tolerance-date',
+            text: t('settings.tolerances.dateAdded', {
+              date: parsedDate.toLocaleDateString(),
+            }),
+          });
+        }
 
         // Edit button handler
         editBtn.addEventListener('click', () => {
@@ -1929,7 +1968,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
               this.plugin.settings.foodTolerances = {};
               await this.plugin.saveSettings();
               this.plugin.refreshMacrosTables?.();
-              this.display(); // Refresh the settings page
+              this.displayPreservingScroll();
               new Notice(t('settings.tolerances.allTolerancesCleared'));
             });
         });
@@ -2118,7 +2157,7 @@ export class NutritionalSettingTab extends PluginSettingTab {
             this.plugin.settings.micronutrientTargets = {};
             await this.plugin.saveSettings();
             this.plugin.refreshMacrosTables?.();
-            this.display();
+            this.displayPreservingScroll();
             new Notice(t('settings.micronutrients.resetAllDone'));
           });
       });
@@ -2168,13 +2207,20 @@ export class NutritionalSettingTab extends PluginSettingTab {
             .setValue(effective != null && hasOverride ? effective.toString() : '')
             .onChange(async (value) => {
               const trimmed = value.trim();
+              const currentRecommended = getRecommendedValue(
+                def,
+                this.plugin.settings.micronutrientProfile
+              );
               if (trimmed === '') {
                 // Empty => revert to recommended default
                 delete this.plugin.settings.micronutrientTargets[def.key];
-                text.inputEl.classList.toggle('micronutrient-input-default', recommended != null);
+                text.inputEl.classList.toggle(
+                  'micronutrient-input-default',
+                  currentRecommended != null
+                );
               } else {
                 const numValue = parseFloat(trimmed);
-                if (!isNaN(numValue) && numValue >= 0) {
+                if (Number.isFinite(numValue) && numValue >= 0) {
                   this.plugin.settings.micronutrientTargets[def.key] = numValue;
                   text.inputEl.classList.remove('micronutrient-input-default');
                 }
@@ -2188,16 +2234,25 @@ export class NutritionalSettingTab extends PluginSettingTab {
           }
         });
 
-        // Per-row reset to recommended (updates in place without jumping scroll)
+        // Per-row reset to recommended (recomputes recommendation from current profile)
         setting.addExtraButton((btn) => {
           btn
             .setIcon('rotate-ccw')
             .setTooltip(t('settings.micronutrients.resetToRecommended'))
             .onClick(async () => {
               delete this.plugin.settings.micronutrientTargets[def.key];
+              const currentRecommended = getRecommendedValue(
+                def,
+                this.plugin.settings.micronutrientProfile
+              );
               if (rowTextInput) {
                 rowTextInput.value = '';
-                rowTextInput.classList.toggle('micronutrient-input-default', recommended != null);
+                rowTextInput.placeholder =
+                  currentRecommended != null ? currentRecommended.toString() : '';
+                rowTextInput.classList.toggle(
+                  'micronutrient-input-default',
+                  currentRecommended != null
+                );
               }
               await this.plugin.saveSettings();
               this.plugin.refreshMacrosTables?.();
@@ -2275,10 +2330,13 @@ export class NutritionalSettingTab extends PluginSettingTab {
         descEl.textContent = recommendedText + limitNote;
       }
 
-      // Update placeholder so the (un-overridden) default reflects the new age
+      // Always update placeholder so clearing an override later displays the updated default
       const input = rowEl.querySelector('input');
-      if (input && (overrides[key] == null || !Number.isFinite(overrides[key]))) {
+      if (input) {
         input.placeholder = recommended != null ? recommended.toString() : '';
+        if (overrides[key] == null || !Number.isFinite(overrides[key])) {
+          input.classList.toggle('micronutrient-input-default', recommended != null);
+        }
       }
     });
   }

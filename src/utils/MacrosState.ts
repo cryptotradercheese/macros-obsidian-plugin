@@ -20,13 +20,28 @@ export class MacrosState {
     return `${this.pluginId}:${this.stateType}:${this.id}:${sectionName}`;
   }
 
-  /** Save collapsed/expanded state to plugin settings */
+  private static readonly MAX_COLLAPSE_ENTRIES = 500;
+
+  /** Save collapsed/expanded state to plugin settings (bounded LRU-style pruning) */
   saveCollapsedState(sectionName: string, isCollapsed: boolean): void {
     const key = this.getKey(sectionName);
     if (!this.plugin.settings.uiCollapseStates) {
       this.plugin.settings.uiCollapseStates = {};
     }
-    this.plugin.settings.uiCollapseStates[key] = isCollapsed;
+    const states = this.plugin.settings.uiCollapseStates;
+    // Refresh insertion order for this key
+    if (Object.prototype.hasOwnProperty.call(states, key)) {
+      delete states[key];
+    }
+    states[key] = isCollapsed;
+
+    const keys = Object.keys(states);
+    if (keys.length > MacrosState.MAX_COLLAPSE_ENTRIES) {
+      const excess = keys.length - MacrosState.MAX_COLLAPSE_ENTRIES;
+      for (let i = 0; i < excess; i++) {
+        delete states[keys[i]];
+      }
+    }
     void this.plugin.saveSettings();
   }
 

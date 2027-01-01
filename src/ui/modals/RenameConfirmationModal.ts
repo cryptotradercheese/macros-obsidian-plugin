@@ -26,6 +26,7 @@ export class RenameConfirmationModal extends Modal {
   private onCancel?: () => Promise<void>;
   private selectedFiles: Set<string> = new Set();
   private createBackup: boolean;
+  private resolved = false;
 
   constructor(
     plugin: MacrosPlugin,
@@ -66,11 +67,6 @@ export class RenameConfirmationModal extends Modal {
         oldName: this.oldName,
         newName: this.newName,
       }),
-    });
-
-    summaryEl.createEl('p', {
-      text: t('rename.filesAffected', { count: this.affectedFiles.length }),
-      cls: 'rename-files-count',
     });
 
     // Files list section
@@ -118,17 +114,22 @@ export class RenameConfirmationModal extends Modal {
       matches.slice(0, 3).forEach((match, _index) => {
         const previewItem = previewSection.createDiv({ cls: 'rename-preview-item' });
 
+        const fullLine = (match.content || match.preview).trim();
+        const beforeText = fullLine.length > 80 ? `${fullLine.substring(0, 80)}...` : fullLine;
+
         previewItem.createDiv({
-          text: `${t('rename.previewBefore')}: ${match.preview}`,
+          text: `${t('rename.previewBefore')}: ${beforeText}`,
           cls: 'rename-preview-before',
         });
 
-        const afterPreview = replaceFoodNameInLine(
-          match.preview,
+        const replacedFull = replaceFoodNameInLine(
+          fullLine,
           this.oldName,
           this.newName,
           this.plugin.settings.caseSensitiveFoodMatch
         );
+        const afterPreview =
+          replacedFull.length > 80 ? `${replacedFull.substring(0, 80)}...` : replacedFull;
 
         previewItem.createDiv({
           text: `${t('rename.previewAfter')}: ${afterPreview}`,
@@ -149,7 +150,7 @@ export class RenameConfirmationModal extends Modal {
 
     new Setting(optionsSection)
       .setName(t('rename.backup'))
-      .setDesc(t('rename.backup'))
+      .setDesc(t('settings.rename.backupOnRenameDesc'))
       .addToggle((toggle) => {
         toggle.setValue(this.createBackup);
         toggle.onChange((value) => {
@@ -163,16 +164,17 @@ export class RenameConfirmationModal extends Modal {
     const replaceButton = new ButtonComponent(buttonContainer)
       .setButtonText(t('rename.replace'))
       .setCta()
-      .onClick(() => this.handleReplace());
+      .onClick(() => void this.handleReplace());
 
-    // Fixed: Prefix unused variables with underscore
-    new ButtonComponent(buttonContainer)
-      .setButtonText(t('rename.skip'))
-      .onClick(() => this.close());
+    new ButtonComponent(buttonContainer).setButtonText(t('rename.skip')).onClick(() => {
+      this.resolved = true;
+      this.plugin.dataManager.invalidateFileCache();
+      this.close();
+    });
 
     new ButtonComponent(buttonContainer)
       .setButtonText(t('rename.cancel'))
-      .onClick(() => this.handleCancel());
+      .onClick(() => void this.handleCancel());
 
     // Store button references for state updates
     this.replaceButton = replaceButton;
@@ -189,6 +191,7 @@ export class RenameConfirmationModal extends Modal {
   }
 
   private async handleReplace(): Promise<void> {
+    if (this.resolved) return;
     const selectedFileObjects = this.affectedFiles.filter(({ file }) =>
       this.selectedFiles.has(file.path)
     );
@@ -197,11 +200,14 @@ export class RenameConfirmationModal extends Modal {
       return;
     }
 
+    this.resolved = true;
     this.close();
     await this.onConfirm(selectedFileObjects, this.createBackup);
   }
 
   private async handleCancel(): Promise<void> {
+    if (this.resolved) return;
+    this.resolved = true;
     this.close();
     if (this.onCancel) {
       await this.onCancel();
@@ -211,5 +217,12 @@ export class RenameConfirmationModal extends Modal {
   onClose(): void {
     const { contentEl } = this;
     contentEl.empty();
+    // Treat Escape / X dismissal consistently with Cancel (reverts rename cleanly)
+    if (!this.resolved) {
+      this.resolved = true;
+      if (this.onCancel) {
+        void this.onCancel();
+      }
+    }
   }
 }

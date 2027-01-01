@@ -62,9 +62,10 @@ export default class MacrosPlugin extends Plugin {
 
     // Clean up any DOM event listeners we registered directly
     this.cleanupDomEventListeners();
+    setFormatterPlugin(null);
     setActivePropertyAliases({});
 
-    this.logger.debug('Plugin shutdown complete');
+    this.logger?.debug?.('Plugin shutdown complete');
   }
 
   /**
@@ -98,18 +99,20 @@ export default class MacrosPlugin extends Plugin {
    * Loads plugin settings.
    */
   async loadSettings() {
+    const loadedData = ((await this.loadData()) as Partial<PluginSettings> | null) ?? {};
+
     this.settings = {
       ...structuredClone(DEFAULT_SETTINGS),
-      ...((await this.loadData()) as Partial<PluginSettings>),
+      ...loadedData,
     };
 
     // Ensure uiCollapseStates exists after loading
-    if (!this.settings.uiCollapseStates) {
+    if (!this.settings.uiCollapseStates || typeof this.settings.uiCollapseStates !== 'object') {
       this.settings.uiCollapseStates = {};
     }
 
     // Ensure energyUnit exists and has a default value
-    if (!this.settings.energyUnit) {
+    if (this.settings.energyUnit !== 'kcal' && this.settings.energyUnit !== 'kJ') {
       this.settings.energyUnit = 'kcal';
     }
 
@@ -122,33 +125,85 @@ export default class MacrosPlugin extends Plugin {
       this.settings.openCreatedFoodNote = 'none';
     }
 
-    // Ensure new USDA settings exist with defaults
+    // Ensure new USDA / FatSecret settings exist with sensible defaults
     if (this.settings.usdaEnabled === undefined) {
       this.settings.usdaEnabled = false;
     }
     if (this.settings.usdaApiKey === undefined) {
       this.settings.usdaApiKey = '';
     }
-    if (this.settings.fatSecretEnabled === undefined) {
-      // Auto-enable FatSecret if credentials are present
-      this.settings.fatSecretEnabled = !!(
-        this.settings.fatSecretApiKey && this.settings.fatSecretApiSecret
+    if (loadedData.fatSecretEnabled === undefined) {
+      // Auto-enable FatSecret ONLY if credentials are actually present
+      this.settings.fatSecretEnabled = Boolean(
+        this.settings.fatSecretApiKey?.trim() && this.settings.fatSecretApiSecret?.trim()
       );
     }
 
-    // Ensure macroscalc metrics configs exist with defaults
-    if (!this.settings.macroscalcMetricsConfigs) {
+    // Normalize addToMacrosTabOrder so all 3 tabs are always present and unique
+    const validTabs: Array<'meals' | 'foods' | 'group'> = ['meals', 'foods', 'group'];
+    const rawOrder = Array.isArray(this.settings.addToMacrosTabOrder)
+      ? this.settings.addToMacrosTabOrder
+      : [];
+    const normalizedOrder: Array<'meals' | 'foods' | 'group'> = [];
+    for (const tab of rawOrder) {
+      if (validTabs.includes(tab) && !normalizedOrder.includes(tab)) {
+        normalizedOrder.push(tab);
+      }
+    }
+    for (const tab of validTabs) {
+      if (!normalizedOrder.includes(tab)) {
+        normalizedOrder.push(tab);
+      }
+    }
+    this.settings.addToMacrosTabOrder = normalizedOrder;
+
+    // Normalize arrays and maps
+    if (!Array.isArray(this.settings.mealTemplates)) {
+      this.settings.mealTemplates = [];
+    }
+    if (!this.settings.foodTolerances || typeof this.settings.foodTolerances !== 'object') {
+      this.settings.foodTolerances = {};
+    }
+    if (!Array.isArray(this.settings.macroscalcMetricsConfigs)) {
       this.settings.macroscalcMetricsConfigs = [];
     }
 
-    // Ensure micronutrient settings exist with defaults
+    // Ensure micronutrient settings exist and deep-merge micronutrientProfile
     if (typeof this.settings.micronutrientTrackingEnabled !== 'boolean') {
       this.settings.micronutrientTrackingEnabled = false;
     }
-    if (!this.settings.micronutrientProfile) {
-      this.settings.micronutrientProfile = { sex: 'male', age: 30, lifeStage: 'none' };
+    const rawProfile =
+      loadedData.micronutrientProfile && typeof loadedData.micronutrientProfile === 'object'
+        ? loadedData.micronutrientProfile
+        : {};
+    const mergedProfile = {
+      ...DEFAULT_SETTINGS.micronutrientProfile,
+      ...rawProfile,
+    };
+    if (mergedProfile.sex !== 'male' && mergedProfile.sex !== 'female') {
+      mergedProfile.sex = 'male';
     }
-    if (!this.settings.micronutrientTargets) {
+    if (
+      typeof mergedProfile.age !== 'number' ||
+      !Number.isFinite(mergedProfile.age) ||
+      mergedProfile.age < 0 ||
+      mergedProfile.age > 120
+    ) {
+      mergedProfile.age = 30;
+    }
+    if (
+      mergedProfile.lifeStage !== 'none' &&
+      mergedProfile.lifeStage !== 'pregnancy' &&
+      mergedProfile.lifeStage !== 'lactation'
+    ) {
+      mergedProfile.lifeStage = 'none';
+    }
+    this.settings.micronutrientProfile = mergedProfile;
+
+    if (
+      !this.settings.micronutrientTargets ||
+      typeof this.settings.micronutrientTargets !== 'object'
+    ) {
       this.settings.micronutrientTargets = {};
     }
     if (!Array.isArray(this.settings.pinnedMicronutrients)) {
@@ -185,7 +240,7 @@ export default class MacrosPlugin extends Plugin {
     return this.macroService.findFoodFile(foodQuery);
   }
 
-  async forceCompleteReload(): Promise<void> {
+  async forceCompleteReload(): Promise<boolean> {
     return this.refreshManager.forceCompleteRefresh();
   }
 

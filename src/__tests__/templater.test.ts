@@ -200,16 +200,17 @@ describe('Templater integration (src/core/templater.ts)', () => {
     expect(sampleFood.vitaminD).toBeUndefined();
   });
 
-  test('normalizeScientificNotation converts negative-exponent scientific notation to plain decimals', () => {
+  test('normalizeScientificNotation converts scientific notation in YAML frontmatter only without touching body text', () => {
     const input =
-      '---\nvitamin_b12: 2.7e-7\nvitamin_d: 1e-5\nniacin: 0.009634\n---\n- B12: 2.7e-7g\ncreated: 2026-12-30T09:51:44.796Z\n';
+      '---\nvitamin_b12: 2.7e-7\nvitamin_d: 1e-5\nbig_val: 1.5e+3\nniacin: 0.009634\ncreated: 2026-12-30T09:51:44.796Z\n---\n- B12: 2.7e-7g\n';
     const out = normalizeScientificNotation(input);
     expect(out).toContain('vitamin_b12: 0.00000027');
     expect(out).toContain('vitamin_d: 0.00001');
+    expect(out).toContain('big_val: 1500');
     expect(out).toContain('niacin: 0.009634');
-    expect(out).toContain('- B12: 0.00000027g');
     expect(out).toContain('created: 2026-12-30T09:51:44.796Z');
-    expect(out).not.toMatch(/\de-\d/i);
+    // Body text outside frontmatter is left completely untouched
+    expect(out).toContain('- B12: 2.7e-7g');
   });
 
   test('binds `food` and `tp.food`, supports `let properties = { title: food.title }`, and guards task lifecycle', async () => {
@@ -251,7 +252,7 @@ describe('Templater integration (src/core/templater.ts)', () => {
     );
 
     expect(created.path).toBe('Nutrition/Fuji Apple.md');
-    expect(capturedWrapped.startsWith('<%* const food = tp.food; %>')).toBe(true);
+    expect(capturedWrapped.startsWith('<%* var food = tp.food; %>')).toBe(true);
     expect(capturedFood).toEqual(sampleFood);
     expect(files.get('Nutrition/Fuji Apple.md')?.content).toContain(
       'title: Apples, fuji, with skin, raw'
@@ -288,7 +289,7 @@ describe('Templater integration (src/core/templater.ts)', () => {
       sampleFood
     );
 
-    expect(seenWrapped).toContain('const food = {');
+    expect(seenWrapped).toContain('var food = {');
     expect(seenWrapped).toContain('"title":"Apples, fuji, with skin, raw"');
     expect(files.get('Nutrition/Fallback.md')?.content).toBe('Rendered via fallback');
   });

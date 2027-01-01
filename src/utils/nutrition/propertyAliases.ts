@@ -26,6 +26,7 @@ export type PropertyAliasesMap = Record<string, string[]>;
 
 export const CORE_PROPERTY_DEFS: PropertyAliasDef[] = [
   { key: 'calories', label: 'Calories', group: 'macro' },
+  { key: 'kj', label: 'Kilojoules (kJ)', group: 'macro' },
   { key: 'protein', label: 'Protein', group: 'macro' },
   { key: 'fat', label: 'Fat', group: 'macro' },
   { key: 'carbs', label: 'Carbs', group: 'macro' },
@@ -131,32 +132,53 @@ export function countConfiguredAliases(aliases: PropertyAliasesMap | undefined):
   return total;
 }
 
+const hasOwn = (obj: Record<string, unknown>, key: string): boolean =>
+  Boolean(Object.prototype.hasOwnProperty.call(obj, key));
+
+function isNonEmptyFrontmatterVal(val: unknown): boolean {
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string' && val.trim() === '') return false;
+  return true;
+}
+
 /**
- * Find the matching key in `fm` for a candidate property name (exact match first,
- * then case-insensitive fallback so YAML casing differences don't silently miss).
+ * Find the first matching key in `fm` for a candidate property name whose value
+ * is non-empty (exact match first, then case-insensitive fallback).
  */
-function findMatchingFrontmatterKey(
+function findMatchingFrontmatterValue(
   fm: Record<string, unknown>,
   candidate: string
-): string | undefined {
-  if (candidate in fm) return candidate;
+): { found: boolean; value: unknown } {
+  if (hasOwn(fm, candidate) && isNonEmptyFrontmatterVal(fm[candidate])) {
+    return { found: true, value: fm[candidate] };
+  }
   const targetLower = candidate.toLowerCase();
   for (const existingKey of Object.keys(fm)) {
-    if (existingKey.toLowerCase() === targetLower) {
-      return existingKey;
+    if (existingKey.toLowerCase() === targetLower && isNonEmptyFrontmatterVal(fm[existingKey])) {
+      return { found: true, value: fm[existingKey] };
     }
   }
-  return undefined;
+  return { found: false, value: undefined };
+}
+
+/**
+ * Check whether `fm` contains an own property matching `candidate` (exact or case-insensitive),
+ * even if its value is empty / `null`.
+ */
+function hasMatchingFrontmatterKey(fm: Record<string, unknown>, candidate: string): boolean {
+  if (hasOwn(fm, candidate)) return true;
+  const targetLower = candidate.toLowerCase();
+  return Object.keys(fm).some((existingKey) => existingKey.toLowerCase() === targetLower);
 }
 
 /**
  * Resolve a property value from frontmatter using:
- *   1. The canonical key (`canonicalKey`)
+ *   1. The canonical key (`canonicalKey`, exact then case-insensitive)
  *   2. Any user-configured aliases for `canonicalKey` (exact, then case-insensitive)
  *   3. Any optional built-in fallback keys (e.g. legacy `sugars` for `sugar`)
  *
- * Returns `undefined` when none of the candidate keys hold a non-nullish value.
- * Explicit `0` or empty-string values are preserved and returned as-is.
+ * Returns `undefined` when none of the candidate keys hold a non-empty value.
+ * Explicit `0` and `false` values are preserved and returned as-is.
  */
 export function resolveFrontmatterValue(
   fm: Record<string, unknown>,
@@ -164,31 +186,30 @@ export function resolveFrontmatterValue(
   aliases?: PropertyAliasesMap,
   fallbackKeys?: readonly string[]
 ): unknown {
-  const direct = fm[canonicalKey];
-  if (direct !== undefined && direct !== null) {
-    return direct;
+  const direct = findMatchingFrontmatterValue(fm, canonicalKey);
+  if (direct.found) {
+    return direct.value;
   }
 
   const effectiveAliases = aliases ?? activePropertyAliases;
-  const configured = effectiveAliases[canonicalKey];
+  const configured = hasOwn(effectiveAliases, canonicalKey)
+    ? effectiveAliases[canonicalKey]
+    : undefined;
   if (Array.isArray(configured)) {
     for (const alias of configured) {
-      if (!alias || alias === canonicalKey) continue;
-      const matchedKey = findMatchingFrontmatterKey(fm, alias);
-      if (matchedKey !== undefined) {
-        const val = fm[matchedKey];
-        if (val !== undefined && val !== null) {
-          return val;
-        }
+      if (!alias || alias.toLowerCase() === canonicalKey.toLowerCase()) continue;
+      const hit = findMatchingFrontmatterValue(fm, alias);
+      if (hit.found) {
+        return hit.value;
       }
     }
   }
 
   if (fallbackKeys) {
     for (const fb of fallbackKeys) {
-      const val = fm[fb];
-      if (val !== undefined && val !== null) {
-        return val;
+      const hit = findMatchingFrontmatterValue(fm, fb);
+      if (hit.found) {
+        return hit.value;
       }
     }
   }
@@ -206,14 +227,16 @@ export function hasFrontmatterProperty(
   aliases?: PropertyAliasesMap,
   fallbackKeys?: readonly string[]
 ): boolean {
-  if (canonicalKey in fm) return true;
+  if (hasMatchingFrontmatterKey(fm, canonicalKey)) return true;
 
   const effectiveAliases = aliases ?? activePropertyAliases;
-  const configured = effectiveAliases[canonicalKey];
+  const configured = hasOwn(effectiveAliases, canonicalKey)
+    ? effectiveAliases[canonicalKey]
+    : undefined;
   if (Array.isArray(configured)) {
     for (const alias of configured) {
       if (!alias) continue;
-      if (findMatchingFrontmatterKey(fm, alias) !== undefined) {
+      if (hasMatchingFrontmatterKey(fm, alias)) {
         return true;
       }
     }
@@ -221,7 +244,7 @@ export function hasFrontmatterProperty(
 
   if (fallbackKeys) {
     for (const fb of fallbackKeys) {
-      if (fb in fm) return true;
+      if (hasMatchingFrontmatterKey(fm, fb)) return true;
     }
   }
 

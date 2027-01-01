@@ -52,7 +52,10 @@ export class ProgressBarFactory {
 
     const displayWidth = Math.max(0, Math.min(100, percentage));
     const roundedWidth = Math.round(displayWidth / 5) * 5;
-    const widthClass = `progress-width-${roundedWidth}`;
+    const widthClass =
+      displayWidth > 0 && displayWidth < 5
+        ? `progress-width-${PROGRESS_BAR_CONFIG.MINIMUM_WIDTH_PX}px`
+        : `progress-width-${roundedWidth}`;
 
     progressContainer.createDiv({
       cls: `${CLASS_NAMES.PROGRESS.TARGET_BAR} ${statusClass} ${macroClass} ${widthClass}`,

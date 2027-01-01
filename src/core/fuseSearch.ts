@@ -5,7 +5,7 @@
  * with proper ranking and fallback mechanisms.
  */
 
-import Fuse from 'fuse.js';
+import Fuse, { IFuseOptions } from 'fuse.js';
 import { UnifiedFoodResult } from './search';
 
 /**
@@ -23,11 +23,10 @@ export interface FoodDoc {
 /**
  * Fuse.js search configuration optimized for food search
  */
-const FUSE_OPTIONS: unknown = {
+const FUSE_OPTIONS: IFuseOptions<FoodDoc> = {
   keys: [
-    { name: 'food_name', weight: 0.7 },
+    { name: 'food_name', weight: 0.8 },
     { name: 'brandOwner', weight: 0.2 },
-    { name: 'description', weight: 0.1 },
   ],
   threshold: 0.4, // Lower = more strict matching
   distance: 100, // Maximum distance for fuzzy matching
@@ -99,15 +98,14 @@ export function fuseSearch(tabKey: string, query: string): UnifiedFoodResult[] {
   // Extract and return the original UnifiedFoodResult objects
   const results = fuseResults.map((result) => result.item.original);
 
-  // If no fuzzy search results, try exact substring matching as fallback
+  // If no fuzzy search results, try exact substring matching on food name & brand (not boilerplate description)
   if (results.length === 0) {
     const lowerQuery = trimmedQuery.toLowerCase();
     const substringResults = indexData.docs
       .filter(
         (doc) =>
           doc.food_name.toLowerCase().includes(lowerQuery) ||
-          (doc.brandOwner && doc.brandOwner.toLowerCase().includes(lowerQuery)) ||
-          doc.description.toLowerCase().includes(lowerQuery)
+          (doc.brandOwner && doc.brandOwner.toLowerCase().includes(lowerQuery))
       )
       .map((doc) => doc.original);
 
@@ -124,9 +122,12 @@ export function fuseSearch(tabKey: string, query: string): UnifiedFoodResult[] {
  */
 export function generateSearchVariants(term: string): string[] {
   const trimmed = term.trim().toLowerCase();
+  if (trimmed.length < 2) {
+    return [];
+  }
   const variants: string[] = [];
 
-  // Order matters: check -ies and -es BEFORE generic -s so they are reachable!
+  // Order matters: check -ies, -es, and singular words ending in -ss/-us/-is BEFORE stripping -s
   if (trimmed.endsWith('ies') && trimmed.length > 4) {
     // berries -> berry
     variants.push(trimmed.slice(0, -3) + 'y');
@@ -134,6 +135,12 @@ export function generateSearchVariants(term: string): string[] {
     // tomatoes -> tomato, peaches -> peach
     variants.push(trimmed.slice(0, -2));
     variants.push(trimmed.slice(0, -1));
+  } else if (
+    (trimmed.endsWith('ss') || trimmed.endsWith('us') || trimmed.endsWith('is')) &&
+    trimmed.length > 3
+  ) {
+    // hummus, asparagus, citrus, bass -> don't chop trailing 's'; try +es
+    variants.push(trimmed + 'es');
   } else if (trimmed.endsWith('s') && trimmed.length > 3) {
     // apples -> apple
     variants.push(trimmed.slice(0, -1));
@@ -141,7 +148,6 @@ export function generateSearchVariants(term: string): string[] {
     // Try adding 's' for plural
     variants.push(trimmed + 's');
 
-    // Try adding 'es' for some words
     if (
       trimmed.endsWith('o') ||
       trimmed.endsWith('s') ||
@@ -152,7 +158,6 @@ export function generateSearchVariants(term: string): string[] {
       variants.push(trimmed + 'es');
     }
 
-    // Try changing 'y' to 'ies'
     if (trimmed.endsWith('y') && trimmed.length > 2) {
       variants.push(trimmed.slice(0, -1) + 'ies');
     }

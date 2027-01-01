@@ -24,6 +24,7 @@ interface FoodItemData {
 export class AddMealTemplateModal extends Modal {
   plugin: MacrosPlugin;
   private component: Component;
+  private isSubmitting = false;
 
   // UI elements
   private mealNameInput: HTMLInputElement;
@@ -276,12 +277,12 @@ export class AddMealTemplateModal extends Modal {
             attr: { type: 'button' },
           });
 
-          this.component.registerDomEvent(editButton, 'click', () => {
+          editButton.addEventListener('click', () => {
             this.editFoodServing(food);
           });
         }
 
-        this.component.registerDomEvent(removeButton, 'click', () => {
+        removeButton.addEventListener('click', () => {
           this.removeFood(food);
         });
 
@@ -294,7 +295,7 @@ export class AddMealTemplateModal extends Modal {
           attr: { type: 'button' },
         });
 
-        this.component.registerDomEvent(addButton, 'click', () => {
+        addButton.addEventListener('click', () => {
           void this.addFood(food);
         });
       }
@@ -397,7 +398,7 @@ export class AddMealTemplateModal extends Modal {
           attr: { type: 'button' },
         });
 
-        this.component.registerDomEvent(removeButton, 'click', () => {
+        removeButton.addEventListener('click', () => {
           this.removeFood(food);
         });
       });
@@ -449,11 +450,23 @@ export class AddMealTemplateModal extends Modal {
   }
 
   private async createMealTemplate(): Promise<void> {
+    if (this.isSubmitting) return;
+
     // Validate meal name
     if (!this.newMealName) {
       new Notice(t('validation.enterMealName'));
       this.mealNameInput.focus();
       return;
+    }
+
+    if (this.newMealName.includes('//') || /@\d{1,2}:\d{2}/.test(this.newMealName)) {
+      new Notice('Meal name cannot contain "//" or "@HH:MM" timestamps.');
+      this.mealNameInput.focus();
+      return;
+    }
+
+    if (!Array.isArray(this.plugin.settings.mealTemplates)) {
+      this.plugin.settings.mealTemplates = [];
     }
 
     // Check for duplicate names
@@ -475,29 +488,41 @@ export class AddMealTemplateModal extends Modal {
       return;
     }
 
-    // Create the meal template
-    const newMeal: MealTemplate = {
-      name: this.newMealName,
-      items: selectedFoods.map((food) =>
-        food.customServing ? `${food.name}:${food.customServing}g` : food.name
-      ),
-    };
+    this.isSubmitting = true;
+    (this.createButton as HTMLButtonElement).disabled = true;
 
-    // Add to settings
-    this.plugin.settings.mealTemplates.push(newMeal);
-    await this.plugin.saveSettings();
-
-    new Notice(
-      t('notifications.mealTemplateCreated', {
+    try {
+      // Create the meal template
+      const newMeal: MealTemplate = {
         name: this.newMealName,
-        count: selectedFoods.length.toString(),
-      })
-    );
+        items: selectedFoods.map((food) =>
+          food.customServing ? `${food.name}:${food.customServing}g` : food.name
+        ),
+      };
 
-    this.close();
+      // Add to settings
+      this.plugin.settings.mealTemplates.push(newMeal);
+      await this.plugin.saveSettings();
 
-    // Refresh the settings display
-    this.plugin.nutritionalSettingTab.display();
+      new Notice(
+        t('notifications.mealTemplateCreated', {
+          name: this.newMealName,
+          count: selectedFoods.length.toString(),
+        })
+      );
+
+      this.close();
+
+      // Refresh the settings display only if currently mounted
+      if (this.plugin.nutritionalSettingTab?.containerEl?.isConnected) {
+        this.plugin.nutritionalSettingTab.display();
+      }
+    } catch (error) {
+      this.isSubmitting = false;
+      this.updateCreateButtonState();
+      this.plugin.logger.error('Error creating meal template:', error);
+      new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
+    }
   }
 
   onClose() {

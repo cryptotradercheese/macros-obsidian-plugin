@@ -46,18 +46,22 @@ export function processFoodItem(
         nutrition.name = foodQuery;
       }
 
+      const hasQuantity = specifiedQuantity != null && !isNaN(specifiedQuantity);
+
       if (!nutrition.serving || nutrition.serving.trim() === '') {
-        nutrition.serving = specifiedQuantity ? `${specifiedQuantity}g` : 'Standard';
+        nutrition.serving = hasQuantity ? `${specifiedQuantity}g` : 'Standard';
       }
 
       const roundedRow: MacroRow = {
         name: nutrition.name,
         serving: nutrition.serving,
-        calories: parseFloat(nutrition.calories.toFixed(1)),
+        calories: parseFloat(
+          (Number.isFinite(nutrition.calories) ? nutrition.calories : 0).toFixed(1)
+        ),
         protein: parseFloat((isNaN(nutrition.protein) ? 0 : nutrition.protein).toFixed(1)),
         fat: parseFloat((isNaN(nutrition.fat) ? 0 : nutrition.fat).toFixed(1)),
         carbs: parseFloat((isNaN(nutrition.carbs) ? 0 : nutrition.carbs).toFixed(1)),
-        macroLine: foodQuery + (specifiedQuantity ? `:${specifiedQuantity}g` : ''),
+        macroLine: foodQuery + (hasQuantity ? `:${specifiedQuantity}g` : ''),
       };
 
       return roundedRow;
