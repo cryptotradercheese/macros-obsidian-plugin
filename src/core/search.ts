@@ -47,7 +47,7 @@ export interface UnifiedFoodResult {
   ecoscore?: string; // OFF environmental score
   imageUrl?: string; // product image URL
   categories?: string; // food categories
-  ingredients?: string; // ingredients list
+  ingredients?: string[]; // ingredients list (array when API returns a list, 1-item array when API returns a string)
   micronutrients?: Record<string, number>; // canonical micronutrient amounts per 100g
   raw?: unknown; // optional raw payload for future drilldowns
 }
@@ -107,7 +107,7 @@ export function offResultToUnified(item: OffFoodResult): UnifiedFoodResult {
     ecoscore: item.ecoscore,
     imageUrl: item.imageUrl,
     categories: item.categories,
-    ingredients: item.ingredientsText,
+    ingredients: item.ingredients ?? (item.ingredientsText ? [item.ingredientsText] : undefined),
     micronutrients: item.micronutrients,
     raw: item,
   };

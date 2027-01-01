@@ -92,7 +92,7 @@ export interface UsdaFoodResult {
   displayDescription: string;
   dataType: string;
   categories?: string;
-  ingredients?: string;
+  ingredients?: string[];
   isFoundation: boolean;
   isBranded: boolean;
   isSrLegacy: boolean;
@@ -363,16 +363,16 @@ export async function getUsdaFoodById(
 }
 
 /**
- * Extract ingredients string from a USDA food item:
- * - Branded foods report `ingredients` directly.
- * - Survey (FNDDS) foods report recipe components in `finalFoodInputFoods`
- *   (from `/foods/search`) or `inputFoods` (from `/food/{fdcId}`).
+ * Extract ingredients list from a USDA food item:
+ * - Branded foods return a single string in `ingredients` -> wrap as a 1-item list `[str]`.
+ * - Survey (FNDDS) foods return recipe components in `finalFoodInputFoods`
+ *   (from `/foods/search`) or `inputFoods` (from `/food/{fdcId}`) -> return as a string list.
  *   Foundation `inputFoods` are analytical lab samples, not recipe ingredients,
  *   so we never extract from them.
  */
-function extractUsdaIngredients(food: UsdaFood): string | undefined {
+function extractUsdaIngredients(food: UsdaFood): string[] | undefined {
   if (typeof food.ingredients === 'string' && food.ingredients.trim().length > 0) {
-    return food.ingredients.trim();
+    return [food.ingredients.trim()];
   }
 
   if (food.dataType === 'Survey (FNDDS)') {
@@ -401,7 +401,7 @@ function extractUsdaIngredients(food: UsdaFood): string | undefined {
         names.push(label);
       }
       if (names.length > 0) {
-        return names.join('; ');
+        return names;
       }
     }
   }

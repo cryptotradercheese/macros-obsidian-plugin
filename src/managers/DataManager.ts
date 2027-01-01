@@ -279,7 +279,7 @@ export class DataManager {
           source: string;
           brands?: string;
           categories?: string;
-          ingredients?: string;
+          ingredients?: string[];
           nutritionGrade?: string;
           novaGroup?: number;
           ecoscore?: string;
@@ -656,8 +656,11 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
         if (additionalMetadata.categories) {
           frontmatter += `\ncategories: ${JSON.stringify(additionalMetadata.categories)}`;
         }
-        if (additionalMetadata.ingredients) {
-          frontmatter += `\ningredients: ${JSON.stringify(additionalMetadata.ingredients)}`;
+        if (
+          Array.isArray(additionalMetadata.ingredients) &&
+          additionalMetadata.ingredients.length > 0
+        ) {
+          frontmatter += `\ningredients:\n${additionalMetadata.ingredients.map((item) => `  - ${JSON.stringify(item)}`).join('\n')}`;
         }
         if (additionalMetadata.nutritionGrade) {
           frontmatter += `\nnutrition_grade: ${JSON.stringify(additionalMetadata.nutritionGrade)}`;
@@ -750,11 +753,14 @@ carbs:${formatYamlVal(nutritionalData.carbs)}`;
         }
 
         // Add ingredients if available
-        if (additionalMetadata.ingredients) {
+        if (
+          Array.isArray(additionalMetadata.ingredients) &&
+          additionalMetadata.ingredients.length > 0
+        ) {
           frontmatter += `
 
 ## Ingredients
-${additionalMetadata.ingredients}`;
+${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
         }
 
         // Add source attribution

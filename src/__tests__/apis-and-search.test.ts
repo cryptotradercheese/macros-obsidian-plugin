@@ -763,12 +763,14 @@ describe('Barcode search & Fuse.js search', () => {
 
     const usdaBranded = await searchUsda(mockApp, 'oreo', 0, 10, 'key', ['Branded']);
     expect(usdaBranded).toHaveLength(1);
-    expect(usdaBranded[0].ingredients).toBe('CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR, COCOA.');
+    expect(usdaBranded[0].ingredients).toEqual([
+      'CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR, COCOA.',
+    ]);
     expect(usdaBranded[0].sourceUrl).toBe(
       'https://fdc.nal.usda.gov/food-details/2511625/nutrients'
     );
 
-    // 2. USDA Survey (FNDDS) search -> finalFoodInputFoods ordered by rank
+    // 2. USDA Survey (FNDDS) search -> finalFoodInputFoods ordered by rank as a list
     mockRequestUrl.mockResolvedValueOnce({
       status: 200,
       json: {
@@ -802,9 +804,12 @@ describe('Barcode search & Fuse.js search', () => {
 
     const usdaSurvey = await searchUsda(mockApp, 'bread fruit', 0, 10, 'key', ['Survey (FNDDS)']);
     expect(usdaSurvey).toHaveLength(1);
-    expect(usdaSurvey[0].ingredients).toBe('Bananas, ripe and slightly ripe, raw; Sugars, brown');
+    expect(usdaSurvey[0].ingredients).toEqual([
+      'Bananas, ripe and slightly ripe, raw',
+      'Sugars, brown',
+    ]);
 
-    // 3. Open Food Facts product with only non-EN/FR/DE/ES localized ingredients (`ingredients_text_it`)
+    // 3a. Open Food Facts product with only a single localized string (`ingredients_text_it`) -> 1-item list
     mockRequestUrl.mockResolvedValueOnce({
       status: 200,
       json: {
@@ -823,8 +828,32 @@ describe('Barcode search & Fuse.js search', () => {
       },
     });
 
-    const offProduct = await getOffProductDetails(mockApp, '8001234567890', 'en');
-    expect(offProduct?.ingredientsText).toBe('Semola di grano duro, acqua, pomodoro');
+    const offStringOnly = await getOffProductDetails(mockApp, '8001234567890', 'en');
+    expect(offStringOnly?.ingredientsText).toBe('Semola di grano duro, acqua, pomodoro');
+    expect(offStringOnly?.ingredients).toEqual(['Semola di grano duro, acqua, pomodoro']);
+
+    // 3b. Open Food Facts product with structured `ingredients[]` list -> multi-item list
+    mockRequestUrl.mockResolvedValueOnce({
+      status: 200,
+      json: {
+        status: 1,
+        product: {
+          code: '3017620422003',
+          product_name: 'Nutella',
+          ingredients_text: 'sugar, palm oil, HAZELNUTS',
+          ingredients: [{ text: 'sugar' }, { text: 'palm oil' }, { text: 'HAZELNUTS' }],
+          nutriments: {
+            'energy-kcal_100g': 539,
+            proteins_100g: 6.3,
+            fat_100g: 30.9,
+            carbohydrates_100g: 57.5,
+          },
+        },
+      },
+    });
+
+    const offList = await getOffProductDetails(mockApp, '3017620422003', 'en');
+    expect(offList?.ingredients).toEqual(['sugar', 'palm oil', 'HAZELNUTS']);
   });
 
   test('getUsdaFoodById normalizes nested /fdc/v1/food/{id} nutrients and ingredients (and ignores Foundation sample inputFoods)', async () => {
@@ -851,7 +880,7 @@ describe('Barcode search & Fuse.js search', () => {
     expect(branded?.calories).toBe(400);
     expect(branded?.protein).toBe(5.5);
     expect(branded?.micronutrients?.fiber).toBe(3.3);
-    expect(branded?.ingredients).toBe('CORN FLOUR, SUGAR');
+    expect(branded?.ingredients).toEqual(['CORN FLOUR, SUGAR']);
     expect(branded?.sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/2511625/nutrients');
 
     // Foundation detail response: inputFoods are lab samples, NOT recipe ingredients
@@ -979,7 +1008,7 @@ describe('Barcode search & Fuse.js search', () => {
       'en'
     );
     expect(hits.map((h) => h.id)).toEqual(['usda_4346687', 'fs_4346687']);
-    expect(hits[0].ingredients).toBe('OATS, WATER');
+    expect(hits[0].ingredients).toEqual(['OATS, WATER']);
     expect(hits[1].brandName).toBe('Oreo');
   });
 });

@@ -481,3 +481,16 @@ Following a 5-agent line-by-line audit of the entire repository plus live USDA /
 - **`src/processors/macroscalc/**`, `macrosmicro/**`, `macrospc/**`, `ChartLoader.ts`, `charts/index.ts`, `chartUtils.ts`, `progress-bars.ts`, `visibility.ts`**:
   - Fixed `MacrosCalcRenderer.ts` & all built-in metrics (`AdherenceMetric`, `ExtremesMetric`, `RatiosMetric`, `TotalsAndAveragesMetric`, `TrendsMetric`, `MetricsCalculator`, `MetricsEditModal`) for kJ consistency, division-by-zero/NaN guards, proper chart destruction on re-render/unload, deterministic sorting, and numeric validation.
   - Fixed `macrosmicro` aggregation & rendering (`default_serving_size`, explicit units, zero-target limits), `macrospc` dimension parsing, `ChartLoader` safe destruction, `charts/index.ts` (non-negative clamping, localized labels, `ChartLoader.destroyChart` cleanup) + `chartUtils.ts` thin re-export, and `visibility.ts` cross-window observers.
+
+
+---
+
+## Update: Store `ingredients` as a YAML List (`string[]`) — `2027-01-01`
+- **Before**: `ingredients` was flattened into a single string across all sources (joining USDA Survey (FNDDS) `finalFoodInputFoods`/`inputFoods` with `'; '` and using OFF's raw `ingredients_text` string).
+- **After**: `ingredients` is always represented as `string[] | undefined` and emitted as a YAML list in both default frontmatter (`LiveSearchModal.ts`, `DataManager.ts`) and Templater (`templater.ts`, `Templates/Food.md`):
+  - **API returns a list** → stored as a multi-item YAML list:
+    - USDA Survey (FNDDS): `finalFoodInputFoods[]` / `inputFoods[]` ordered by `rank` / `sequenceNumber`.
+    - Open Food Facts: structured `product.ingredients[]` `.text` items (added `'ingredients'` to `searchOffByCategory` `fields`).
+  - **API returns a single string** → wrapped as a 1-item YAML list `[text]`:
+    - USDA Branded (`food.ingredients`) and Open Food Facts products that only expose `ingredients_text` / `ingredients_text_<lang>`.
+  - **API returns no ingredients** (USDA Foundation/SR Legacy/Experimental, FatSecret) → `undefined` (empty `ingredients:` in Templater, omitted in default frontmatter).

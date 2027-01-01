@@ -1734,7 +1734,9 @@ source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${JSON.stringify(reso
 
     if (food.brandName) frontmatter += `\nbrand: ${JSON.stringify(food.brandName)}`;
     if (food.categories) frontmatter += `\ncategories: ${JSON.stringify(food.categories)}`;
-    if (food.ingredients) frontmatter += `\ningredients: ${JSON.stringify(food.ingredients)}`;
+    if (Array.isArray(food.ingredients) && food.ingredients.length > 0) {
+      frontmatter += `\ningredients:\n${food.ingredients.map((item) => `  - ${JSON.stringify(item)}`).join('\n')}`;
+    }
     if (food.nutritionGrade)
       frontmatter += `\nnutrition_grade: ${JSON.stringify(food.nutritionGrade)}`;
     if (
@@ -1824,7 +1826,9 @@ ${food.description}
       frontmatter += `\n**Default Serving Size:** ${defaultServing}g`;
     }
     if (food.categories) frontmatter += `\n**Categories:** ${food.categories}`;
-    if (food.ingredients) frontmatter += `\n\n**Ingredients:** ${food.ingredients}`;
+    if (Array.isArray(food.ingredients) && food.ingredients.length > 0) {
+      frontmatter += `\n\n**Ingredients:**\n${food.ingredients.map((item) => `- ${item}`).join('\n')}`;
+    }
 
     // Add data quality notice for Open Food Facts
     if (food.source === 'openfoodfacts' && food.dataQuality !== 'high') {

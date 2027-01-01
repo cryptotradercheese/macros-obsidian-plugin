@@ -105,12 +105,18 @@ function parseOffNovaGroup(rawGroup: unknown, rawGroups: unknown): number | unde
   return undefined;
 }
 
+export interface OffIngredientEntry {
+  text?: string;
+  id?: string;
+}
+
 export interface OffProduct {
   code: string; // barcode/product ID
   product_name: string;
   generic_name?: string;
   brands?: string;
   categories?: string;
+  ingredients?: OffIngredientEntry[];
   ingredients_text?: string;
   nutriments: {
     'energy-kcal_100g'?: number;
@@ -196,6 +202,7 @@ export interface OffFoodResult {
   genericName?: string;
   brands?: string;
   categories?: string;
+  ingredients?: string[];
   ingredientsText?: string;
   gramsServing: number;
   displayDescription: string;
@@ -345,6 +352,37 @@ function getLocalizedField(
 }
 
 /**
+ * Extract ingredients as a list:
+ * - If OFF returns a structured `ingredients[]` array with non-empty `.text` items, return that list.
+ * - Otherwise, if OFF returns a single localized `ingredients_text` string, return a 1-item list `[text]`.
+ * - Otherwise return undefined.
+ */
+function extractOffIngredients(
+  product: OffProduct,
+  ingredientsText?: string
+): string[] | undefined {
+  if (Array.isArray(product.ingredients) && product.ingredients.length > 0) {
+    const items: string[] = [];
+    for (const entry of product.ingredients) {
+      if (!entry || typeof entry.text !== 'string') continue;
+      const cleaned = entry.text.trim();
+      if (cleaned.length > 0) {
+        items.push(cleaned);
+      }
+    }
+    if (items.length > 0) {
+      return items;
+    }
+  }
+
+  if (ingredientsText && ingredientsText.trim().length > 0) {
+    return [ingredientsText.trim()];
+  }
+
+  return undefined;
+}
+
+/**
  * Assess data quality based on multiple factors
  */
 function assessDataQuality(
@@ -353,6 +391,7 @@ function assessDataQuality(
     productName?: string;
     genericName?: string;
     ingredientsText?: string;
+    ingredients?: string[];
     brands?: string;
     categories?: string;
     nutritionGrade?: string;
@@ -376,7 +415,12 @@ function assessDataQuality(
   if (resolved.genericName && resolved.genericName.length > 3) score += 5;
 
   // Additional metadata (30 points max)
-  if (resolved.ingredientsText && resolved.ingredientsText.length > 10) score += 10;
+  if (
+    (resolved.ingredientsText && resolved.ingredientsText.length > 10) ||
+    (resolved.ingredients && resolved.ingredients.length > 0)
+  ) {
+    score += 10;
+  }
   if (resolved.categories && resolved.categories.length > 0) score += 5;
   if (resolved.nutritionGrade) score += 5;
   // OFF API reports completeness on a 0..1 scale
@@ -452,6 +496,7 @@ function processOffProduct(
     // Get additional localized fields
     const genericName = getLocalizedField(product, 'generic_name', userLocale);
     const ingredientsText = getLocalizedField(product, 'ingredients_text', userLocale);
+    const ingredients = extractOffIngredients(product, ingredientsText);
     const brands =
       typeof product.brands === 'string' ? product.brands.trim() || undefined : undefined;
     const categories =
@@ -476,6 +521,7 @@ function processOffProduct(
       productName,
       genericName,
       ingredientsText,
+      ingredients,
       brands,
       categories,
       nutritionGrade,
@@ -491,6 +537,7 @@ function processOffProduct(
       genericName,
       brands,
       categories,
+      ingredients,
       ingredientsText,
       gramsServing: 100, // Always 100g for consistency
       displayDescription,
@@ -811,6 +858,7 @@ export async function searchOffByCategory(
           'product_name_pt',
           `product_name_${languageCode}`,
           `generic_name_${languageCode}`,
+          'ingredients',
           'ingredients_text',
           'ingredients_text_en',
           'ingredients_text_fr',

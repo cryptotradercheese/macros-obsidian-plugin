@@ -111,7 +111,7 @@ All 9 are also accessible inside `food.micronutrients.<snake_case_key>`.
 | `brand` *(LiveSearchModal)* / `brand_name` *(DataManager USDA)* / `brands` *(DataManager OFF)* | `food.brand` | `food.brand` | `string \| undefined` | No | Brand / manufacturer name if reported |
 | `off_code` | `food.off_code` | `food.offCode` | `string \| undefined` | No | Open Food Facts product barcode / code |
 | `categories` *(DataManager OFF only)* | `food.categories` | `food.categories` | `string \| undefined` | No | Open Food Facts categories |
-| *(note body only)* | `food.ingredients` | `food.ingredients` | `string \| undefined` | No | Ingredients text if reported |
+| `ingredients` | `food.ingredients` | `food.ingredients` | `string[] \| undefined` | No | YAML list of ingredients (list from API when returned as a list, or 1-item list when API returns a single string) |
 | `nutrition_grade` | `food.nutrition_grade` | `food.nutritionGrade` | `string \| undefined` | No | Open Food Facts Nutri-Score (`a`–`e`) |
 | `nova_group` | `food.nova_group` | `food.novaGroup` | `number \| undefined` | No | Open Food Facts NOVA processing level (`1`–`4`) |
 | `ecoScore` *(DataManager OFF only)* | `food.ecoscore` | `food.ecoscore` | `string \| undefined` | No | Open Food Facts Eco-Score (`a`–`e`) |

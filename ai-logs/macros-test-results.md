@@ -165,3 +165,16 @@ Full 36-food 3-way table and findings logged in `/home/noname/Documents/macros-u
   16. Property Aliases included `kj` and omitted redundant `serving_size`.
   17. `EditMealTemplateModal` displayed orphaned/missing meal items as `(missing)` and allowed removing them while keeping Save enabled.
   18. Zero uncaught page errors across the entire run; all temporary files deleted and `data.json` restored cleanly.
+
+
+---
+
+## 9. YAML List `ingredients` Verification (`2027-01-01`)
+
+- **TypeScript / ESLint / Jest**: `0` TS errors, `0` ESLint errors, **6/6 suites, 76/76 tests passed**.
+- **Production Build & Vault Install**: `main.js` SHA-256 `f43fc6f4d23c3ad5007e62370e69dfc045b620c4379934256cd94c70bc171763` (verified identical in vault).
+- **Live Obsidian 1.16.2 E2E Verification**:
+  - USDA Survey (FNDDS) `2705787` (Default & Templater): multi-item YAML list (`Sauce, pasta, spaghetti/marinara, ready-to-serve`, `Cheese, mozzarella, low moisture, part-skim`).
+  - USDA Branded `2511625` (Default & Templater): 1-item YAML list (`- "CORN FLOUR, SUGAR, ..."`).
+  - Open Food Facts `3017620422003` (Templater): 7-item YAML list (`sugar`, `palm oil`, `HAZELNUTS`, `skimmed MILK powder`, `low-fat cocoa`, `lecithins`, `vanillin`).
+  - USDA Foundation `1750340` (Templater): empty `ingredients:`.

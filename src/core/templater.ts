@@ -105,7 +105,7 @@ export interface FoodTemplateContext {
   off_code?: string;
   offCode?: string;
   categories?: string;
-  ingredients?: string;
+  ingredients?: string[];
   nutrition_grade?: string;
   nutritionGrade?: string;
   nova_group?: number;
@@ -141,7 +141,7 @@ export interface FoodTemplateContextInput {
   foundationFood?: boolean;
   offCode?: string;
   categories?: string;
-  ingredients?: string;
+  ingredients?: string[];
   nutritionGrade?: string;
   novaGroup?: number;
   ecoscore?: string;
@@ -216,7 +216,9 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
     ctx.offCode = input.offCode;
   }
   if (input.categories) ctx.categories = input.categories;
-  if (input.ingredients) ctx.ingredients = input.ingredients;
+  if (Array.isArray(input.ingredients) && input.ingredients.length > 0) {
+    ctx.ingredients = input.ingredients;
+  }
   if (input.nutritionGrade) {
     ctx.nutrition_grade = input.nutritionGrade;
     ctx.nutritionGrade = input.nutritionGrade;

@@ -171,7 +171,10 @@ async function searchUsdaByBarcode(
         ) {
           return true;
         }
-        const searchText = `${result.description} ${result.ingredients || ''}`.toLowerCase();
+        const ingredientsText = Array.isArray(result.ingredients)
+          ? result.ingredients.join(' ')
+          : '';
+        const searchText = `${result.description} ${ingredientsText}`.toLowerCase();
         return candidateCodes.some((c) => searchText.includes(c.toLowerCase()));
       });
 

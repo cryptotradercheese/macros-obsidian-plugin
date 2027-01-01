@@ -145,3 +145,9 @@
   - **Stage 5 (Processors, Metrics, Charts)**: Hardened all `macros`, `macroscalc`, `macrosmicro`, `macrospc` processors & built-in metrics, `RowRenderer.ts`, `GroupRenderer.ts`, `ChartLoader.ts`, `charts/index.ts`, `chartUtils.ts`, `progress-bars.ts`, `visibility.ts`.
 - Added regression unit tests in `src/__tests__/audit-regressions.test.ts` and updated existing test expectations for the new stricter behavior.
 - Verified with `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (6/6 suites, 76/76 tests passing), production build (`ec9744689c2151a6da03e4970217b660f433746ae4ab6fcaf644b0576dc14478`), vault installation, and 18/18 live Obsidian 1.16.2 CDP E2E checks (0 uncaught errors).
+
+
+### 2027-01-01 — YAML List Format for `ingredients` Across All Sources
+- Changed `ingredients` type from `string | undefined` to `string[] | undefined` across `usda.ts`, `openFoodFacts.ts`, `search.ts`, `barcodeSearch.ts`, `templater.ts`, `LiveSearchModal.ts`, `DataManager.ts`, and `Templates/Food.md`.
+- List-returning APIs (USDA Survey (FNDDS) `finalFoodInputFoods`/`inputFoods`, Open Food Facts `ingredients[]`) emit multi-item YAML lists; string-returning APIs (USDA Branded `ingredients`, OFF `ingredients_text`-only fallback) emit 1-item YAML lists; absent ingredients remain empty.
+- Verified with `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (6/6 suites, 76/76 passing), production build (`f43fc6f4d23c3ad5007e62370e69dfc045b620c4379934256cd94c70bc171763`), vault install, and live Obsidian 1.16.2 E2E verification across USDA Survey, USDA Branded, Open Food Facts, and USDA Foundation (both default & Templater `Food.md`).

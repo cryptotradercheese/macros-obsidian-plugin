@@ -214,7 +214,7 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(zeroCarbNote).not.toMatch(/^serving_size:/m);
     expect(zeroCarbNote).not.toMatch(/^vitamin_c:/m);
 
-    // USDA Branded with ingredients writes it into frontmatter and body
+    // USDA Branded with single-string ingredients writes a 1-item YAML list into frontmatter and body
     await handler({
       id: 'usda_2511625',
       name: 'OREO CEREAL',
@@ -224,7 +224,7 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
       isBranded: true,
       dataType: 'Branded',
       brandName: 'Post Consumer Brands, LLC',
-      ingredients: 'CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR',
+      ingredients: ['CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR'],
       calories: 400,
       protein: 5.5,
       fat: 5,
@@ -233,8 +233,33 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     });
 
     const brandedNote = getSavedContent();
-    expect(brandedNote).toMatch(/^ingredients: "CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR"$/m);
-    expect(brandedNote).toContain('## Ingredients\nCORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR');
+    expect(brandedNote).toContain('ingredients:\n  - "CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR"');
+    expect(brandedNote).toContain('## Ingredients\n- CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR');
+
+    // USDA Survey (FNDDS) with multi-item ingredients list writes a multi-item YAML list
+    await handler({
+      id: 'usda_2705787',
+      name: 'Cheese Pizza Topping',
+      description: 'Per 100g - Calories: 220kcal [Survey (FNDDS)]',
+      gramsServing: 100,
+      source: 'usda',
+      isSurvey: true,
+      dataType: 'Survey (FNDDS)',
+      ingredients: [
+        'Sauce, pasta, spaghetti/marinara, ready-to-serve',
+        'Cheese, mozzarella, low moisture, part-skim',
+      ],
+      calories: 220,
+      protein: 14,
+      fat: 11,
+      carbs: 15,
+      raw: { fdcId: 2705787 },
+    });
+
+    const surveyNote = getSavedContent();
+    expect(surveyNote).toContain(
+      'ingredients:\n  - "Sauce, pasta, spaghetti/marinara, ready-to-serve"\n  - "Cheese, mozzarella, low moisture, part-skim"'
+    );
 
     // Non-100g legacy FatSecret FoodItem is normalized to per 100g (no redundant serving_size)
     await handler({
