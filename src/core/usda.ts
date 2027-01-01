@@ -91,7 +91,6 @@ export interface UsdaFoodResult {
   gramsServing: number;
   displayDescription: string;
   dataType: string;
-  foodCategory?: string;
   ingredients?: string;
   isFoundation: boolean;
   isBranded: boolean;
@@ -158,9 +157,7 @@ interface UsdaFood {
   };
   publicationDate?: string;
   scientificName?: string;
-  foodCategory?: string | { id?: number; code?: string; description?: string };
-  brandedFoodCategory?: string;
-  wweiaFoodCategory?: { wweiaFoodCategoryDescription?: string; wweiaFoodCategoryCode?: number };
+  foodCategory?: string;
   finalFoodInputFoods?: UsdaInputFood[];
   inputFoods?: UsdaInputFood[];
   ndbNumber?: string;
@@ -382,36 +379,6 @@ function extractUsdaIngredients(food: UsdaFood): string | undefined {
 }
 
 /**
- * Extract a human-readable category string from either `/foods/search`
- * (`foodCategory: string`) or `/food/{fdcId}` (`foodCategory.description`,
- * `brandedFoodCategory`, `wweiaFoodCategory.wweiaFoodCategoryDescription`).
- */
-function extractUsdaCategory(food: UsdaFood): string | undefined {
-  if (typeof food.foodCategory === 'string' && food.foodCategory.trim().length > 0) {
-    return food.foodCategory.trim();
-  }
-  if (
-    food.foodCategory &&
-    typeof food.foodCategory === 'object' &&
-    typeof food.foodCategory.description === 'string' &&
-    food.foodCategory.description.trim().length > 0
-  ) {
-    return food.foodCategory.description.trim();
-  }
-  if (typeof food.brandedFoodCategory === 'string' && food.brandedFoodCategory.trim().length > 0) {
-    return food.brandedFoodCategory.trim();
-  }
-  if (
-    food.wweiaFoodCategory &&
-    typeof food.wweiaFoodCategory.wweiaFoodCategoryDescription === 'string' &&
-    food.wweiaFoodCategory.wweiaFoodCategoryDescription.trim().length > 0
-  ) {
-    return food.wweiaFoodCategory.wweiaFoodCategoryDescription.trim();
-  }
-  return undefined;
-}
-
-/**
  * Enhanced food item processor with better categorization
  * @param food Raw USDA food item
  * @returns UsdaFoodResult | null
@@ -441,7 +408,6 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
       gramsServing,
       displayDescription,
       dataType: food.dataType,
-      foodCategory: extractUsdaCategory(food),
       ingredients: extractUsdaIngredients(food),
       isFoundation,
       isBranded,

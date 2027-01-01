@@ -122,15 +122,14 @@
 - Wired into `LiveFoodSearchModal`, `ManualFoodEntryModal`, and `DataManager.createFoodItemCallback`, with full i18n (`en`, `es`, `ru`, `zh-CN`), unit tests (`src/__tests__/food-note-merge.test.ts` + `src/__tests__/templater.test.ts`: 5/5 suites, 60/60 tests), and live Obsidian 1.16.2 E2E verification across all three modes (real USDA API + Templater `Templates/Food.md`, manual entry, and `propertyAliases`).
 
 ## 2027-01-01 — Fix `ingredients` across sources & add Search by ID for all sources
-- **Fixed `ingredients` (and `categories`/`brandName`) propagation and frontmatter persistence**:
-  - Created shared `usdaResultToUnified()` and `offResultToUnified()` mappers in `src/core/search.ts` so every USDA search tab, Foundation search, `loadMoreResults()`, barcode lookup, and ID lookup preserves `ingredients`, `categories`, and `sourceUrl` (previously dropped across 11 mapping sites).
-  - Updated `src/core/usda.ts` to extract `ingredients` from USDA Branded `ingredients` AND USDA Survey (FNDDS) `finalFoodInputFoods`/`inputFoods` (without touching Foundation analytical sample `inputFoods`), plus `foodCategory` across search and detail endpoints.
+- **Fixed `ingredients` propagation and frontmatter persistence**:
+  - Created shared `usdaResultToUnified()` and `offResultToUnified()` mappers in `src/core/search.ts` so every USDA search tab, Foundation search, `loadMoreResults()`, barcode lookup, and ID lookup preserves `ingredients` and `sourceUrl`.
+  - Updated `src/core/usda.ts` to extract `ingredients` from USDA Branded `ingredients` and USDA Survey (FNDDS) `finalFoodInputFoods`/`inputFoods` (ignoring Foundation analytical sample `inputFoods`).
   - Updated `src/core/openFoodFacts.ts` (`getLocalizedField` and `searchOffByCategory`) to fall back across any populated 2–3 letter language `ingredients_text_<lang>` field and request `ingredients_text`/`ingredients_text_en`/`ingredients_text_fr` on category search.
-  - Updated `src/ui/live-search/LiveSearchModal.ts` and `src/managers/DataManager.ts` so default (non-Templater) YAML frontmatter also writes `ingredients:` and `categories:` alongside `foodContext` for Templater.
-  - Preserved `brand_name` for FatSecret items; confirmed via live API probe that FatSecret `food.get.v4`/`v5` exposes no ingredients field (so left empty rather than fabricated).
-- **Added Search by ID for all sources (USDA, FatSecret, Open Food Facts)**:
-  - Added `getUsdaFoodById()` (`src/core/usda.ts`, normalizing nested `/fdc/v1/food/{fdcId}` `foodNutrients`, `ingredients`, and categories across all 5 USDA data types).
+  - Updated `src/ui/live-search/LiveSearchModal.ts` and `src/managers/DataManager.ts` so default (non-Templater) YAML frontmatter also writes `ingredients:` alongside Templater `food.ingredients`.
+  - Confirmed via live API probe that FatSecret `food.get.v4`/`v5` exposes no ingredients field (left empty).
+- **Added Search by plain numeric ID for all sources (USDA, FatSecret, Open Food Facts)**:
+  - Added `getUsdaFoodById()` (`src/core/usda.ts`, normalizing nested `/fdc/v1/food/{fdcId}` `foodNutrients` and `ingredients` across all 5 USDA data types).
   - Added `fetchFatSecretFoodById()` (`src/core/api.ts`, calling `food.get.v4` and scaling macros + micronutrients to per-100g).
-  - Added `parseFoodIdQuery()`, `searchUsdaById()`, `searchFatSecretById()`, `searchOpenFoodFactsById()`, and `searchById()` (`src/core/search.ts`) supporting plain numeric IDs (`1750340`, `4346687`, `3017620422003`), explicit prefixes (`usda:`, `fdc:`, `fs:`, `fatsecret:`, `off:`, `barcode:`), and pasted USDA/Open Food Facts product URLs.
-  - Wired into `LiveSearchModal.ts` (including subtle `.macros-id-chip` ID badges `FDC: ...`, `FS: ...`, `OFF: ...` and updated search placeholder in `en`, `es`, `ru`, `zh-CN`).
-- **Verification**: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (5/5 suites, 64/64 tests), `npm run build`, vault install, and live Obsidian 1.16.2 E2E tests across USDA Branded/Survey/Foundation IDs & URL, FatSecret ID, Open Food Facts ID, Templater `Food.md` & default YAML frontmatter, plus visual screenshot inspection.
+  - Added `isNumericFoodId()`, `searchUsdaById()`, `searchFatSecretById()`, `searchOpenFoodFactsById()`, and `searchById()` (`src/core/search.ts`) and wired them into `LiveSearchModal.ts` (queries the active tab's source, or all enabled sources on the **All** tab).
+- **Verification**: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (5/5 suites, 64/64 tests), `npm run build`, vault install, and live Obsidian 1.16.2 E2E verification across USDA Branded/Survey/Foundation IDs, FatSecret ID, and Open Food Facts ID.

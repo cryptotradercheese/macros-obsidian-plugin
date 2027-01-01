@@ -378,7 +378,7 @@ export const zhCNTranslations: LocaleData = {
   food: {
     search: {
       title: '搜索食物',
-      placeholder: '按名称、ID 或条形码搜索（如：apple、1750340）',
+      placeholder: '输入关键字以搜索，仅支持英文（如：Apple）',
       noResults: '未找到结果，请尝试其他关键词。',
       searching: '搜索中...',
       results: '"{searchTerm}" 的结果（共 {page} 页）',

@@ -403,7 +403,7 @@ export const enTranslations: LocaleData = {
   food: {
     search: {
       title: 'Search for food',
-      placeholder: 'Search by food name, ID, or barcode (e.g., apple, 1750340)',
+      placeholder: 'Start typing to search (e.g., apple)',
       noResults: 'No results found. Try a different search term.',
       searching: 'Searching...',
       results: 'Results for "{searchTerm}" (Page {page})',

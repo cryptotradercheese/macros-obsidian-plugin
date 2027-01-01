@@ -15,7 +15,6 @@ import { toGramsMicronutrient } from '../utils/nutrition/micronutrients';
 export interface FoodItem {
   food_id?: string;
   food_name: string;
-  brand_name?: string;
   food_description: string;
   food_url?: string;
 }

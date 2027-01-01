@@ -59,7 +59,6 @@ export function usdaResultToUnified(item: UsdaFoodResult): UnifiedFoodResult {
     source: 'usda' as const,
     sourceUrl: item.sourceUrl,
     brandName: item.brandName,
-    categories: item.foodCategory,
     ingredients: item.ingredients,
     isFoundation: item.isFoundation,
     isBranded: item.isBranded,
@@ -105,72 +104,11 @@ export function offResultToUnified(item: OffFoodResult): UnifiedFoodResult {
   };
 }
 
-export interface ParsedFoodIdQuery {
-  kind: 'explicit' | 'numeric';
-  source?: 'usda' | 'fatsecret' | 'openfoodfacts';
-  id: string;
-}
-
 /**
- * Parse a user search query to detect whether it is a food ID lookup for any
- * supported source:
- * - Direct URLs:
- *     `https://fdc.nal.usda.gov/food-details/1750340/nutrients` -> USDA `1750340`
- *     `https://world.openfoodfacts.org/product/3017620422003/...` -> OFF `3017620422003`
- * - Prefixed IDs:
- *     `usda:1750340`, `usda_1750340`, `fdc:1750340`, `fdc_1750340`, `fdcid:1750340`
- *     `fs:4346687`, `fs_4346687`, `fatsecret:4346687`, `fatsecret_4346687`
- *     `off:3017620422003`, `off_3017620422003`, `barcode:3017620422003`
- * - Plain numeric IDs (1–18 digits, optionally separated by spaces/hyphens):
- *     `1750340`, `4346687`, `3017620422003`
+ * Returns true if the query is a plain numeric food ID (1–18 digits).
  */
-export function parseFoodIdQuery(rawQuery: string): ParsedFoodIdQuery | null {
-  const trimmed = rawQuery.trim();
-  if (!trimmed) return null;
-
-  // 1. USDA FoodData Central URL
-  const usdaUrlMatch = trimmed.match(
-    /^https?:\/\/(?:www\.)?fdc\.nal\.usda\.gov\/food-details\/(\d+)(?:\/.*|\?.*)?$/i
-  );
-  if (usdaUrlMatch) {
-    return { kind: 'explicit', source: 'usda', id: usdaUrlMatch[1] };
-  }
-
-  // 2. Open Food Facts URL (world or regional subdomain)
-  const offUrlMatch = trimmed.match(
-    /^https?:\/\/[a-z0-9-]+\.openfoodfacts\.org\/product\/(\d+)(?:\/.*|\?.*)?$/i
-  );
-  if (offUrlMatch) {
-    return { kind: 'explicit', source: 'openfoodfacts', id: offUrlMatch[1] };
-  }
-
-  // 3. Explicit prefix (e.g. usda:1750340, fdc_1750340, fs:4346687, off_3017620422003)
-  const prefixMatch = trimmed.match(
-    /^(usda|fdc|fdcid|fs|fatsecret|off|barcode)[:_\s-]+(\d[\d\s-]{0,22})$/i
-  );
-  if (prefixMatch) {
-    const prefix = prefixMatch[1].toLowerCase();
-    const digits = prefixMatch[2].replace(/[\s-]/g, '');
-    if (/^\d{1,18}$/.test(digits)) {
-      if (prefix === 'usda' || prefix === 'fdc' || prefix === 'fdcid') {
-        return { kind: 'explicit', source: 'usda', id: digits };
-      }
-      if (prefix === 'fs' || prefix === 'fatsecret') {
-        return { kind: 'explicit', source: 'fatsecret', id: digits };
-      }
-      return { kind: 'explicit', source: 'openfoodfacts', id: digits };
-    }
-  }
-
-  // 4. Plain numeric ID (digits only, or digits with spaces/hyphens such as barcodes)
-  if (/^\d[\d\s-]*$/.test(trimmed)) {
-    const digits = trimmed.replace(/[\s-]/g, '');
-    if (/^\d{1,18}$/.test(digits)) {
-      return { kind: 'numeric', id: digits };
-    }
-  }
-
-  return null;
+export function isNumericFoodId(query: string): boolean {
+  return /^\d{1,18}$/.test(query.trim());
 }
 
 /**
@@ -255,7 +193,6 @@ export async function searchFatSecret(
       return {
         id,
         name: item.food_name,
-        brandName: item.brand_name?.trim() || undefined,
         description: normalizedDescription,
         gramsServing: 100,
         source: 'fatsecret' as const,
@@ -394,13 +331,11 @@ export async function searchOpenFoodFactsById(
 }
 
 /**
- * Look up a food by ID across one explicit source (e.g. `usda:1750340`, `fs:4346687`,
- * `off:3017620422003`, or a USDA/OFF URL) or across all enabled sources in parallel
- * when given a plain numeric ID.
+ * Look up a food by plain numeric ID across all enabled sources in parallel.
  */
 export async function searchById(
   app: App,
-  parsed: ParsedFoodIdQuery,
+  id: string,
   sources: {
     fatSecret?: { enabled: boolean; apiKey: string; apiSecret: string };
     usda?: { enabled: boolean; apiKey: string };
@@ -408,26 +343,19 @@ export async function searchById(
   },
   userLocale = 'en'
 ): Promise<UnifiedFoodResult[]> {
-  const wantUsda =
-    (!parsed.source || parsed.source === 'usda') &&
-    Boolean(sources.usda?.enabled && sources.usda.apiKey);
-  const wantFatSecret =
-    (!parsed.source || parsed.source === 'fatsecret') &&
-    Boolean(sources.fatSecret?.enabled && sources.fatSecret.apiKey && sources.fatSecret.apiSecret);
-  const wantOff =
-    (!parsed.source || parsed.source === 'openfoodfacts') &&
-    sources.openFoodFacts?.enabled !== false;
+  const cleanId = id.trim();
+  if (!isNumericFoodId(cleanId)) return [];
 
   const tasks: Promise<UnifiedFoodResult[]>[] = [];
-  if (wantUsda && sources.usda) {
-    tasks.push(searchUsdaById(app, parsed.id, sources.usda.apiKey));
+  if (sources.usda?.enabled && sources.usda.apiKey) {
+    tasks.push(searchUsdaById(app, cleanId, sources.usda.apiKey));
   }
-  if (wantOff) {
-    tasks.push(searchOpenFoodFactsById(app, parsed.id, userLocale));
+  if (sources.openFoodFacts?.enabled !== false) {
+    tasks.push(searchOpenFoodFactsById(app, cleanId, userLocale));
   }
-  if (wantFatSecret && sources.fatSecret) {
+  if (sources.fatSecret?.enabled && sources.fatSecret.apiKey && sources.fatSecret.apiSecret) {
     tasks.push(
-      searchFatSecretById(app, parsed.id, sources.fatSecret.apiKey, sources.fatSecret.apiSecret)
+      searchFatSecretById(app, cleanId, sources.fatSecret.apiKey, sources.fatSecret.apiSecret)
     );
   }
 

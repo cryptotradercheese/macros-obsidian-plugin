@@ -417,7 +417,7 @@ export const esTranslations: LocaleData = {
   food: {
     search: {
       title: 'Buscar alimento',
-      placeholder: 'Buscar por nombre, ID o código de barras (ej. manzana, 1750340)',
+      placeholder: 'Comienza a escribir para buscar (ej. Manzana)',
       noResults: 'No se encontraron resultados. Prueba con un término diferente.',
       searching: 'Buscando...',
       results: 'Resultados para "{searchTerm}" (Página {page})',

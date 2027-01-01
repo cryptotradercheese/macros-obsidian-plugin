@@ -5,7 +5,7 @@ import { getUsdaFoodById, searchFoods } from '../core/usda';
 import { searchOpenFoodFacts, getOffProductDetails } from '../core/openFoodFacts';
 import { fetchFatSecretFoodById, fetchFoodData } from '../core/api';
 import {
-  parseFoodIdQuery,
+  isNumericFoodId,
   searchAllSources,
   searchById,
   searchFatSecret,
@@ -764,7 +764,6 @@ describe('Barcode search & Fuse.js search', () => {
     const usdaBranded = await searchUsda(mockApp, 'oreo', 0, 10, 'key', ['Branded']);
     expect(usdaBranded).toHaveLength(1);
     expect(usdaBranded[0].ingredients).toBe('CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR, COCOA.');
-    expect(usdaBranded[0].categories).toBe('Cereal');
     expect(usdaBranded[0].sourceUrl).toBe(
       'https://fdc.nal.usda.gov/food-details/2511625/nutrients'
     );
@@ -804,7 +803,6 @@ describe('Barcode search & Fuse.js search', () => {
     const usdaSurvey = await searchUsda(mockApp, 'bread fruit', 0, 10, 'key', ['Survey (FNDDS)']);
     expect(usdaSurvey).toHaveLength(1);
     expect(usdaSurvey[0].ingredients).toBe('Bananas, ripe and slightly ripe, raw; Sugars, brown');
-    expect(usdaSurvey[0].categories).toBe('Biscuits, muffins, quick breads');
 
     // 3. Open Food Facts product with only non-EN/FR/DE/ES localized ingredients (`ingredients_text_it`)
     mockRequestUrl.mockResolvedValueOnce({
@@ -829,7 +827,7 @@ describe('Barcode search & Fuse.js search', () => {
     expect(offProduct?.ingredientsText).toBe('Semola di grano duro, acqua, pomodoro');
   });
 
-  test('getUsdaFoodById normalizes nested /fdc/v1/food/{id} nutrients, ingredients, and categories (and ignores Foundation sample inputFoods)', async () => {
+  test('getUsdaFoodById normalizes nested /fdc/v1/food/{id} nutrients and ingredients (and ignores Foundation sample inputFoods)', async () => {
     // Branded detail response
     mockRequestUrl.mockResolvedValueOnce({
       status: 200,
@@ -838,7 +836,6 @@ describe('Barcode search & Fuse.js search', () => {
         description: 'OREO CEREAL',
         dataType: 'Branded',
         brandOwner: 'Post Consumer Brands, LLC',
-        brandedFoodCategory: 'Cereal',
         ingredients: 'CORN FLOUR, SUGAR',
         foodNutrients: [
           { nutrient: { id: 1008, number: '208', name: 'Energy', unitName: 'kcal' }, amount: 400 },
@@ -855,7 +852,6 @@ describe('Barcode search & Fuse.js search', () => {
     expect(branded?.protein).toBe(5.5);
     expect(branded?.micronutrients?.fiber).toBe(3.3);
     expect(branded?.ingredients).toBe('CORN FLOUR, SUGAR');
-    expect(branded?.foodCategory).toBe('Cereal');
     expect(branded?.sourceUrl).toBe('https://fdc.nal.usda.gov/food-details/2511625/nutrients');
 
     // Foundation detail response: inputFoods are lab samples, NOT recipe ingredients
@@ -865,7 +861,6 @@ describe('Barcode search & Fuse.js search', () => {
         fdcId: 1750340,
         description: 'Apples, fuji, with skin, raw',
         dataType: 'Foundation',
-        foodCategory: { id: 9, description: 'Fruits and Fruit Juices' },
         inputFoods: [{ foodDescription: 'APPLES, FUJI, WITH SKIN, RAW' }],
         foodNutrients: [
           { nutrient: { id: 1008, number: '957', name: 'Energy', unitName: 'kcal' }, amount: 64.7 },
@@ -877,7 +872,6 @@ describe('Barcode search & Fuse.js search', () => {
     const foundation = await getUsdaFoodById(mockApp, 1750340, 'test-key');
     expect(foundation?.calories).toBe(64.7);
     expect(foundation?.micronutrients?.water).toBe(83.6);
-    expect(foundation?.foodCategory).toBe('Fruits and Fruit Juices');
     expect(foundation?.ingredients).toBeUndefined();
   });
 
@@ -922,46 +916,13 @@ describe('Barcode search & Fuse.js search', () => {
     expect(detail?.micronutrients?.sodium).toBeCloseTo(0.38, 6);
   });
 
-  test('parseFoodIdQuery and searchById support plain numeric IDs, explicit prefixes, and USDA/OFF URLs', async () => {
-    expect(parseFoodIdQuery('1750340')).toEqual({ kind: 'numeric', id: '1750340' });
-    expect(parseFoodIdQuery('usda:1750340')).toEqual({
-      kind: 'explicit',
-      source: 'usda',
-      id: '1750340',
-    });
-    expect(parseFoodIdQuery('fdc_2511625')).toEqual({
-      kind: 'explicit',
-      source: 'usda',
-      id: '2511625',
-    });
-    expect(parseFoodIdQuery('fs:4346687')).toEqual({
-      kind: 'explicit',
-      source: 'fatsecret',
-      id: '4346687',
-    });
-    expect(parseFoodIdQuery('fatsecret_35718')).toEqual({
-      kind: 'explicit',
-      source: 'fatsecret',
-      id: '35718',
-    });
-    expect(parseFoodIdQuery('off:3017620422003')).toEqual({
-      kind: 'explicit',
-      source: 'openfoodfacts',
-      id: '3017620422003',
-    });
-    expect(parseFoodIdQuery('https://fdc.nal.usda.gov/food-details/1750340/nutrients')).toEqual({
-      kind: 'explicit',
-      source: 'usda',
-      id: '1750340',
-    });
-    expect(
-      parseFoodIdQuery('https://world.openfoodfacts.org/product/3017620422003/nutella-ferrero')
-    ).toEqual({
-      kind: 'explicit',
-      source: 'openfoodfacts',
-      id: '3017620422003',
-    });
-    expect(parseFoodIdQuery('apple fuji')).toBeNull();
+  test('isNumericFoodId and searchById look up plain numeric IDs across all enabled sources', async () => {
+    expect(isNumericFoodId('1750340')).toBe(true);
+    expect(isNumericFoodId('4346687')).toBe(true);
+    expect(isNumericFoodId('3017620422003')).toBe(true);
+    expect(isNumericFoodId('apple fuji')).toBe(false);
+    expect(isNumericFoodId('usda:1750340')).toBe(false);
+    expect(isNumericFoodId('')).toBe(false);
 
     // Parallel numeric ID lookup across USDA + OFF + FatSecret preserves distinct source hits
     mockRequestUrl.mockImplementation(async (req) => {
@@ -1007,11 +968,9 @@ describe('Barcode search & Fuse.js search', () => {
       return { status: 404, json: { status: 0 } };
     });
 
-    const parsed = parseFoodIdQuery('4346687');
-    if (!parsed) throw new Error('Expected numeric ID query to parse');
     const hits = await searchById(
       mockApp,
-      parsed,
+      '4346687',
       {
         usda: { enabled: true, apiKey: 'u-key' },
         fatSecret: { enabled: true, apiKey: 'f-key', apiSecret: 'f-sec' },

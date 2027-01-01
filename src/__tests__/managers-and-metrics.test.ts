@@ -214,7 +214,7 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     expect(zeroCarbNote).not.toMatch(/^serving_size:/m);
     expect(zeroCarbNote).not.toMatch(/^vitamin_c:/m);
 
-    // USDA Branded with ingredients & categories writes both into frontmatter and body
+    // USDA Branded with ingredients writes it into frontmatter and body
     await handler({
       id: 'usda_2511625',
       name: 'OREO CEREAL',
@@ -224,7 +224,6 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
       isBranded: true,
       dataType: 'Branded',
       brandName: 'Post Consumer Brands, LLC',
-      categories: 'Cereal',
       ingredients: 'CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR',
       calories: 400,
       protein: 5.5,
@@ -234,7 +233,6 @@ describe('DataManager group/meal/timestamp/comment preservation', () => {
     });
 
     const brandedNote = getSavedContent();
-    expect(brandedNote).toMatch(/^categories: "Cereal"$/m);
     expect(brandedNote).toMatch(/^ingredients: "CORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR"$/m);
     expect(brandedNote).toContain('## Ingredients\nCORN FLOUR, SUGAR, WHOLE GRAIN OAT FLOUR');
 

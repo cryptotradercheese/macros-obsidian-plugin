@@ -1,7 +1,7 @@
 import { App, Modal, Notice, Component, normalizePath, TFile, setIcon } from 'obsidian';
 import {
+  isNumericFoodId,
   offResultToUnified,
-  parseFoodIdQuery,
   searchAllSources,
   searchById,
   searchFoundationFoodsOnly,
@@ -696,13 +696,13 @@ export class LiveFoodSearchModal extends Modal {
         return;
       }
 
-      const parsedIdQuery = parseFoodIdQuery(requestSearchTerm);
+      const isIdQuery = isNumericFoodId(requestSearchTerm);
 
       // Try primary search first (including direct ID lookup across sources)
       newResults = await this.performApiSearch(requestSearchTerm, settings, searchAbortSignal);
 
       // If no results on a text query, try search variants (singular/plural)
-      if (newResults.length === 0 && !parsedIdQuery) {
+      if (newResults.length === 0 && !isIdQuery) {
         const variants = generateSearchVariants(requestSearchTerm);
 
         for (const variant of variants) {
@@ -728,7 +728,7 @@ export class LiveFoodSearchModal extends Modal {
 
       this.allResults = newResults;
       this.results = newResults;
-      this.hasMoreResults = !parsedIdQuery && newResults.length > 0;
+      this.hasMoreResults = !isIdQuery && newResults.length > 0;
 
       // Build Fuse index for the results
       if (newResults.length > 0) {
@@ -780,26 +780,17 @@ export class LiveFoodSearchModal extends Modal {
     const offLanguage =
       settings.openFoodFactsLanguage === 'auto' ? userLocale : settings.openFoodFactsLanguage;
 
-    // Direct ID lookup for all sources:
-    // - Explicit prefixes/URLs (`usda:1750340`, `fs:4346687`, `off:3017620422003`, USDA/OFF URLs)
-    //   work from any tab if that source is enabled.
-    // - Plain numeric IDs (`1750340`, `4346687`, `3017620422003`) query the active tab's source(s)
-    //   (or all enabled sources on the "All" tab).
-    const parsedId = parseFoodIdQuery(searchTerm);
-    if (parsedId) {
+    // Direct numeric ID lookup for the active tab's source(s) (or all enabled sources on "All")
+    if (isNumericFoodId(searchTerm)) {
       const idSources: {
         fatSecret?: { enabled: boolean; apiKey: string; apiSecret: string };
         usda?: { enabled: boolean; apiKey: string };
         openFoodFacts?: { enabled: boolean };
       } = {};
 
-      const isExplicit = parsedId.kind === 'explicit';
-      const allowUsda =
-        isExplicit || this.currentTab === 'all' || this.currentTab.startsWith('usda-');
-      const allowFatSecret =
-        isExplicit || this.currentTab === 'all' || this.currentTab === 'fatsecret';
-      const allowOff =
-        isExplicit || this.currentTab === 'all' || this.currentTab === 'openfoodfacts';
+      const allowUsda = this.currentTab === 'all' || this.currentTab.startsWith('usda-');
+      const allowFatSecret = this.currentTab === 'all' || this.currentTab === 'fatsecret';
+      const allowOff = this.currentTab === 'all' || this.currentTab === 'openfoodfacts';
 
       if (allowUsda && settings.usdaEnabled && settings.usdaApiKey) {
         idSources.usda = { enabled: true, apiKey: settings.usdaApiKey };
@@ -820,11 +811,11 @@ export class LiveFoodSearchModal extends Modal {
         enabled: allowOff && settings.openFoodFactsEnabled !== false,
       };
 
-      const idResults = await searchById(this.app, parsedId, idSources, offLanguage);
-      if (idResults.length > 0 || isExplicit) {
+      const idResults = await searchById(this.app, searchTerm, idSources, offLanguage);
+      if (idResults.length > 0) {
         return idResults;
       }
-      // For plain numeric queries with no exact ID match, fall through to regular search
+      // If no exact ID match, fall through to regular search
     }
 
     let newResults: UnifiedFoodResult[] = [];
@@ -1090,7 +1081,7 @@ export class LiveFoodSearchModal extends Modal {
       const nameContentDiv = nameDiv.createDiv({ cls: 'food-name-content' });
 
       // Only highlight text matches for non-barcode / non-ID searches
-      if (this.isBarcodeSearch || parseFoodIdQuery(searchTerm) !== null) {
+      if (this.isBarcodeSearch || isNumericFoodId(searchTerm)) {
         nameContentDiv.createSpan({ text: food.name });
       } else {
         // For text searches, highlight matching text
@@ -1151,17 +1142,6 @@ export class LiveFoodSearchModal extends Modal {
         cls: chipClass,
         text: sourceLabel,
       });
-
-      // Subtle source ID badge so users can identify/reuse food IDs directly
-      const idBadge = food.id.match(/^(usda|fs|off)_(\d+)$/);
-      if (idBadge) {
-        const badgePrefix = idBadge[1] === 'usda' ? 'FDC' : idBadge[1] === 'fs' ? 'FS' : 'OFF';
-        chipsDiv.createSpan({
-          cls: 'macros-id-chip',
-          text: `${badgePrefix}: ${idBadge[2]}`,
-          attr: { title: `Searchable ID: ${idBadge[1]}:${idBadge[2]}` },
-        });
-      }
 
       // Add quality indicators for different sources
       if (food.isFoundation) {
@@ -1611,7 +1591,6 @@ source: ${food.source}${resolvedSourceUrl ? `\nsource_url: ${resolvedSourceUrl}`
     }
 
     if (food.brandName) frontmatter += `\nbrand: ${JSON.stringify(food.brandName)}`;
-    if (food.categories) frontmatter += `\ncategories: ${JSON.stringify(food.categories)}`;
     if (food.ingredients) frontmatter += `\ningredients: ${JSON.stringify(food.ingredients)}`;
     if (food.nutritionGrade)
       frontmatter += `\nnutrition_grade: ${JSON.stringify(food.nutritionGrade)}`;
