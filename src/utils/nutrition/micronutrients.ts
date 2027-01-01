@@ -905,10 +905,24 @@ export function getRecommendedValue(
   const group = resolveLifeStageGroup(profile);
   if (def.dri[group] != null) return def.dri[group];
 
-  // For infant brackets without explicit DRI entries, fall back to the youngest defined child bracket
-  if (group === 'infant_0_6' || group === 'infant_7_12') {
-    if (def.dri['child_1_3'] != null) return def.dri['child_1_3'];
-    if (def.dri['child_4_8'] != null) return def.dri['child_4_8'];
+  // For pediatric brackets (< 14) without explicit DRI entries, fall back through younger
+  // child/teen brackets before adult brackets (e.g., caffeine uses teen 100 mg rather than adult 400 mg).
+  const isPediatric =
+    group === 'infant_0_6' ||
+    group === 'infant_7_12' ||
+    group === 'child_1_3' ||
+    group === 'child_4_8' ||
+    group === 'female_9_13' ||
+    group === 'male_9_13';
+
+  if (isPediatric) {
+    const pediatricOrder: LifeStageGroup[] =
+      profile.sex === 'female'
+        ? ['child_1_3', 'child_4_8', 'female_9_13', 'female_14_18']
+        : ['child_1_3', 'child_4_8', 'male_9_13', 'male_14_18'];
+    for (const g of pediatricOrder) {
+      if (def.dri[g] != null) return def.dri[g];
+    }
   }
 
   // Fallback chain: same-sex adult brackets, then any value.

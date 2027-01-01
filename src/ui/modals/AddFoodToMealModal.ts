@@ -23,6 +23,7 @@ export class AddFoodToMealModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.createEl('h2', { text: t('meals.addTo.title') + ` "${this.meal.name}"` });
 
@@ -83,11 +84,19 @@ export class AddFoodToMealModal extends Modal {
         selected,
         defaultServing,
         async (customServing: number) => {
-          this.meal.items.push(`${selected}:${customServing}g`);
-          this.modified = true;
-          await this.plugin.saveSettings();
-          this.refreshItemList();
-          new Notice(t('notifications.itemsAdded', { count: '1' }));
+          const entry = `${selected}:${customServing}g`;
+          this.meal.items.push(entry);
+          try {
+            await this.plugin.saveSettings();
+            this.modified = true;
+            this.refreshItemList();
+            new Notice(t('notifications.itemsAdded', { count: '1' }));
+          } catch (error) {
+            const idx = this.meal.items.lastIndexOf(entry);
+            if (idx !== -1) this.meal.items.splice(idx, 1);
+            this.plugin.logger.error('Error adding food to meal template:', error);
+            new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
+          }
         },
         this.plugin
       ).open();
@@ -119,13 +128,19 @@ export class AddFoodToMealModal extends Modal {
         if (this.isMutating) return;
         this.isMutating = true;
         removeBtn.disabled = true;
+        const previousItems = [...this.meal.items];
         void (async () => {
           try {
             this.meal.items.splice(index, 1);
-            this.modified = true;
             await this.plugin.saveSettings();
+            this.modified = true;
             this.refreshItemList();
             new Notice(t('general.remove') + ` "${item}" ${t('general.from')} ${this.meal.name}`);
+          } catch (error) {
+            this.meal.items = previousItems;
+            removeBtn.disabled = false;
+            this.plugin.logger.error('Error removing food from meal template:', error);
+            new Notice(error instanceof Error ? error.message : t('errors.unknownError'));
           } finally {
             this.isMutating = false;
           }

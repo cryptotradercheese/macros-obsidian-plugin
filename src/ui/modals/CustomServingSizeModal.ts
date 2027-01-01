@@ -32,6 +32,7 @@ export class CustomServingSizeModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
 
     // Add mobile-friendly class to the modal

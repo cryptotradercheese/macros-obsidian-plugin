@@ -218,7 +218,7 @@ export function buildFoodTemplateContext(input: FoodTemplateContextInput): FoodT
   }
   if (input.categories) ctx.categories = input.categories;
   if (Array.isArray(input.ingredients) && input.ingredients.length > 0) {
-    ctx.ingredients = input.ingredients;
+    ctx.ingredients = [...input.ingredients];
   }
   if (input.nutritionGrade) {
     ctx.nutrition_grade = input.nutritionGrade;
@@ -362,12 +362,17 @@ async function ensureParentFolder(app: App, filePath: string): Promise<void> {
  * break or allow template injection.
  */
 function safeSerializeFoodContext(foodContext: FoodTemplateContext): string {
-  const seen = new WeakSet<object>();
-  const json = JSON.stringify(foodContext, (_key, value: unknown) => {
+  const ancestors: object[] = [];
+  const json = JSON.stringify(foodContext, function (_key, value: unknown) {
     if (typeof value === 'bigint') return Number(value);
     if (value && typeof value === 'object') {
-      if (seen.has(value)) return undefined;
-      seen.add(value);
+      while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+        ancestors.pop();
+      }
+      if (ancestors.includes(value)) {
+        return undefined;
+      }
+      ancestors.push(value);
     }
     return value;
   });
@@ -376,9 +381,9 @@ function safeSerializeFoodContext(foodContext: FoodTemplateContext): string {
 
 /**
  * Convert scientific-notation numeric scalars (e.g. `2.7e-7`, `1e-6`, `1.5e+3`)
- * ONLY on unquoted YAML property lines inside leading frontmatter into plain decimal
- * numbers (`0.00000027`, `0.000001`, `1500`). Never modifies quoted strings, URLs,
- * or Markdown body text.
+ * ONLY on unquoted top-level YAML property lines inside leading frontmatter into plain decimal
+ * numbers (`0.00000027`, `0.000001`, `1500`). Never modifies quoted strings, comments, URLs,
+ * indented block scalars, or Markdown body text.
  */
 export function normalizeScientificNotation(text: string): string {
   const fmMatch = text.match(/^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/);
@@ -388,7 +393,7 @@ export function normalizeScientificNotation(text: string): string {
   const [, openDelim, yamlBody, closeDelim] = fmMatch;
   const rest = text.slice(fmMatch[0].length);
   const fixedYaml = yamlBody.replace(
-    /^([ \t]*[^:\r\n]+:[ \t]*)(-?\d+(?:\.\d+)?[eE][+-]\d+)([ \t]*)$/gm,
+    /^([^\s#:][^:\r\n]*:[ \t]*)(-?\d+(?:\.\d+)?[eE][+-]\d+)([ \t]*\r?)$/gm,
     (match, prefix: string, numStr: string, suffix: string) => {
       const num = Number(numStr);
       return Number.isFinite(num) ? `${prefix}${formatGramAmount(num)}${suffix}` : match;

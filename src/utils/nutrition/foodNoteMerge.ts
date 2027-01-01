@@ -145,28 +145,38 @@ export function parseFrontmatterRecord(markdown: string): ParsedFrontmatterResul
 function getEquivalentKeys(incomingKey: string, propertyAliases?: PropertyAliasesMap): string[] {
   const candidates: string[] = [incomingKey];
   const lowerSet = new Set<string>([incomingKey.toLowerCase()]);
-  const add = (k: string) => {
+  const add = (k: string): boolean => {
     const low = k.toLowerCase();
     if (!lowerSet.has(low)) {
       lowerSet.add(low);
       candidates.push(k);
+      return true;
     }
+    return false;
   };
 
-  for (const group of BUILTIN_EQUIVALENCE_GROUPS) {
-    if (group.some((k) => lowerSet.has(k.toLowerCase()))) {
-      for (const k of group) add(k);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const group of BUILTIN_EQUIVALENCE_GROUPS) {
+      if (group.some((k) => lowerSet.has(k.toLowerCase()))) {
+        for (const k of group) {
+          if (add(k)) changed = true;
+        }
+      }
     }
-  }
 
-  if (propertyAliases) {
-    for (const [canonicalKey, aliases] of Object.entries(propertyAliases)) {
-      if (!Array.isArray(aliases)) continue;
-      const matchesCanonical = lowerSet.has(canonicalKey.toLowerCase());
-      const matchesAlias = aliases.some((a) => lowerSet.has(a.toLowerCase()));
-      if (matchesCanonical || matchesAlias) {
-        add(canonicalKey);
-        for (const a of aliases) add(a);
+    if (propertyAliases) {
+      for (const [canonicalKey, aliases] of Object.entries(propertyAliases)) {
+        if (!Array.isArray(aliases)) continue;
+        const matchesCanonical = lowerSet.has(canonicalKey.toLowerCase());
+        const matchesAlias = aliases.some((a) => lowerSet.has(a.toLowerCase()));
+        if (matchesCanonical || matchesAlias) {
+          if (add(canonicalKey)) changed = true;
+          for (const a of aliases) {
+            if (add(a)) changed = true;
+          }
+        }
       }
     }
   }
@@ -213,6 +223,35 @@ function resolveTargetKey(
 function areValuesEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!areValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (
+    a !== null &&
+    b !== null &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    !Array.isArray(a) &&
+    !Array.isArray(b) &&
+    !(a instanceof Date) &&
+    !(b instanceof Date)
+  ) {
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    const aKeys = Object.keys(aObj);
+    const bKeys = Object.keys(bObj);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+      if (!hasOwn(bObj, key) || !areValuesEqual(aObj[key], bObj[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
   return false;
 }
 
@@ -312,6 +351,11 @@ export function previewFoodMergeCounts(
     );
   }
   const incoming = parseFrontmatterRecord(incomingMarkdown);
+  if (incoming.parseError) {
+    throw new Error(
+      `Cannot merge: incoming note has invalid YAML frontmatter (${incoming.parseError})`
+    );
+  }
   const fillRes = mergeFrontmatterProperties(
     existing.props,
     incoming.props,
@@ -348,6 +392,11 @@ export async function mergeFoodNoteFile(
     );
   }
   const incoming = parseFrontmatterRecord(incomingMarkdown);
+  if (incoming.parseError) {
+    throw new Error(
+      `Cannot merge: incoming note has invalid YAML frontmatter (${incoming.parseError})`
+    );
+  }
 
   const { merged, writtenKeys, skippedKeys } = mergeFrontmatterProperties(
     existing.props,

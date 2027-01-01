@@ -9,7 +9,6 @@ import {
 } from '../core/api';
 import { UnifiedFoodResult } from '../core/search';
 import { OffFoodResult } from '../core/openFoodFacts';
-import { isPathInFolder } from '../utils/rename';
 import { hasFrontmatterProperty } from '../utils/nutrition/propertyAliases';
 import {
   buildFoodTemplateContext,
@@ -222,16 +221,19 @@ export class DataManager {
           const content = await this.readFileContent(file, true);
           if (!regex.test(content)) continue;
 
-          const newBlock =
-            '```macros\nid: ' +
-            id +
-            (newLines.length > 0 ? '\n' + newLines.join('\n') : '') +
-            '\n```';
-
           let replacedInProcess = false;
           await this.plugin.app.vault.process(file, (liveContent) => {
             const liveMatch = liveContent.match(regex);
             if (!liveMatch) return liveContent;
+            const eol = liveContent.includes('\r\n') ? '\r\n' : '\n';
+            const newBlock =
+              '```macros' +
+              eol +
+              'id: ' +
+              id +
+              (newLines.length > 0 ? eol + newLines.join(eol) : '') +
+              eol +
+              '```';
             replacedInProcess = true;
             return liveContent.replace(liveMatch[0], () => newBlock);
           });
@@ -518,14 +520,11 @@ export class DataManager {
         let sourceServingGrams: number | null = null;
         if (rawDescriptionForServing) {
           sourceServingGrams = parseFatSecretDescriptionGrams(rawDescriptionForServing);
-        }
-        if (sourceServingGrams === null) {
-          if (/^\d+(?:\.\d+)?$/.test(servingStr) || /^\d+(?:\.\d+)?\s*g$/i.test(servingStr)) {
-            const parsed = parseFloat(servingStr);
-            if (Number.isFinite(parsed) && parsed > 0) sourceServingGrams = parsed;
-          } else {
-            sourceServingGrams = parseFatSecretDescriptionGrams(`Per ${servingStr}`);
-          }
+        } else if (/^\d+(?:\.\d+)?$/.test(servingStr) || /^\d+(?:\.\d+)?\s*g$/i.test(servingStr)) {
+          const parsed = parseFloat(servingStr);
+          if (Number.isFinite(parsed) && parsed > 0) sourceServingGrams = parsed;
+        } else if (servingStr) {
+          sourceServingGrams = parseFatSecretDescriptionGrams(`Per ${servingStr}`);
         }
 
         if (sourceServingGrams !== null && sourceServingGrams > 0) {
@@ -834,16 +833,11 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
 
         let existingAbstract = this.plugin.app.vault.getAbstractFileByPath?.(filePath);
         if (!(existingAbstract instanceof TFile)) {
-          const targetLower = safeFileName.toLowerCase();
+          const targetPathLower = filePath.toLowerCase();
           existingAbstract =
             this.plugin.app.vault
               .getMarkdownFiles()
-              .find(
-                (f) =>
-                  isPathInFolder(f.path, folderPath) &&
-                  f.parent?.path === (folderPath === '/' ? '' : folderPath) &&
-                  f.basename.toLowerCase() === targetLower
-              ) ?? null;
+              .find((f) => normalizePath(f.path).toLowerCase() === targetPathLower) ?? null;
         }
         if (existingAbstract instanceof TFile) {
           const incomingMarkdown = shouldUseTemplater(this.plugin.settings)
@@ -948,15 +942,15 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
     try {
       const regex = /Per\s*(\d+(\.\d+)?)\s*(g|medium|large|slice|cup|tbsp|oz)/i;
       const match = description.match(regex);
-      return match ? `${match[1]}${match[3]}` : '100g';
+      return match ? `${match[1]}${match[3]}` : '';
     } catch (error) {
       console.error('Error extracting serving size:', error);
-      return '100g';
+      return '';
     }
   }
 
   /**
-   * Helper method to extract nutritional data (keep existing implementation)
+   * Helper method to extract nutritional data (supports comma-formatted numbers)
    */
   private extractNutritionalData(description: string): {
     calories: string;
@@ -965,15 +959,16 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
     protein: string;
   } {
     try {
-      const caloriesMatch = description.match(/Calories:\s*(\d+(\.\d+)?)kcal/i);
-      const fatMatch = description.match(/Fat:\s*(\d+(\.\d+)?)g/i);
-      const carbsMatch = description.match(/Carbs:\s*(\d+(\.\d+)?)g/i);
-      const proteinMatch = description.match(/Protein:\s*(\d+(\.\d+)?)g/i);
+      const stripCommas = (val: string) => val.replace(/,/g, '');
+      const caloriesMatch = description.match(/Calories:\s*([\d,]+(?:\.\d+)?)kcal/i);
+      const fatMatch = description.match(/Fat:\s*([\d,]+(?:\.\d+)?)g/i);
+      const carbsMatch = description.match(/Carbs:\s*([\d,]+(?:\.\d+)?)g/i);
+      const proteinMatch = description.match(/Protein:\s*([\d,]+(?:\.\d+)?)g/i);
       return {
-        calories: caloriesMatch ? caloriesMatch[1] : '',
-        fat: fatMatch ? fatMatch[1] : '',
-        carbs: carbsMatch ? carbsMatch[1] : '',
-        protein: proteinMatch ? proteinMatch[1] : '',
+        calories: caloriesMatch ? stripCommas(caloriesMatch[1]) : '',
+        fat: fatMatch ? stripCommas(fatMatch[1]) : '',
+        carbs: carbsMatch ? stripCommas(carbsMatch[1]) : '',
+        protein: proteinMatch ? stripCommas(proteinMatch[1]) : '',
       };
     } catch (error) {
       console.error('Error extracting nutritional data:', error);
@@ -1246,45 +1241,85 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
         seenPaths.add(activeFile.path);
       }
 
-      const remainingIds = new Set(pendingIds);
+      // Snapshot pending items per ID so concurrent pushes during async vault.process() are never lost
+      const pendingSnapshots = new Map<string, string[]>();
+      for (const id of pendingIds) {
+        const items = this.additionalMacros.get(id);
+        if (items && items.length > 0) {
+          pendingSnapshots.set(id, [...items]);
+        }
+      }
+
+      const remainingIds = new Set(pendingSnapshots.keys());
       const regex = /```[\t ]*macros\s+id:[\t ]*(\S+)[\t ]*\r?\n([\s\S]*?)```/gi;
 
       try {
         const updateFile = async (file: TFile): Promise<boolean> => {
-          const content = await this.readFileContent(file, true);
-          let newContent = content;
-          let updatedAny = false;
-          const updatedIdsInFile: string[] = [];
-
+          const previewContent = await this.readFileContent(file, true);
           regex.lastIndex = 0;
-          let match: RegExpExecArray | null;
-          while ((match = regex.exec(content)) !== null) {
-            const id = match[1];
-            const blockContent = match[2];
-
-            const additionalMacrosForId = this.additionalMacros.get(id);
-            if (additionalMacrosForId && additionalMacrosForId.length > 0) {
-              const existingStructure = this.parseExistingMacrosContent(blockContent);
-              const newItems = this.processNewInteractiveItems(additionalMacrosForId);
-              const mergedStructure = this.mergeIntoExistingStructure(existingStructure, newItems);
-              const updatedContent = this.generateMacrosBlockContent(mergedStructure);
-              const updatedBlock = '```macros\nid: ' + id + '\n' + updatedContent + '\n```';
-
-              newContent = newContent.replace(match[0], () => updatedBlock);
-              updatedAny = true;
-              updatedIdsInFile.push(id);
+          let hasTargetBlock = false;
+          let previewMatch: RegExpExecArray | null;
+          while ((previewMatch = regex.exec(previewContent)) !== null) {
+            if (remainingIds.has(previewMatch[1])) {
+              hasTargetBlock = true;
+              break;
             }
           }
+          if (!hasTargetBlock) return false;
+
+          let updatedAny = false;
+          const updatedIdsInFile: string[] = [];
+          let finalContent = '';
+
+          await this.plugin.app.vault.process(file, (liveContent) => {
+            const eol = liveContent.includes('\r\n') ? '\r\n' : '\n';
+            updatedAny = false;
+            updatedIdsInFile.length = 0;
+
+            const replaced = liveContent.replace(
+              regex,
+              (fullMatch: string, id: string, blockContent: string) => {
+                const snapshotForId = pendingSnapshots.get(id);
+                if (!snapshotForId || snapshotForId.length === 0 || !remainingIds.has(id)) {
+                  return fullMatch;
+                }
+                const existingStructure = this.parseExistingMacrosContent(blockContent);
+                const newItems = this.processNewInteractiveItems(snapshotForId);
+                const mergedStructure = this.mergeIntoExistingStructure(
+                  existingStructure,
+                  newItems
+                );
+                const updatedContent = this.generateMacrosBlockContent(mergedStructure, eol);
+                updatedAny = true;
+                updatedIdsInFile.push(id);
+                return (
+                  '```macros' +
+                  eol +
+                  'id: ' +
+                  id +
+                  (updatedContent.length > 0 ? eol + updatedContent : '') +
+                  eol +
+                  '```'
+                );
+              }
+            );
+
+            finalContent = replaced;
+            return updatedAny ? replaced : liveContent;
+          });
 
           if (updatedAny) {
-            await this.plugin.app.vault.modify(file, newContent);
-            // Clear pending items ONLY AFTER vault.modify() succeeds
+            // Remove ONLY the processed snapshot prefix so concurrently queued items survive
             for (const id of updatedIdsInFile) {
-              this.additionalMacros.set(id, []);
+              const snapshot = pendingSnapshots.get(id);
+              const liveQueue = this.additionalMacros.get(id);
+              if (snapshot && liveQueue) {
+                liveQueue.splice(0, snapshot.length);
+              }
               remainingIds.delete(id);
             }
             this.invalidateFileCache();
-            this.updateGlobalMacroTableFromContent(newContent);
+            this.updateGlobalMacroTableFromContent(finalContent);
           }
 
           return updatedAny;
@@ -1370,6 +1405,10 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
     let currentSectionKey: string | null = null;
 
     for (const line of lines) {
+      // Skip standalone comment lines without resetting active meal/group section context
+      if (line.startsWith('//') || line.startsWith('#')) {
+        continue;
+      }
       const lower = line.toLowerCase();
       if (lower.startsWith('meal:') || lower.startsWith('group:')) {
         const type: 'meal' | 'group' = lower.startsWith('group:') ? 'group' : 'meal';
@@ -1511,7 +1550,7 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
   /**
    * Generate macros block content from structured data
    */
-  private generateMacrosBlockContent(structure: MacrosStructure): string {
+  private generateMacrosBlockContent(structure: MacrosStructure, eol = '\n'): string {
     const lines: string[] = [];
 
     for (const section of structure.sections.values()) {
@@ -1525,7 +1564,7 @@ ${additionalMetadata.ingredients.map((item) => `- ${item}`).join('\n')}`;
       lines.push(this.formatStructuredFoodLine(item));
     }
 
-    return lines.join('\n');
+    return lines.join(eol);
   }
 
   /**

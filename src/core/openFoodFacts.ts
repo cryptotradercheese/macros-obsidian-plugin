@@ -247,12 +247,13 @@ function extractOffMicronutrients(
     const value = parseOffNumber(nutriments[`${base}_100g`]);
     if (value === undefined) continue;
 
-    // For alcohol, OFF often stores % vol rather than grams; only accept explicit mass units.
+    // For alcohol, OFF defaults to % vol when alcohol_unit is omitted; only accept explicit mass units.
+    // All mass-based OFF *_100g fields are already normalized to grams by OFF.
     if (base === 'alcohol') {
       const alcoholUnit = String(nutriments['alcohol_unit'] ?? '')
         .trim()
         .toLowerCase();
-      if (alcoholUnit && !['g', 'mg', 'µg', 'μg', 'ug', 'mcg'].includes(alcoholUnit)) {
+      if (!['g', 'mg', 'µg', 'μg', 'ug', 'mcg'].includes(alcoholUnit)) {
         continue;
       }
     }
@@ -260,11 +261,7 @@ function extractOffMicronutrients(
     // Don't let a fallback source overwrite a positive primary value; allow fallback if existing is 0 and candidate > 0.
     if (result[key] != null && (result[key] > 0 || value === 0)) continue;
 
-    const unitOverride =
-      base === 'alcohol' && typeof nutriments['alcohol_unit'] === 'string'
-        ? nutriments['alcohol_unit'].trim() || 'g'
-        : 'g';
-    const converted = toGramsMicronutrient(key, value, unitOverride);
+    const converted = toGramsMicronutrient(key, value, 'g');
     if (converted == null) continue;
 
     result[key] = converted;
@@ -459,27 +456,19 @@ function processOffProduct(
       return null;
     }
 
-    // Get nutrition data (always per 100g in OFF); fall back to energy-kj_100g / energy_100g (kJ).
+    // Get nutrition data (always per 100g in OFF); energy_100g in OFF is always stored in kJ
+    // (energy_unit only describes display energy_value, not energy_100g).
     // Preserve undefined when a field is absent rather than defaulting to 0.
     const nutriments = product.nutriments || {};
     const rawKcal = parseOffNumber(nutriments['energy-kcal_100g']);
     const rawEnergyKj = parseOffNumber(nutriments['energy-kj_100g']);
-    const energyUnit = String(nutriments['energy_unit'] ?? '')
-      .trim()
-      .toLowerCase();
-    const rawEnergyFallback =
-      rawEnergyKj === undefined && (energyUnit === '' || energyUnit === 'kj')
-        ? parseOffNumber(nutriments['energy_100g'])
-        : undefined;
-    const kj = rawEnergyKj ?? rawEnergyFallback;
+    const kj = rawEnergyKj ?? parseOffNumber(nutriments['energy_100g']);
     const calories =
       rawKcal !== undefined
         ? rawKcal
         : kj !== undefined
           ? Math.round((kj / 4.184) * 10) / 10
-          : energyUnit === 'kcal'
-            ? parseOffNumber(nutriments['energy_100g'])
-            : undefined;
+          : undefined;
     const protein = parseOffNumber(nutriments['proteins_100g']);
     const fat = parseOffNumber(nutriments['fat_100g']);
     const carbs = parseOffNumber(nutriments['carbohydrates_100g']);

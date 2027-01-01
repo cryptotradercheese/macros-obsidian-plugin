@@ -29,35 +29,35 @@ export class ContextMenuManager {
   }
 
   /**
-   * Hide all active tooltips before showing context menu
+   * Hide all active tooltips in the target document before showing context menu
    */
-  private hideActiveTooltips(): void {
-    const activeTooltips = activeDocument.querySelectorAll('.macro-tooltip');
+  private hideActiveTooltips(doc: Document = activeDocument): void {
+    const activeTooltips = doc.querySelectorAll('.macro-tooltip');
     activeTooltips.forEach((tooltip) => {
       (tooltip as HTMLElement).addClass('macros-u-hidden');
     });
 
-    activeDocument.body.classList.add('context-menu-open');
+    doc.body?.classList.add('context-menu-open');
   }
 
   /**
-   * Re-enable tooltips after context menu closes
+   * Re-enable tooltips in the target document after context menu closes
    */
-  private restoreTooltips(): void {
-    activeDocument.body.classList.remove('context-menu-open');
+  private restoreTooltips(doc: Document = activeDocument): void {
+    doc.body?.classList.remove('context-menu-open');
 
-    const hiddenTooltips = activeDocument.querySelectorAll('.macro-tooltip');
+    const hiddenTooltips = doc.querySelectorAll('.macro-tooltip');
     hiddenTooltips.forEach((tooltip) => {
       (tooltip as HTMLElement).removeClass('macros-u-hidden');
     });
   }
 
   /**
-   * Apply plugin-specific styling to the menu element
+   * Apply plugin-specific styling to the menu element in the target document
    */
-  private applyMenuStyling(): void {
-    window.setTimeout(() => {
-      const menuElement = activeDocument.querySelector('.menu');
+  private applyMenuStyling(doc: Document): number {
+    return window.setTimeout(() => {
+      const menuElement = doc.querySelector('.menu');
       if (menuElement) {
         menuElement.setAttribute('data-macros-plugin', 'true');
       }
@@ -149,64 +149,33 @@ export class ContextMenuManager {
   }
 
   /**
-   * Display a context menu clamped to the active window's viewport and restore tooltips cleanly on hide.
+   * Display a context menu clamped to the event window's viewport (popout-safe)
+   * and restore tooltips cleanly via Obsidian's native `menu.onHide()`.
    */
   private showAndTrackMenu(menu: Menu, event: MouseEvent, estimatedHeight: number): void {
     const view = event.view || activeWindow || window;
+    const doc = view.document || activeDocument;
     const menuX = Math.max(0, Math.min(event.clientX, view.innerWidth - 200));
     const menuY = Math.max(0, Math.min(event.clientY, view.innerHeight - estimatedHeight));
 
-    const adjustedEvent = new MouseEvent('contextmenu', {
-      clientX: menuX,
-      clientY: menuY,
-      bubbles: true,
-      cancelable: true,
-    });
-
-    menu.showAtMouseEvent(adjustedEvent);
-    this.applyMenuStyling();
+    this.hideActiveTooltips(doc);
 
     let cleanedUp = false;
-    let checkTimer: number | null = null;
-    const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        mutation.removedNodes.forEach((node) => {
-          if (
-            node.instanceOf(HTMLElement) &&
-            node.classList.contains('menu') &&
-            node.getAttribute('data-macros-plugin') === 'true'
-          ) {
-            cleanup();
-          }
-        });
-      }
-    });
+    let stylingTimer: number | null = null;
 
     const cleanup = () => {
       if (cleanedUp) return;
       cleanedUp = true;
-      observer.disconnect();
-      if (checkTimer !== null) {
-        window.clearTimeout(checkTimer);
-        checkTimer = null;
+      if (stylingTimer !== null) {
+        window.clearTimeout(stylingTimer);
+        stylingTimer = null;
       }
-      this.restoreTooltips();
+      this.restoreTooltips(doc);
     };
 
-    const originalHide = menu.hide.bind(menu) as () => void;
-    (menu as unknown as { hide: () => void }).hide = () => {
-      cleanup();
-      originalHide();
-    };
-
-    observer.observe(activeDocument.body, { childList: true, subtree: true });
-
-    checkTimer = window.setTimeout(() => {
-      checkTimer = null;
-      if (!activeDocument.querySelector('.menu[data-macros-plugin="true"]')) {
-        cleanup();
-      }
-    }, 150);
+    menu.onHide(cleanup);
+    menu.showAtPosition({ x: menuX, y: menuY }, doc);
+    stylingTimer = this.applyMenuStyling(doc);
   }
 
   /**
@@ -219,8 +188,6 @@ export class ContextMenuManager {
   ): void {
     event.preventDefault();
     event.stopPropagation();
-
-    this.hideActiveTooltips();
 
     const menu = new Menu();
     const hasComment = target.currentComment.length > 0;
@@ -300,8 +267,6 @@ export class ContextMenuManager {
   ): void {
     event.preventDefault();
     event.stopPropagation();
-
-    this.hideActiveTooltips();
 
     const menu = new Menu();
     const hasComment = target.currentComment.length > 0;
@@ -417,8 +382,6 @@ export class ContextMenuManager {
   ): void {
     event.preventDefault();
     event.stopPropagation();
-
-    this.hideActiveTooltips();
 
     const menu = new Menu();
     const hasComment = target.currentComment.length > 0;

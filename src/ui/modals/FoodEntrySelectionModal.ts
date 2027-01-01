@@ -26,6 +26,7 @@ export class FoodEntrySelectionModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('food-entry-selection-modal');
 
@@ -145,16 +146,19 @@ export class FoodEntrySelectionModal extends Modal {
     }
 
     // FatSecret (requires credentials)
-    const hasFatSecret =
+    const hasFatSecret = Boolean(
       this.plugin.settings.fatSecretEnabled &&
-      this.plugin.settings.fatSecretApiKey &&
-      this.plugin.settings.fatSecretApiSecret;
+        this.plugin.settings.fatSecretApiKey?.trim() &&
+        this.plugin.settings.fatSecretApiSecret?.trim()
+    );
     if (hasFatSecret) {
       sources.push({ name: 'FatSecret', enabled: true });
     }
 
     // USDA (requires API key)
-    const hasUsda = this.plugin.settings.usdaEnabled && this.plugin.settings.usdaApiKey;
+    const hasUsda = Boolean(
+      this.plugin.settings.usdaEnabled && this.plugin.settings.usdaApiKey?.trim()
+    );
     if (hasUsda) {
       sources.push({ name: 'USDA', enabled: true });
     }

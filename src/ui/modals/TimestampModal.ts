@@ -32,6 +32,7 @@ export class TimestampModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('timestamp-modal');
 

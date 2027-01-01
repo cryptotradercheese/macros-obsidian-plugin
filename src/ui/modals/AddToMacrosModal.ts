@@ -72,12 +72,15 @@ export class AddToMacrosModal extends Modal {
   }
 
   async onOpen() {
+    this.isClosed = false;
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('enhanced-add-to-macros-modal');
 
     try {
       // Load and prepare data
       await this.loadData();
+      if (this.isClosed) return;
 
       // Create the interface
       this.createHeader();
@@ -483,14 +486,18 @@ export class AddToMacrosModal extends Modal {
     this.groupContainer.classList.toggle('active', activeTab === 'group');
 
     // Handle search input focus and filtering
-    window.setTimeout(() => {
-      if (this.searchInput) {
-        if (activeTab === 'group') {
-          // For group tab, focus on group name input instead
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+    }
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (this.isClosed) return;
+      if (activeTab === 'group') {
+        if (this.groupNameInput?.isConnected) {
           this.groupNameInput.focus();
-        } else {
-          this.searchInput.focus();
         }
+      } else if (this.searchInput?.isConnected) {
+        this.searchInput.focus();
       }
     }, 50);
 
@@ -546,10 +553,17 @@ export class AddToMacrosModal extends Modal {
       e.preventDefault();
       this.switchTab(tabKey);
 
-      window.setTimeout(() => {
+      if (this.focusTimer !== null) {
+        window.clearTimeout(this.focusTimer);
+      }
+      this.focusTimer = window.setTimeout(() => {
+        this.focusTimer = null;
+        if (this.isClosed) return;
         if (tabKey === 'group') {
-          this.groupNameInput.focus();
-        } else {
+          if (this.groupNameInput?.isConnected) {
+            this.groupNameInput.focus();
+          }
+        } else if (this.searchInput?.isConnected) {
           this.searchInput.focus();
         }
       }, 100);

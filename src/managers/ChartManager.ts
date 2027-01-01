@@ -87,6 +87,17 @@ export class ChartManager {
       this.activeVisDisposers.delete(prevDisposer);
       this.containerVisDisposers.delete(el);
     }
+    const prevListener = this.containerListeners.get(el);
+    if (prevListener) {
+      prevListener.el.removeEventListener('click', prevListener.handler);
+      this.activeListeners.delete(prevListener);
+      this.containerListeners.delete(el);
+    }
+    const prevChartId = this.containerChartIds.get(el);
+    if (prevChartId) {
+      this.chartLoader.destroyChart(prevChartId);
+      this.containerChartIds.delete(el);
+    }
 
     const isStale = () => this.containerRenderGen.get(el) !== renderGen || !el.isConnected;
 

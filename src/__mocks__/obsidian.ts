@@ -155,3 +155,13 @@ export class EditorSuggest {}
 export class Menu {}
 export class FuzzySuggestModal extends Modal {}
 export function setIcon(): void {}
+
+export function debounce<T extends (...args: unknown[]) => unknown>(
+  cb: T,
+  _timeout = 0,
+  _resetTimer = false
+): T & { cancel: () => void } {
+  const fn = ((...args: Parameters<T>) => cb(...args)) as T & { cancel: () => void };
+  fn.cancel = () => {};
+  return fn;
+}

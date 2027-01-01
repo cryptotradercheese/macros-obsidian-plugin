@@ -3,7 +3,6 @@ import MacrosPlugin from '../../main';
 import { convertEnergyUnit } from '../../utils/energyUtils';
 import { openCreatedFoodNote } from '../../utils/file';
 import { sanitizeFoodFileName } from '../../utils/parsing/index';
-import { isPathInFolder } from '../../utils/rename';
 import { t } from '../../lang/I18nManager';
 import {
   MICRONUTRIENTS,
@@ -74,6 +73,7 @@ export class ManualFoodEntryModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('manual-food-entry-modal');
 
@@ -724,15 +724,10 @@ export class ManualFoodEntryModal extends Modal {
         if (found instanceof TFile) {
           existingFile = found;
         } else {
-          const targetLower = safeFileName.toLowerCase();
+          const targetPathLower = filePath.toLowerCase();
           const ciFound = this.plugin.app.vault
             .getMarkdownFiles()
-            .find(
-              (f) =>
-                isPathInFolder(f.path, folderPath) &&
-                f.parent?.path === (folderPath === '/' ? '' : folderPath) &&
-                f.basename.toLowerCase() === targetLower
-            );
+            .find((f) => normalizePath(f.path).toLowerCase() === targetPathLower);
           if (ciFound) {
             existingFile = ciFound;
           }

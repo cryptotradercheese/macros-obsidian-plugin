@@ -38,6 +38,7 @@ export class FoodConflictModal extends Modal {
   }
 
   onOpen(): void {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('macros-food-conflict-modal');
 

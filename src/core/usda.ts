@@ -494,7 +494,8 @@ function processFoodItem(food: UsdaFood): UsdaFoodResult | null {
  * `foodNutrients` per 100g (or 100ml) across all dataTypes, including Branded.
  */
 function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | undefined {
-  if (!Array.isArray(food.foodNutrients) || food.foodNutrients.length === 0) {
+  const hasFoodNutrients = Array.isArray(food.foodNutrients) && food.foodNutrients.length > 0;
+  if (!hasFoodNutrients && !food.labelNutrients) {
     return undefined;
   }
 
@@ -503,47 +504,51 @@ function extractUsdaMicronutrients(food: UsdaFood): Record<string, number> | und
   // (e.g. Folate DFE) can override a less specific one (Folate total).
   const sourceNumber: Record<string, string> = {};
 
-  for (const nutrient of food.foodNutrients) {
-    const num = String(nutrient.nutrientNumber);
-    const key = USDA_NUTRIENT_NUMBER_TO_KEY[num];
-    if (!key) continue;
-    if (nutrient.value == null || !Number.isFinite(nutrient.value)) continue;
-
-    // Convert value to grams (`g`). Special case: Vitamin D IU (#324) has an
-    // exact universal conversion (1 IU = 0.025 µg = 2.5e-8 g).
-    let converted: number | null;
-    if (num === '324' && (nutrient.unitName || '').trim().toLowerCase() === 'iu') {
-      converted = cleanGramAmount(nutrient.value * 0.025 * 1e-6);
-    } else {
-      converted = toGramsMicronutrient(key, nutrient.value, nutrient.unitName || '');
-    }
-    if (converted == null) continue;
-
-    // Respect ordered priority when multiple USDA nutrient numbers map to one key.
-    // A higher-priority source wins; if existing is 0 and candidate is > 0, allow fallback.
-    if (result[key] != null) {
-      const priority = USDA_KEY_PRIORITY[key];
-      if (priority) {
-        const curIdx = priority.indexOf(sourceNumber[key]);
-        const newIdx = priority.indexOf(num);
-        const curRank = curIdx === -1 ? Number.MAX_SAFE_INTEGER : curIdx;
-        const newRank = newIdx === -1 ? Number.MAX_SAFE_INTEGER : newIdx;
-        if (newRank > curRank && (result[key] > 0 || converted === 0)) {
-          continue;
-        }
-        if (newRank === curRank) {
-          continue;
-        }
-        if (newRank < curRank && converted === 0 && result[key] > 0) {
-          continue;
-        }
-      } else {
+  if (hasFoodNutrients) {
+    for (const nutrient of food.foodNutrients) {
+      const num = String(nutrient.nutrientNumber);
+      const key = USDA_NUTRIENT_NUMBER_TO_KEY[num];
+      if (!key) continue;
+      if (nutrient.value == null || !Number.isFinite(nutrient.value) || nutrient.value < 0) {
         continue;
       }
-    }
 
-    result[key] = converted;
-    sourceNumber[key] = num;
+      // Convert value to grams (`g`). Special case: Vitamin D IU (#324) has an
+      // exact universal conversion (1 IU = 0.025 µg = 2.5e-8 g).
+      let converted: number | null;
+      if (num === '324' && (nutrient.unitName || '').trim().toLowerCase() === 'iu') {
+        converted = cleanGramAmount(nutrient.value * 0.025 * 1e-6);
+      } else {
+        converted = toGramsMicronutrient(key, nutrient.value, nutrient.unitName || '');
+      }
+      if (converted == null) continue;
+
+      // Respect ordered priority when multiple USDA nutrient numbers map to one key.
+      // A higher-priority source wins; if existing is 0 and candidate is > 0, allow fallback.
+      if (result[key] != null) {
+        const priority = USDA_KEY_PRIORITY[key];
+        if (priority) {
+          const curIdx = priority.indexOf(sourceNumber[key]);
+          const newIdx = priority.indexOf(num);
+          const curRank = curIdx === -1 ? Number.MAX_SAFE_INTEGER : curIdx;
+          const newRank = newIdx === -1 ? Number.MAX_SAFE_INTEGER : newIdx;
+          if (newRank > curRank && (result[key] > 0 || converted === 0)) {
+            continue;
+          }
+          if (newRank === curRank) {
+            continue;
+          }
+          if (newRank < curRank && converted === 0 && result[key] > 0) {
+            continue;
+          }
+        } else {
+          continue;
+        }
+      }
+
+      result[key] = converted;
+      sourceNumber[key] = num;
+    }
   }
 
   // Fill any missing micronutrients from per-serving labelNutrients if gram serving is known
@@ -618,7 +623,9 @@ function extractUsdaMacros(food: UsdaFood): ExtractedUsdaMacros {
     let carbs2052: number | undefined;
 
     for (const nutrient of food.foodNutrients) {
-      if (nutrient.value == null || !Number.isFinite(nutrient.value)) continue;
+      if (nutrient.value == null || !Number.isFinite(nutrient.value) || nutrient.value < 0) {
+        continue;
+      }
       const unitLower = (nutrient.unitName || '').toLowerCase();
       switch (String(nutrient.nutrientNumber)) {
         case '208': // Energy (kcal)
@@ -693,7 +700,9 @@ function extractUsdaMacros(food: UsdaFood): ExtractedUsdaMacros {
         entry: { value: number } | undefined,
         decimals: number
       ): number | undefined => {
-        if (!entry || entry.value == null || !Number.isFinite(entry.value)) return undefined;
+        if (!entry || entry.value == null || !Number.isFinite(entry.value) || entry.value < 0) {
+          return undefined;
+        }
         if (servingGrams === 100) return entry.value;
         const factor = Math.pow(10, decimals);
         return Math.round(entry.value * scaleFactor * factor) / factor;

@@ -178,3 +178,25 @@ Full 36-food 3-way table and findings logged in `/home/noname/Documents/macros-u
   - USDA Branded `2511625` (Default & Templater): 1-item YAML list (`- "CORN FLOUR, SUGAR, ..."`).
   - Open Food Facts `3017620422003` (Templater): 7-item YAML list (`sugar`, `palm oil`, `HAZELNUTS`, `skimmed MILK powder`, `low-fat cocoa`, `lecithins`, `vanillin`).
   - USDA Foundation `1750340` (Templater): empty `ingredients:`.
+
+---
+
+## 10. Post-Fix Review Remediation & Round-2 Independent Verification (`2027-01-01`)
+
+- **TypeScript (`npm run typecheck`):** **0 errors**
+- **ESLint (`npm run lint`):** **0 errors** (60 pre-existing upstream sentence-case/deprecation warnings, 0 new warnings)
+- **Jest Unit Suite (`npm test`):** **6/6 suites, 86/86 tests passed** (added regression tests for OFF `energy_100g` kJ & `alcohol_unit`, USDA empty-`foodNutrients` `labelNutrients` fallback & negative-value rejection, UPC-E/GTIN-14 barcode expansion, `"off"` word-boundary dedupe, Russian canonical `getCurrentEnergyUnitString()` & invalid date header, Templater shared `ingredients` reference & CRLF scientific notation, `foodNoteMerge` array deep equality / invalid incoming YAML / transitive aliases, pediatric `caffeine` fallback, `DataManager` non-mass FatSecret serving clearing / comment preservation / CRLF preservation / concurrent queue push, `*` bullet aggregation, identical duplicate meal editing/deletion, and meal deletion with interleaved comments).
+- **Production Build & Vault Install:**
+  - `main.js` SHA-256: `3c3e7e3f4f95bb7067cc0b8faab9dec2dc0733d4c4c7f54cffaae2595fb7e728` (verified identical in `/home/noname/Documents/Obsidian Vault/.obsidian/plugins/macros/main.js`).
+- **Live Obsidian 1.16.2 CDP E2E Verification (`e2e_round2_verify.cjs`):** **9/9 passed, 0 failed, 0 uncaught page errors:**
+  1. Plugin cleanly disabled & reloaded with new build.
+  2. `macros` block rendered single macros table + inline micronutrients table from `*` bullets + `//` and `#` comments (`400 kcal`, `160 mg` caffeine).
+  3. `macrospc` block rendered live pie chart `<canvas>`.
+  4. `macroscalc` block rendered single dashboard (zero duplicate DOM) with `400 kcal`.
+  5. Russian locale + `energyUnit: 'kJ'` converted `400 kcal → 1673.6 кДж` cleanly in `macroscalc` with 1 dashboard after live refresh.
+  6. `LiveFoodSearchModal` opened cleanly; clearing search input prevented selecting invisible stale results via `ArrowDown` + `Enter`.
+  7. Settings tab mounted and closed cleanly (debounced savers cleaned up).
+  8. Zero uncaught page errors across the entire run.
+- **Independent Round-2 Verification Review (all Gemini):**
+  - Chunks 1–3 (`23/23` findings): **`VERDICT: CLEAN (0 issues found)`**.
+  - Chunks 4–5 (`16/16` findings, after fixing 2 subtle Chunk-5 edge cases caught on first pass): **`VERDICT: CLEAN (0 issues found)`**.

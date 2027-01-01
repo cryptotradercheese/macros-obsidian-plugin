@@ -325,14 +325,9 @@ export async function searchOpenFoodFactsById(
       return [offResultToUnified(direct)];
     }
 
-    // Try UPC-A <-> EAN-13 leading-zero variants (including US/Canada 12-digit UPC-A starting with 0)
-    const variants: string[] = [];
-    if (id.length === 12) variants.push(`0${id}`);
-    if (id.length === 13 && id.startsWith('0')) variants.push(id.slice(1));
-    if (id.length === 14 && id.startsWith('0')) {
-      variants.push(id.slice(1));
-      if (id.startsWith('00')) variants.push(id.slice(2));
-    }
+    // Try UPC-E -> UPC-A <-> EAN-13 <-> GTIN-14 variants
+    const { generateBarcodeAlternatives } = await import('./barcodeSearch');
+    const variants = generateBarcodeAlternatives(id);
     for (const variant of variants) {
       const alt = await getOffProductDetails(app, variant, userLocale);
       if (alt) {
@@ -419,6 +414,19 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
     return [];
   }
 
+  // Shared priority helper used for both deduplication and sorting
+  const getResultPriority = (r: UnifiedFoodResult): number => {
+    if (r.source === 'usda' && r.isFoundation) return 8;
+    if (r.source === 'usda' && r.isSrLegacy) return 7;
+    if (r.source === 'usda' && r.isSurvey) return 6;
+    if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 5;
+    if (r.source === 'fatsecret') return 4;
+    if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 3;
+    if (r.source === 'usda' && r.isBranded) return 2;
+    if (r.source === 'usda' && r.isExperimental) return 1;
+    return 0;
+  };
+
   // Group by normalized name for deduplication
   const resultMap = new Map<string, UnifiedFoodResult>();
 
@@ -426,22 +434,8 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
     const normalizedKey = normalizeNameForDedupe(result.name, result.brandName);
 
     // If we already have a result with this normalized name, prefer based on enhanced priority
-    if (resultMap.has(normalizedKey)) {
-      const existing = resultMap.get(normalizedKey);
-
-      // Enhanced priority order including Open Food Facts
-      const getResultPriority = (r: UnifiedFoodResult): number => {
-        if (r.source === 'usda' && r.isFoundation) return 7; // Highest priority
-        if (r.source === 'usda' && r.isSrLegacy) return 6;
-        if (r.source === 'usda' && r.isSurvey) return 5;
-        if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 4;
-        if (r.source === 'fatsecret') return 3;
-        if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 2;
-        if (r.source === 'usda' && r.isBranded) return 1;
-        if (r.source === 'openfoodfacts' && r.dataQuality === 'low') return 0;
-        return 0;
-      };
-
+    const existing = resultMap.get(normalizedKey);
+    if (existing) {
       if (getResultPriority(result) > getResultPriority(existing)) {
         resultMap.set(normalizedKey, result);
       }
@@ -455,20 +449,8 @@ export function mergeAndDedupeResults(...results: UnifiedFoodResult[][]): Unifie
   const originalOrder = new Map<UnifiedFoodResult, number>();
   deduped.forEach((r, idx) => originalOrder.set(r, idx));
 
-  const getPriority = (r: UnifiedFoodResult): number => {
-    if (r.source === 'usda' && r.isFoundation) return 8;
-    if (r.source === 'usda' && r.isSrLegacy) return 7;
-    if (r.source === 'usda' && r.isSurvey) return 6;
-    if (r.source === 'openfoodfacts' && r.dataQuality === 'high') return 5;
-    if (r.source === 'fatsecret') return 4;
-    if (r.source === 'openfoodfacts' && r.dataQuality === 'medium') return 3;
-    if (r.source === 'usda' && r.isBranded) return 2;
-    if (r.source === 'usda' && r.isExperimental) return 1;
-    return 0;
-  };
-
   return deduped.sort((a, b) => {
-    const priorityDiff = getPriority(b) - getPriority(a);
+    const priorityDiff = getResultPriority(b) - getResultPriority(a);
     if (priorityDiff !== 0) return priorityDiff;
 
     if (a.source === 'openfoodfacts' && b.source === 'openfoodfacts') {
@@ -498,12 +480,15 @@ function normalizeNameForDedupe(name: string, brand?: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Remove corporate / source-specific descriptors only (NEVER strip raw/cooked/dried/etc.)
-  normalized = normalized
+  // Remove corporate / source-specific descriptors only (NEVER strip raw/cooked/dried/etc. or words like "off")
+  const stripped = normalized
     .replace(/\s+(brand|foods?|products?|company|inc|llc|corp)$/i, '')
-    .replace(/\s+(foundation|branded|sr\s*legacy|usda|fdc|open\s*food\s*facts|off)\s*/gi, ' ')
+    .replace(/\b(foundation|branded|sr\s*legacy|usda|fdc|open\s*food\s*facts)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (stripped) {
+    normalized = stripped;
+  }
 
   // If we have a brand, include it in the key to avoid over-deduplication
   if (brand) {

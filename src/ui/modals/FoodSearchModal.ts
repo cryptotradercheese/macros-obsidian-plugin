@@ -13,6 +13,7 @@ export class FoodSearchModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.createEl('h2', { text: t('food.search.title'), cls: 'mod-header' });
     const inputEl = contentEl.createEl('input', { type: 'text' });

@@ -91,8 +91,15 @@ export interface ParsedMacroFoodLine {
 }
 
 /**
+ * Returns true if a trimmed macros block line is a Markdown bullet item (`-` or `*`).
+ */
+export function isBulletLine(trimmedLine: string): boolean {
+  return trimmedLine.startsWith('-') || trimmedLine.startsWith('*');
+}
+
+/**
  * Parse a food item line from a macros code block, safely handling
- * optional leading bullet (`- `), comments (`// ...`), timestamps (`@HH:MM`),
+ * optional leading bullet (`- ` or `* `), comments (`// ...`), timestamps (`@HH:MM`),
  * and optional quantity (`:150g` or `:150`).
  *
  * Strips comments and timestamps BEFORE checking for `:` so lines like
@@ -100,7 +107,7 @@ export interface ParsedMacroFoodLine {
  */
 export function parseMacroFoodLine(rawLine: string): ParsedMacroFoodLine {
   let working = rawLine.trim();
-  if (working.startsWith('-')) {
+  if (isBulletLine(working)) {
     working = working.substring(1).trim();
   }
 

@@ -39,6 +39,9 @@ export async function initializePlugin(plugin: MacrosPlugin): Promise<void> {
  * This centralizes cleanup logic outside of the main plugin class.
  */
 export function shutdownPlugin(plugin: MacrosPlugin): void {
+  // Cancel any pending debounced settings savers before tearing down managers
+  plugin.nutritionalSettingTab?.cleanupOnUnload();
+
   // Clean up rename watcher
   plugin.renameWatcher?.cleanup();
 

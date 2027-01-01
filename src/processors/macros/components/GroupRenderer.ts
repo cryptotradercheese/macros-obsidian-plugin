@@ -162,17 +162,22 @@ export class GroupRenderer {
         throw new Error(`Group "${group.name}" not found`);
       }
 
-      // Remove the group line
-      updatedLines.splice(groupLineIndex, 1);
-
-      // Remove all bullet points (- or *) that follow the group line
-      while (
-        groupLineIndex < updatedLines.length &&
-        (updatedLines[groupLineIndex].trim().startsWith('-') ||
-          updatedLines[groupLineIndex].trim().startsWith('*'))
-      ) {
-        updatedLines.splice(groupLineIndex, 1);
+      // Remove the group line, all its bullet points (- or *), and any comments interleaved
+      // between bullets without eating trailing comments that belong to a following section.
+      let j = groupLineIndex + 1;
+      let sectionEnd = groupLineIndex + 1;
+      while (j < updatedLines.length) {
+        const trimmed = updatedLines[j].trim();
+        if (trimmed.startsWith('-') || trimmed.startsWith('*')) {
+          j++;
+          sectionEnd = j;
+        } else if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
+          j++;
+        } else {
+          break;
+        }
       }
+      updatedLines.splice(groupLineIndex, sectionEnd - groupLineIndex);
 
       // Update the macros block
       const success = await this.plugin.dataManager.updateMacrosBlock(macrosId, updatedLines);

@@ -224,7 +224,8 @@ export class RowRenderer {
     row: MacroRow,
     macrosId: string,
     isMealItem = false,
-    containerName = ''
+    containerName = '',
+    sectionHeaderLine = ''
   ): void {
     const contextMenuHandler = (e: Event) => {
       const mouseEvent = e as MouseEvent;
@@ -262,9 +263,9 @@ export class RowRenderer {
           // Refresh the table after comment update
           await this.plugin.forceCompleteReload();
         },
-        // Add remove callback with exact macrosId
+        // Add remove callback with exact macrosId and section header line
         async () => {
-          await this.handleRemoveItem(row, isMealItem, containerName, macrosId);
+          await this.handleRemoveItem(row, isMealItem, containerName, macrosId, sectionHeaderLine);
         },
         isMealItem,
         containerName
@@ -387,12 +388,19 @@ export class RowRenderer {
     row: MacroRow,
     isMealItem: boolean,
     containerName: string,
-    macrosId?: string
+    macrosId?: string,
+    sectionHeaderLine?: string
   ): Promise<void> {
     try {
       if (isMealItem) {
         const foodQuery = this.extractFoodName(row.macroLine) || row.name;
-        await this.onRemoveMealItem(containerName, foodQuery, row.macroLine, macrosId);
+        await this.onRemoveMealItem(
+          containerName,
+          foodQuery,
+          row.macroLine,
+          macrosId,
+          sectionHeaderLine
+        );
       } else {
         await this.onRemove(row.macroLine);
       }
@@ -535,7 +543,8 @@ export class RowRenderer {
     containerName: string,
     foodName: string,
     macroLine: string,
-    explicitMacrosId?: string
+    explicitMacrosId?: string,
+    sectionHeaderLine?: string
   ): Promise<void> {
     if (!this.plugin.dataManager.getActiveFile()) {
       new Notice(t('errors.noActiveFile'));
@@ -565,6 +574,7 @@ export class RowRenderer {
         while ((match = regex.exec(content)) !== null) {
           const blockContent = match[2];
           if (
+            (sectionHeaderLine && blockContent.includes(sectionHeaderLine)) ||
             blockContent.includes(`meal:${cleanContainerName}`) ||
             blockContent.includes(`meal: ${cleanContainerName}`) ||
             blockContent.includes(`group:${cleanContainerName}`) ||
@@ -579,10 +589,22 @@ export class RowRenderer {
           throw new Error(t('errors.macrosBlockNotFound', { mealName: cleanContainerName }));
         }
 
-        await this.removeMealItemFromBlock(foundId, cleanContainerName, foodName, macroLine);
+        await this.removeMealItemFromBlock(
+          foundId,
+          cleanContainerName,
+          foodName,
+          macroLine,
+          sectionHeaderLine
+        );
       } else {
         const cleanContainerName = this.extractCleanName(containerName);
-        await this.removeMealItemFromBlock(macrosId, cleanContainerName, foodName, macroLine);
+        await this.removeMealItemFromBlock(
+          macrosId,
+          cleanContainerName,
+          foodName,
+          macroLine,
+          sectionHeaderLine
+        );
       }
 
       await this.plugin.forceCompleteReload();
@@ -593,13 +615,14 @@ export class RowRenderer {
   }
 
   /**
-   * Remove a specific food item from a meal/group in the macros block with clean names
+   * Remove a specific food item from a meal/group in the macros block with exact header/item matching
    */
   private async removeMealItemFromBlock(
     macrosId: string,
     containerName: string,
     foodName: string,
-    exactMacroLine?: string
+    exactMacroLine?: string,
+    exactSectionHeader?: string
   ): Promise<void> {
     const context = await this.plugin.dataManager.getDocumentContext(macrosId);
 
@@ -607,23 +630,39 @@ export class RowRenderer {
       throw new Error(t('errors.noMacrosData'));
     }
 
-    const containerLineIndex = context.allLines.findIndex((line) => {
-      const trimmedLine = line.trim();
-      const lowerLine = trimmedLine.toLowerCase();
-      if (!lowerLine.startsWith('meal:') && !lowerLine.startsWith('group:')) {
-        return false;
-      }
+    // Collect ALL matching section header indices (exact header line first, then cleaned name)
+    // so identical duplicate headers (e.g. two `meal: Snack` blocks) are all searched.
+    const candidateSectionIndices: number[] = [];
+    const normalizedExactHeader = (exactSectionHeader || '').trim().toLowerCase();
+    if (normalizedExactHeader) {
+      context.allLines.forEach((line, idx) => {
+        if (line.trim().toLowerCase() === normalizedExactHeader) {
+          candidateSectionIndices.push(idx);
+        }
+      });
+    }
 
-      const extractedContainerName = lowerLine.startsWith('meal:')
-        ? trimmedLine.substring(5).trim()
-        : trimmedLine.substring(6).trim();
+    if (candidateSectionIndices.length === 0) {
+      context.allLines.forEach((line, idx) => {
+        const trimmedLine = line.trim();
+        const lowerLine = trimmedLine.toLowerCase();
+        if (!lowerLine.startsWith('meal:') && !lowerLine.startsWith('group:')) {
+          return;
+        }
 
-      const cleanExtractedName = this.extractCleanName(extractedContainerName);
+        const extractedContainerName = lowerLine.startsWith('meal:')
+          ? trimmedLine.substring(5).trim()
+          : trimmedLine.substring(6).trim();
 
-      return cleanExtractedName.toLowerCase() === containerName.toLowerCase();
-    });
+        const cleanExtractedName = this.extractCleanName(extractedContainerName);
 
-    if (containerLineIndex === -1) {
+        if (cleanExtractedName.toLowerCase() === containerName.toLowerCase()) {
+          candidateSectionIndices.push(idx);
+        }
+      });
+    }
+
+    if (candidateSectionIndices.length === 0) {
       throw new Error(t('errors.mealNotFound', { mealName: containerName }));
     }
 
@@ -634,25 +673,32 @@ export class RowRenderer {
       .toLowerCase();
     let targetIndex = -1;
     let fallbackIndex = -1;
-    let i = containerLineIndex + 1;
 
-    while (i < context.allLines.length) {
-      const trimmed = context.allLines[i].trim();
-      if (!trimmed.startsWith('-') && !trimmed.startsWith('*')) {
-        break;
-      }
-      const itemText = trimmed.substring(1).trim();
-      if (normalizedExact && itemText.toLowerCase() === normalizedExact) {
-        targetIndex = i;
-        break;
-      }
-      if (fallbackIndex === -1) {
-        const itemFoodName = this.extractFoodName(itemText);
-        if (itemFoodName.toLowerCase() === foodName.toLowerCase()) {
-          fallbackIndex = i;
+    for (const sectionIdx of candidateSectionIndices) {
+      let i = sectionIdx + 1;
+      while (i < context.allLines.length) {
+        const trimmed = context.allLines[i].trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
+          i++;
+          continue;
         }
+        if (!trimmed.startsWith('-') && !trimmed.startsWith('*')) {
+          break;
+        }
+        const itemText = trimmed.substring(1).trim();
+        if (normalizedExact && itemText.toLowerCase() === normalizedExact) {
+          targetIndex = i;
+          break;
+        }
+        if (fallbackIndex === -1) {
+          const itemFoodName = this.extractFoodName(itemText);
+          if (itemFoodName.toLowerCase() === foodName.toLowerCase()) {
+            fallbackIndex = i;
+          }
+        }
+        i++;
       }
-      i++;
+      if (targetIndex !== -1) break;
     }
 
     const removeIdx = targetIndex !== -1 ? targetIndex : fallbackIndex;
@@ -692,10 +738,11 @@ export class RowRenderer {
       (group.macroLine.toLowerCase().startsWith('meal:') ||
         group.macroLine.toLowerCase().startsWith('group:'));
     const containerName = isMealItem ? group.name : '';
+    const sectionHeaderLine = isMealItem ? group.macroLine || '' : '';
 
     // Set up context menu for food items (if macrosId is provided)
     if (macrosId) {
-      this.setupFoodItemContextMenu(r, row, macrosId, isMealItem, containerName);
+      this.setupFoodItemContextMenu(r, row, macrosId, isMealItem, containerName, sectionHeaderLine);
     }
 
     // UPDATED: Set up unified long press (only for items that can be removed)
@@ -816,7 +863,7 @@ export class RowRenderer {
               newValue,
               isMealItem,
               containerName,
-              row.macroLine
+              sectionHeaderLine
             );
           } catch (error) {
             this.plugin.logger.error('Error updating quantity:', error);

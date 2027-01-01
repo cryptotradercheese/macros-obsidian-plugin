@@ -1,7 +1,11 @@
 import MacrosPlugin from '../../../main';
-import { Group, MacroRow, parseMacroFoodLine } from '../../../utils';
+import { Group, MacroRow, isBulletLine, parseMacroFoodLine } from '../../../utils';
 import { processFoodItem } from '../macrosUtils';
 import { t } from '../../../lang/I18nManager';
+
+function isCommentLine(trimmedLine: string): boolean {
+  return trimmedLine.startsWith('//') || trimmedLine.startsWith('#');
+}
 
 /**
  * Process lines from the macros code block into structured group data
@@ -22,8 +26,8 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? '').trim();
 
-    // Skip empty lines, invalid content, or stray id: directive lines
-    if (line === '' || line.toLowerCase().startsWith('id:')) {
+    // Skip empty lines, comment lines, or stray id: directive lines
+    if (line === '' || line.toLowerCase().startsWith('id:') || isCommentLine(line)) {
       continue;
     }
 
@@ -33,9 +37,14 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
       if (group) {
         groups.push(group);
 
-        // Skip over the bullet points for this meal
-        while (i + 1 < lines.length && (lines[i + 1] ?? '').trim().startsWith('-')) {
-          i++;
+        // Skip over the bullet points (and interleaved comments) for this meal
+        while (i + 1 < lines.length) {
+          const next = (lines[i + 1] ?? '').trim();
+          if (isBulletLine(next) || isCommentLine(next)) {
+            i++;
+          } else {
+            break;
+          }
         }
       }
     } else if (line.toLowerCase().startsWith('group:')) {
@@ -44,12 +53,17 @@ export function processLinesIntoGroups(lines: string[], plugin: MacrosPlugin): G
       if (group) {
         groups.push(group);
 
-        // Skip over the bullet points for this group
-        while (i + 1 < lines.length && (lines[i + 1] ?? '').trim().startsWith('-')) {
-          i++;
+        // Skip over the bullet points (and interleaved comments) for this group
+        while (i + 1 < lines.length) {
+          const next = (lines[i + 1] ?? '').trim();
+          if (isBulletLine(next) || isCommentLine(next)) {
+            i++;
+          } else {
+            break;
+          }
         }
       }
-    } else if (!line.startsWith('-')) {
+    } else if (!isBulletLine(line)) {
       // Regular food item not part of a meal or group
       if (line.trim().length > 0) {
         const foodName = extractFoodName(line);
@@ -120,8 +134,15 @@ export function processMealLineWithBullets(
 
   // Process the bullet point items directly from the code block
   let currentIndex = mealLineIndex + 1;
-  while (currentIndex < lines.length && (lines[currentIndex] ?? '').trim().startsWith('-')) {
-    const bulletLine = lines[currentIndex].trim();
+  while (currentIndex < lines.length) {
+    const bulletLine = (lines[currentIndex] ?? '').trim();
+    if (isCommentLine(bulletLine)) {
+      currentIndex++;
+      continue;
+    }
+    if (!isBulletLine(bulletLine)) {
+      break;
+    }
     const itemText = bulletLine.substring(1).trim(); // Remove the bullet
     const { foodQuery, specifiedQuantity } = parseMacroFoodLine(itemText);
 
@@ -173,8 +194,15 @@ export function processGroupLineWithBullets(
 
   // Process the bullet point items directly from the code block
   let currentIndex = groupLineIndex + 1;
-  while (currentIndex < lines.length && (lines[currentIndex] ?? '').trim().startsWith('-')) {
-    const bulletLine = lines[currentIndex].trim();
+  while (currentIndex < lines.length) {
+    const bulletLine = (lines[currentIndex] ?? '').trim();
+    if (isCommentLine(bulletLine)) {
+      currentIndex++;
+      continue;
+    }
+    if (!isBulletLine(bulletLine)) {
+      break;
+    }
     const itemText = bulletLine.substring(1).trim(); // Remove the bullet
     const { foodQuery, specifiedQuantity } = parseMacroFoodLine(itemText);
 

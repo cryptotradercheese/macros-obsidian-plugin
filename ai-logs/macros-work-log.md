@@ -151,3 +151,19 @@
 - Changed `ingredients` type from `string | undefined` to `string[] | undefined` across `usda.ts`, `openFoodFacts.ts`, `search.ts`, `barcodeSearch.ts`, `templater.ts`, `LiveSearchModal.ts`, `DataManager.ts`, and `Templates/Food.md`.
 - List-returning APIs (USDA Survey (FNDDS) `finalFoodInputFoods`/`inputFoods`, Open Food Facts `ingredients[]`) emit multi-item YAML lists; string-returning APIs (USDA Branded `ingredients`, OFF `ingredients_text`-only fallback) emit 1-item YAML lists; absent ingredients remain empty.
 - Verified with `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (6/6 suites, 76/76 passing), production build (`f43fc6f4d23c3ad5007e62370e69dfc045b620c4379934256cd94c70bc171763`), vault install, and live Obsidian 1.16.2 E2E verification across USDA Survey, USDA Branded, Open Food Facts, and USDA Foundation (both default & Templater `Food.md`).
+
+
+### 2027-01-01 — Caffeine Support (`60c1f75`) & 5-Chunk Independent Post-Fix Code Review
+- **Added full `caffeine` support (`60c1f75`)**:
+  - Defined `caffeine` in `src/utils/nutrition/micronutrients.ts` (`unit: 'mg'`, `category: 'other'`, `isLimit: true`, FDA/EFSA daily limits: 400 mg adults, 200 mg pregnancy/lactation, 100 mg teens).
+  - Mapped across all 3 APIs: USDA `#262` (`src/core/usda.ts`), Open Food Facts `caffeine` (`src/core/openFoodFacts.ts`), FatSecret `caffeine` (`src/core/api.ts`), plus Templater `FoodTemplateContext` (`src/core/templater.ts`) and `/home/noname/Documents/Obsidian Vault/Templates/Food.md`.
+  - Updated property reference (`ai-logs/macros-properties-and-templater-reference.md`), added unit tests (`src/__tests__/audit-regressions.test.ts`: 6/6 suites, 77/77 passing), built & installed into Obsidian (`main.js` SHA-256 `8362f1785987e098ca03046fc75558f199c6fca1c32461f0c49c1f946eb649a8`).
+- **Completed 5-chunk independent post-fix code review (all Gemini reviewers)** across the full codebase (`6990e64..60c1f75`), persisted in `ai-logs/macros-post-fix-review.md`:
+  - Found **39 raw / 38 unique verified bugs** (0 Critical, **13 High**, **15 Medium**, **10 Low**) across all 5 subsystems.
+- **Fixed all 38 findings + completed Round-2 independent Gemini verification review**:
+  - Fixed all 38 issues across 26 source files (`openFoodFacts.ts`, `usda.ts`, `api.ts`, `barcodeSearch.ts`, `search.ts`, `BarcodeScanner.ts`, `formatters.ts`, `templater.ts`, `foodNoteMerge.ts`, `micronutrients.ts`, `FoodResultsModal.ts`, `LiveSearchModal.ts`, `ManualFoodEntryModal.ts`, `FoodEntrySelectionModal.ts`, `ContextMenuManager.ts`, `AddToMacrosModal.ts`, `EditMealTemplateModal.ts`, `AddMealTemplateModal.ts`, `AddFoodToMealModal.ts`, 6 small modals, `DataManager.ts`, `StorageService.ts`, `PluginBootstrap.ts`, `TooltipManager.ts`, `ChartManager.ts`, `RefreshManager.ts`, `parsing/index.ts`, `utils/index.ts`, `group-utils.ts`, `micronutrient-aggregate.ts`, `macrosmicro/aggregate.ts`, `TableRenderer.ts`, `RowRenderer.ts`, `GroupRenderer.ts`, `MacrosCalcRenderer.ts`, `macroscalc/index.ts`).
+  - Added 9 new regression test groups to `src/__tests__/audit-regressions.test.ts` (total **86/86 passing**).
+  - Ran 2 independent Gemini Round-2 verification reviewers:
+    - Chunks 1–3 (`23/23`): **`VERDICT: CLEAN (0 issues found)`**.
+    - Chunks 4–5 (`16/16`): caught 2 remaining edge cases in Chunk 5 (identical duplicate `meal:`/`group:` headers without timestamps; interleaved `//`/`#` comments during meal/group deletion); fixed both + added regression test -> re-verified **`VERDICT: CLEAN (0 issues found)`**.
+  - Verified with `typecheck` (0 errors), `lint` (0 errors), Jest (**6/6 suites, 86/86 passed**), production build & vault install (SHA-256 `3c3e7e3f4f95bb7067cc0b8faab9dec2dc0733d4c4c7f54cffaae2595fb7e728`), and live Obsidian 1.16.2 E2E (**9/9 passed, 0 uncaught errors**).

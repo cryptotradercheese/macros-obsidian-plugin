@@ -1,4 +1,4 @@
-import { MarkdownRenderChild, debounce } from 'obsidian';
+import { MarkdownRenderChild } from 'obsidian';
 import MacrosPlugin from '../../main';
 import { processNutritionalDataFromLines } from './calculator';
 import { MacrosCalcRenderer } from './MacrosCalcRenderer';
@@ -16,7 +16,7 @@ class MacrosCalcBlockChild extends MarkdownRenderChild {
   }
 
   onunload(): void {
-    this.renderer.destroyCharts();
+    this.renderer.dispose();
     this.plugin.macroService._activeMacrosCalcRenderers?.delete(this.renderer);
   }
 }
@@ -26,27 +26,10 @@ export function registerMacrosCalcProcessor(plugin: MacrosPlugin): void {
   const registry = MetricsRegistry.getInstance();
   registerBuiltinMetrics(registry);
 
-  // Initialize the registry if needed
+  // Initialize the registry if needed (live refreshes on vault modify are handled by RefreshManager)
   if (!plugin.macroService._activeMacrosCalcRenderers) {
     plugin.macroService._activeMacrosCalcRenderers = new Set();
   }
-
-  // Debounced refresh on file modifications so typing doesn't thrash charts
-  const debouncedRefresh = debounce(
-    () => {
-      void plugin.refreshManager.refreshAllMacroscalc();
-    },
-    400,
-    true
-  );
-
-  plugin.registerEvent(
-    plugin.app.vault.on('modify', () => {
-      if (plugin.macroService._activeMacrosCalcRenderers.size > 0) {
-        debouncedRefresh();
-      }
-    })
-  );
 
   plugin.registerMarkdownCodeBlockProcessor(
     'macroscalc',

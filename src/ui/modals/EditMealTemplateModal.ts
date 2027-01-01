@@ -38,6 +38,7 @@ export class EditMealTemplateModal extends Modal {
   private workingItems: string[] = [];
   private allFoods: FoodItemData[] = [];
   private filteredFoods: FoodItemData[] = [];
+  private isClosed = false;
 
   constructor(plugin: MacrosPlugin, meal: MealTemplate) {
     super(plugin.app);
@@ -50,11 +51,14 @@ export class EditMealTemplateModal extends Modal {
   }
 
   async onOpen() {
+    this.isClosed = false;
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('enhanced-meal-template-modal');
 
     // Load and prepare data
     await this.loadData();
+    if (this.isClosed) return;
 
     // Create the interface
     this.createHeader();
@@ -491,6 +495,7 @@ export class EditMealTemplateModal extends Modal {
       if (this.isSubmitting || this.workingItems.length === 0) return;
       this.isSubmitting = true;
       (this.saveButton as HTMLButtonElement).disabled = true;
+      const previousItems = [...this.meal.items];
       try {
         this.meal.items = [...this.workingItems];
         await this.plugin.saveSettings();
@@ -502,6 +507,7 @@ export class EditMealTemplateModal extends Modal {
           this.plugin.nutritionalSettingTab.display();
         }
       } catch (error) {
+        this.meal.items = previousItems;
         this.isSubmitting = false;
         (this.saveButton as HTMLButtonElement).disabled = false;
         this.plugin.logger.error('Error saving meal template:', error);
@@ -511,6 +517,7 @@ export class EditMealTemplateModal extends Modal {
   }
 
   onClose() {
+    this.isClosed = true;
     if (this.dynamicComponent) {
       this.dynamicComponent.unload();
       this.dynamicComponent = null;

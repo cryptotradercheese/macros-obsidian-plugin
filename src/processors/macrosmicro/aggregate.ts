@@ -75,20 +75,28 @@ export function aggregateMicronutrientsFromLines(
 
     const lower = line.toLowerCase();
 
-    // Skip a stray id line if present
-    if (lower.startsWith('id:')) continue;
+    // Skip a stray id line or standalone comment line if present
+    if (lower.startsWith('id:') || line.startsWith('//') || line.startsWith('#')) continue;
 
     if (lower.startsWith('meal:') || lower.startsWith('group:')) {
-      // Consume bullet items belonging to this meal/group
+      // Consume bullet items (- or *) belonging to this meal/group
       let j = i + 1;
-      while (j < lines.length && (lines[j] ?? '').trim().startsWith('-')) {
-        const itemText = lines[j].trim().substring(1).trim();
+      while (j < lines.length) {
+        const next = (lines[j] ?? '').trim();
+        if (next.startsWith('//') || next.startsWith('#')) {
+          j++;
+          continue;
+        }
+        if (!next.startsWith('-') && !next.startsWith('*')) {
+          break;
+        }
+        const itemText = next.substring(1).trim();
         const { query, quantity } = parseFoodReference(itemText);
         accumulateFood(plugin, result, query, quantity);
         j++;
       }
       i = j - 1;
-    } else if (!line.startsWith('-')) {
+    } else if (!line.startsWith('-') && !line.startsWith('*')) {
       // Standalone food item
       const { query, quantity } = parseFoodReference(line);
       accumulateFood(plugin, result, query, quantity);

@@ -343,6 +343,8 @@ export class NutritionalSettingTab extends PluginSettingTab {
   private chartId = 'settings-preview-chart';
   private i18n: I18nManager;
   private sortableTabOrder: SortableTabOrder | null = null;
+  private activeDebouncers: Array<{ cancel: () => void; flush?: () => void }> = [];
+  private isUnloaded = false;
   private activeTabId = 'general';
   private tabs: TabDefinition[] = [];
 
@@ -455,9 +457,17 @@ export class NutritionalSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Clean up tab-scoped resources (Chart.js preview, sortable listeners)
+   * Clean up tab-scoped resources (Chart.js preview, sortable listeners, debounced savers)
    */
-  private cleanupActiveTabResources(): void {
+  private cleanupActiveTabResources(flushPending = true): void {
+    const debouncers = this.activeDebouncers;
+    this.activeDebouncers = [];
+    for (const entry of debouncers) {
+      entry.cancel();
+      if (flushPending && !this.isUnloaded && entry.flush) {
+        entry.flush();
+      }
+    }
     if (this.previewChart) {
       ChartLoader.getInstance().destroyChart(this.chartId);
       this.previewChart = null;
@@ -468,8 +478,16 @@ export class NutritionalSettingTab extends PluginSettingTab {
     }
   }
 
+  /**
+   * Called during plugin unload so pending debounced savers never fire after teardown.
+   */
+  cleanupOnUnload(): void {
+    this.isUnloaded = true;
+    this.cleanupActiveTabResources(false);
+  }
+
   hide(): void {
-    this.cleanupActiveTabResources();
+    this.cleanupActiveTabResources(true);
     super.hide();
   }
 
@@ -524,7 +542,10 @@ export class NutritionalSettingTab extends PluginSettingTab {
 
     new FolderSuggest(this.app, folderInputEl, 'Nutrition');
 
+    let folderDirty = false;
     const commitFolderSetting = (fallbackToDefault: boolean) => {
+      folderDirty = false;
+      if (this.isUnloaded) return;
       const raw = folderInputEl.value.trim();
       if (!raw && !fallbackToDefault) return;
       const nextFolder = raw ? normalizePath(raw) : 'Nutrition';
@@ -533,16 +554,33 @@ export class NutritionalSettingTab extends PluginSettingTab {
       }
       if (this.plugin.settings.storageFolder !== nextFolder) {
         this.plugin.settings.storageFolder = nextFolder;
-        void this.plugin.saveSettings();
+        void this.plugin.saveSettings().catch((err) => {
+          this.plugin.logger?.error('Error saving storage folder:', err);
+        });
         this.plugin.dataManager.invalidateFileCache();
         this.plugin.refreshMacrosTables?.();
       }
     };
 
     const debouncedFolderSave = debounce(() => commitFolderSetting(false), 300, true);
-    folderInputEl.addEventListener('input', debouncedFolderSave);
-    folderInputEl.addEventListener('change', () => commitFolderSetting(true));
-    folderInputEl.addEventListener('blur', () => commitFolderSetting(true));
+    this.activeDebouncers.push({
+      cancel: () => debouncedFolderSave.cancel(),
+      flush: () => {
+        if (folderDirty) commitFolderSetting(false);
+      },
+    });
+    folderInputEl.addEventListener('input', () => {
+      folderDirty = true;
+      debouncedFolderSave();
+    });
+    folderInputEl.addEventListener('change', () => {
+      debouncedFolderSave.cancel();
+      commitFolderSetting(true);
+    });
+    folderInputEl.addEventListener('blur', () => {
+      debouncedFolderSave.cancel();
+      commitFolderSetting(true);
+    });
 
     // Open newly created food note behavior
     new Setting(containerEl)
@@ -942,16 +980,43 @@ export class NutritionalSettingTab extends PluginSettingTab {
       { id: 'other', labelKey: 'settings.propertyAliases.groupOther' },
     ];
 
-    const persistAliases = debounce(
-      async () => {
+    let aliasesDirty = false;
+    const saveAliasesNow = async () => {
+      if (this.isUnloaded) return;
+      aliasesDirty = false;
+      try {
         await this.plugin.saveSettings();
+        if (this.isUnloaded) return;
         this.plugin.dataManager.invalidateFileCache();
         this.plugin.refreshMacrosTables?.();
-        updateSummaryText();
+        if (summaryEl.isConnected) {
+          updateSummaryText();
+        }
+      } catch (err) {
+        this.plugin.logger?.error('Error saving property aliases:', err);
+      }
+    };
+
+    const debouncedPersistAliases = debounce(
+      () => {
+        void saveAliasesNow();
       },
       250,
       true
     );
+    this.activeDebouncers.push({
+      cancel: () => debouncedPersistAliases.cancel(),
+      flush: () => {
+        if (aliasesDirty) {
+          void saveAliasesNow();
+        }
+      },
+    });
+
+    const persistAliases = () => {
+      aliasesDirty = true;
+      debouncedPersistAliases();
+    };
 
     const checkAliasCollision = (currentKey: string, aliases: string[]): void => {
       for (const alias of aliases) {

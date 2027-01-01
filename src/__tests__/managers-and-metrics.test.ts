@@ -75,6 +75,10 @@ function createMockPlugin(
         savedContent = content;
         return Promise.resolve();
       }),
+      process: jest.fn((_file: TFile, fn: (data: string) => string) => {
+        savedContent = fn(savedContent);
+        return Promise.resolve(savedContent);
+      }),
     },
     metadataCache: {
       getFileCache: (file: TFile) =>

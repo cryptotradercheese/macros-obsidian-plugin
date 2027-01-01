@@ -32,6 +32,7 @@ export class CommentModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('comment-modal');
 

@@ -188,7 +188,7 @@ export class RefreshManager {
   private isFoodFile(path: string, cache?: CachedMetadata | null): boolean {
     if (!path.endsWith('.md')) return false;
     const folder = normalizePath(this.plugin.settings.storageFolder || '/');
-    if (folder === '/') {
+    if (folder === '/' || folder === '') {
       const fm = cache?.frontmatter as Record<string, unknown> | undefined;
       if (!fm) return false;
       const aliases = this.plugin.settings.propertyAliases;

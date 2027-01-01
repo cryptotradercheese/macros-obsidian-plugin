@@ -38,7 +38,6 @@ import {
 } from '../../core/templater';
 import { openCreatedFoodNote } from '../../utils/file';
 import { sanitizeFoodFileName } from '../../utils/parsing/index';
-import { isPathInFolder } from '../../utils/rename';
 import { mergeFoodNoteFile, previewFoodMergeCounts } from '../../utils/nutrition/foodNoteMerge';
 import { promptFoodConflictAction } from '../modals/FoodConflictModal';
 
@@ -188,6 +187,7 @@ export class LiveFoodSearchModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('live-food-search-modal');
     contentEl.createEl('h2', { text: t('food.search.title'), cls: 'mod-header' });
@@ -627,6 +627,10 @@ export class LiveFoodSearchModal extends Modal {
   handleSearchInput = () => {
     const searchTerm = this.searchInput.value.trim();
 
+    // Invalidate any in-flight barcode/pagination/API requests immediately
+    this.searchGeneration++;
+    this.isLoadingMore = false;
+
     // Reset barcode search flag when user starts typing
     if (!this.isBarcodeSearch || searchTerm !== this.currentSearchTerm) {
       this.isBarcodeSearch = false;
@@ -634,6 +638,7 @@ export class LiveFoodSearchModal extends Modal {
 
     if (this.searchTimeout) {
       window.clearTimeout(this.searchTimeout);
+      this.searchTimeout = null;
     }
 
     // Cancel any ongoing search
@@ -645,6 +650,14 @@ export class LiveFoodSearchModal extends Modal {
     this.selectedIndex = -1;
 
     if (!searchTerm) {
+      this.results = [];
+      this.allResults = [];
+      this.currentSearchTerm = '';
+      this.effectiveSearchTerm = '';
+      if (this.resultsComponent) {
+        this.resultsComponent.unload();
+        this.resultsComponent = null;
+      }
       this.resultsContainer.empty();
       this.noResultsMessage.classList.add('is-hidden');
       this.loadingIndicator.classList.add('is-hidden');
@@ -866,6 +879,9 @@ export class LiveFoodSearchModal extends Modal {
     const userLocale = this.plugin?.i18nManager?.getCurrentLocale() || 'en';
     const offLanguage =
       settings.openFoodFactsLanguage === 'auto' ? userLocale : settings.openFoodFactsLanguage;
+    const usdaKey = settings.usdaApiKey?.trim() || '';
+    const fsKey = settings.fatSecretApiKey?.trim() || '';
+    const fsSecret = settings.fatSecretApiSecret?.trim() || '';
 
     // Direct numeric ID lookup for the active tab's source(s) (or all enabled sources on "All")
     if (isNumericFoodId(searchTerm)) {
@@ -879,19 +895,14 @@ export class LiveFoodSearchModal extends Modal {
       const allowFatSecret = this.currentTab === 'all' || this.currentTab === 'fatsecret';
       const allowOff = this.currentTab === 'all' || this.currentTab === 'openfoodfacts';
 
-      if (allowUsda && settings.usdaEnabled && settings.usdaApiKey) {
-        idSources.usda = { enabled: true, apiKey: settings.usdaApiKey };
+      if (allowUsda && settings.usdaEnabled && usdaKey) {
+        idSources.usda = { enabled: true, apiKey: usdaKey };
       }
-      if (
-        allowFatSecret &&
-        settings.fatSecretEnabled &&
-        settings.fatSecretApiKey &&
-        settings.fatSecretApiSecret
-      ) {
+      if (allowFatSecret && settings.fatSecretEnabled && fsKey && fsSecret) {
         idSources.fatSecret = {
           enabled: true,
-          apiKey: settings.fatSecretApiKey,
-          apiSecret: settings.fatSecretApiSecret,
+          apiKey: fsKey,
+          apiSecret: fsSecret,
         };
       }
       idSources.openFoodFacts = {
@@ -953,69 +964,49 @@ export class LiveFoodSearchModal extends Modal {
       }
     } else if (this.currentTab === 'usda-foundation') {
       // Foundation only search
-      if (settings.usdaEnabled && settings.usdaApiKey) {
+      if (settings.usdaEnabled && usdaKey) {
         newResults = await searchFoundationFoodsOnly(
           this.app,
           searchTerm,
           this.maxResults,
-          settings.usdaApiKey
+          usdaKey
         );
       }
     } else if (this.currentTab === 'usda-branded') {
       // Branded only search (pass ['Branded'] so Foundation/SR Legacy don't starve Branded)
-      if (settings.usdaEnabled && settings.usdaApiKey) {
-        const usdaResults = await searchFoods(
-          this.app,
-          searchTerm,
-          0,
-          this.maxResults,
-          settings.usdaApiKey,
-          ['Branded']
-        );
+      if (settings.usdaEnabled && usdaKey) {
+        const usdaResults = await searchFoods(this.app, searchTerm, 0, this.maxResults, usdaKey, [
+          'Branded',
+        ]);
         newResults = usdaResults.filter((item) => item.isBranded).map(usdaResultToUnified);
       }
     } else if (this.currentTab === 'usda-legacy') {
       // Legacy only search (pass ['SR Legacy'])
-      if (settings.usdaEnabled && settings.usdaApiKey) {
-        const usdaResults = await searchFoods(
-          this.app,
-          searchTerm,
-          0,
-          this.maxResults,
-          settings.usdaApiKey,
-          ['SR Legacy']
-        );
+      if (settings.usdaEnabled && usdaKey) {
+        const usdaResults = await searchFoods(this.app, searchTerm, 0, this.maxResults, usdaKey, [
+          'SR Legacy',
+        ]);
         newResults = usdaResults.filter((item) => item.isSrLegacy).map(usdaResultToUnified);
       }
     } else if (this.currentTab === 'usda-survey') {
       // Survey (FNDDS) only search
-      if (settings.usdaEnabled && settings.usdaApiKey) {
-        const usdaResults = await searchFoods(
-          this.app,
-          searchTerm,
-          0,
-          this.maxResults,
-          settings.usdaApiKey,
-          ['Survey (FNDDS)']
-        );
+      if (settings.usdaEnabled && usdaKey) {
+        const usdaResults = await searchFoods(this.app, searchTerm, 0, this.maxResults, usdaKey, [
+          'Survey (FNDDS)',
+        ]);
         newResults = usdaResults.filter((item) => item.isSurvey).map(usdaResultToUnified);
       }
     } else if (this.currentTab === 'usda-experimental') {
       // Experimental only search
-      if (settings.usdaEnabled && settings.usdaApiKey) {
-        const usdaResults = await searchFoods(
-          this.app,
-          searchTerm,
-          0,
-          this.maxResults,
-          settings.usdaApiKey,
-          ['Experimental']
-        );
+      if (settings.usdaEnabled && usdaKey) {
+        const usdaResults = await searchFoods(this.app, searchTerm, 0, this.maxResults, usdaKey, [
+          'Experimental',
+        ]);
         newResults = usdaResults.filter((item) => item.isExperimental).map(usdaResultToUnified);
       }
     } else if (this.currentTab === 'fatsecret') {
       // Search ONLY FatSecret, completely exclude Open Food Facts and USDA
-      if (settings.fatSecretEnabled && settings.fatSecretApiKey && settings.fatSecretApiSecret) {
+      if (settings.fatSecretEnabled && fsKey && fsSecret) {
         // Import FatSecret search function directly
         const { searchFatSecret } = await import('../../core/search');
 
@@ -1024,8 +1015,8 @@ export class LiveFoodSearchModal extends Modal {
           searchTerm,
           this.currentPage,
           this.maxResults,
-          settings.fatSecretApiKey,
-          settings.fatSecretApiSecret
+          fsKey,
+          fsSecret
         );
       }
     } else {
@@ -1038,17 +1029,17 @@ export class LiveFoodSearchModal extends Modal {
 
       if (this.currentTab === 'all') {
         // Search all available sources
-        if (settings.fatSecretEnabled && settings.fatSecretApiKey && settings.fatSecretApiSecret) {
+        if (settings.fatSecretEnabled && fsKey && fsSecret) {
           sources.fatSecret = {
             enabled: true,
-            apiKey: settings.fatSecretApiKey,
-            apiSecret: settings.fatSecretApiSecret,
+            apiKey: fsKey,
+            apiSecret: fsSecret,
           };
         }
-        if (settings.usdaEnabled && settings.usdaApiKey) {
+        if (settings.usdaEnabled && usdaKey) {
           sources.usda = {
             enabled: true,
-            apiKey: settings.usdaApiKey,
+            apiKey: usdaKey,
           };
         }
         if (settings.openFoodFactsEnabled !== false) {
@@ -1472,16 +1463,11 @@ export class LiveFoodSearchModal extends Modal {
         return { exists: true, file: exactFile, path: exactFile.path };
       }
 
-      // Case-insensitive match inside storageFolder to avoid collisions on case-insensitive FS
-      const targetLower = safeFileName.toLowerCase();
+      // Case-insensitive match against the exact normalized target path (works for both subfolders and vault root '/')
+      const targetPathLower = filePath.toLowerCase();
       const ciFile = this.app.vault
         .getMarkdownFiles()
-        .find(
-          (f) =>
-            isPathInFolder(f.path, folder) &&
-            f.parent?.path === (folder === '/' ? '' : folder) &&
-            f.basename.toLowerCase() === targetLower
-        );
+        .find((f) => normalizePath(f.path).toLowerCase() === targetPathLower);
       if (ciFile) {
         this.plugin.logger.debug(
           `File existence check (case-insensitive): ${safeFileName}.md -> ${ciFile.path}`
@@ -2176,6 +2162,7 @@ class FileNameModal extends Modal {
   private submitButton: HTMLElement;
   private component: Component;
   private isSubmitting = false;
+  private focusTimer: number | null = null;
 
   constructor(
     app: App,
@@ -2189,6 +2176,7 @@ class FileNameModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('file-name-modal');
 
@@ -2291,9 +2279,12 @@ class FileNameModal extends Modal {
     );
 
     // Auto-focus and select text
-    window.setTimeout(() => {
-      this.fileNameInput.focus();
-      this.fileNameInput.select();
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (this.fileNameInput?.isConnected) {
+        this.fileNameInput.focus();
+        this.fileNameInput.select();
+      }
     }, 50);
   }
 
@@ -2347,6 +2338,10 @@ class FileNameModal extends Modal {
   }
 
   onClose() {
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

@@ -60,15 +60,19 @@ export class FoodResultsModal extends Modal {
 
   onOpen() {
     this.isClosed = false;
+    this.component.load();
     void this.loadPage(0);
 
-    // Add document-level event handling - register with component for cleanup
-    this.component.registerDomEvent(activeDocument, 'keydown', this.handleKeyNav);
+    // Add document-level event handling on the modal's own document (popout-safe)
+    const doc = this.contentEl.ownerDocument || activeDocument;
+    this.component.registerDomEvent(doc, 'keydown', this.handleKeyNav);
   }
 
   onClose() {
     this.isClosed = true;
     this.requestGen++;
+    this.results = [];
+    this.selectedIndex = -1;
     // Component cleanup will handle the document event listener
     this.component.unload();
     this.contentEl.empty();
@@ -86,6 +90,7 @@ export class FoodResultsModal extends Modal {
   }
 
   handleKeyNav = (event: KeyboardEvent) => {
+    if (this.isClosed) return;
     const displayed = this.getDisplayedResults();
     if (displayed.length === 0) return;
 

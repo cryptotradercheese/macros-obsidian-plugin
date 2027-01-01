@@ -174,7 +174,7 @@ export function getSummaryHeader(id: string): string {
       date.getMonth() === monthNum - 1 &&
       date.getDate() === dayNum;
     if (!isValidDate) {
-      return t('table.summary.macrosSummaryFor', { id });
+      return t('table.summary.macrosSummary');
     }
     const today = new Date();
     const yesterday = new Date(today);
@@ -409,12 +409,12 @@ export function formatServing(serving: string): string {
 }
 
 /**
- * Get the current energy unit as a string
- * @returns Current energy unit setting
+ * Get the canonical current energy unit key ('kcal' or 'kJ').
+ * Callers compare against `'kJ'` and use `t('units.kj')` / `t('units.kcal')` for display.
+ * @returns Canonical energy unit setting ('kcal' | 'kJ')
  */
-export function getCurrentEnergyUnitString(): string {
-  const unit = getCurrentEnergyUnit();
-  return unit === 'kJ' ? t('units.kj') : t('units.kcal');
+export function getCurrentEnergyUnitString(): 'kcal' | 'kJ' {
+  return getCurrentEnergyUnit();
 }
 
 /**

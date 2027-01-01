@@ -37,6 +37,7 @@ export class AddMealTemplateModal extends Modal {
   private newMealName = '';
   private allFoods: FoodItemData[] = [];
   private filteredFoods: FoodItemData[] = [];
+  private isClosed = false;
 
   constructor(plugin: MacrosPlugin) {
     super(plugin.app);
@@ -45,11 +46,14 @@ export class AddMealTemplateModal extends Modal {
   }
 
   async onOpen() {
+    this.isClosed = false;
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('enhanced-meal-template-modal');
 
     // Load and prepare data
     await this.loadData();
+    if (this.isClosed) return;
 
     // Create the interface
     this.createHeader();
@@ -491,6 +495,7 @@ export class AddMealTemplateModal extends Modal {
     this.isSubmitting = true;
     (this.createButton as HTMLButtonElement).disabled = true;
 
+    let appendedMeal: MealTemplate | null = null;
     try {
       // Create the meal template
       const newMeal: MealTemplate = {
@@ -502,6 +507,7 @@ export class AddMealTemplateModal extends Modal {
 
       // Add to settings
       this.plugin.settings.mealTemplates.push(newMeal);
+      appendedMeal = newMeal;
       await this.plugin.saveSettings();
 
       new Notice(
@@ -518,6 +524,12 @@ export class AddMealTemplateModal extends Modal {
         this.plugin.nutritionalSettingTab.display();
       }
     } catch (error) {
+      if (appendedMeal) {
+        const idx = this.plugin.settings.mealTemplates.indexOf(appendedMeal);
+        if (idx !== -1) {
+          this.plugin.settings.mealTemplates.splice(idx, 1);
+        }
+      }
       this.isSubmitting = false;
       this.updateCreateButtonState();
       this.plugin.logger.error('Error creating meal template:', error);
@@ -526,6 +538,7 @@ export class AddMealTemplateModal extends Modal {
   }
 
   onClose() {
+    this.isClosed = true;
     this.component.unload();
     this.contentEl.empty();
   }

@@ -121,12 +121,18 @@ function convertToUnifiedResult(product: OffFoodResult): UnifiedFoodResult {
 }
 
 /**
- * Generate valid alternative barcode formats to try (UPC-A <-> EAN-13 <-> GTIN-14).
+ * Generate valid alternative barcode formats to try (UPC-E -> UPC-A <-> EAN-13 <-> GTIN-14).
  */
-function generateBarcodeAlternatives(barcode: string): string[] {
+export function generateBarcodeAlternatives(barcode: string): string[] {
   const alternatives: string[] = [];
 
-  if (barcode.length === 12) {
+  if (barcode.length === 8) {
+    const expanded = expandUpcEToUpcA(barcode);
+    if (expanded) {
+      alternatives.push(expanded);
+      alternatives.push('0' + expanded);
+    }
+  } else if (barcode.length === 12) {
     // UPC-A -> EAN-13 (including US/Canada codes starting with 0)
     alternatives.push('0' + barcode);
   } else if (barcode.length === 13 && barcode.startsWith('0')) {
@@ -155,19 +161,20 @@ async function searchUsdaByBarcode(
   try {
     const { searchFoods } = await import('./usda');
 
-    // Try searching by UPC number (original and alternate EAN/UPC form)
-    const upcQuery = formatBarcodeForUsda(barcode);
-    const candidateCodes = Array.from(new Set([barcode, upcQuery]));
+    // Try searching by UPC number (original and alternate UPC-E/UPC-A/EAN-13/GTIN-14 forms)
+    const alternatives = generateBarcodeAlternatives(barcode);
+    const candidateCodes = Array.from(new Set([barcode, ...alternatives]));
     const stripLeadingZeros = (code: string) => code.replace(/^0+/, '');
-    const normalizedCandidates = new Set(candidateCodes.map(stripLeadingZeros));
+    const normalizedCandidates = new Set(candidateCodes.map(stripLeadingZeros).filter(Boolean));
 
     const matchResults = (items: Awaited<ReturnType<typeof searchFoods>>) =>
       items.filter((result) => {
         const normalizedUpc = result.gtinUpc ? result.gtinUpc.replace(/[^\d]/g, '') : '';
+        const strippedUpc = normalizedUpc ? stripLeadingZeros(normalizedUpc) : '';
         if (
           normalizedUpc &&
           (candidateCodes.includes(normalizedUpc) ||
-            normalizedCandidates.has(stripLeadingZeros(normalizedUpc)))
+            (strippedUpc.length > 0 && normalizedCandidates.has(strippedUpc)))
         ) {
           return true;
         }
@@ -180,9 +187,10 @@ async function searchUsdaByBarcode(
 
     let matchingResults = matchResults(await searchFoods(app, barcode, 0, 10, apiKey, ['Branded']));
 
-    // If querying original barcode found nothing and alternate UPC/EAN differs, query USDA with it too
-    if (matchingResults.length === 0 && upcQuery !== barcode) {
-      matchingResults = matchResults(await searchFoods(app, upcQuery, 0, 10, apiKey, ['Branded']));
+    // If querying original barcode found nothing, try alternate normalized formats (UPC-A/EAN-13/GTIN-14)
+    for (const altCode of alternatives) {
+      if (matchingResults.length > 0) break;
+      matchingResults = matchResults(await searchFoods(app, altCode, 0, 10, apiKey, ['Branded']));
     }
 
     // Convert to UnifiedFoodResult format
@@ -219,27 +227,6 @@ function isValidBarcode(barcode: string): boolean {
   const validLengths = [8, 12, 13, 14]; // Most common formats
 
   return validLengths.includes(barcode.length) || (barcode.length >= 6 && barcode.length <= 18);
-}
-
-/**
- * Format barcode for USDA search
- */
-function formatBarcodeForUsda(barcode: string): string {
-  // Clean the barcode
-  const cleaned = barcode;
-
-  // For USDA, try searching with and without leading zeros
-  if (cleaned.length === 12) {
-    // UPC-A, try with leading zero for EAN-13
-    return `0${cleaned}`;
-  }
-
-  if (cleaned.length === 13 && cleaned.startsWith('0')) {
-    // EAN-13 starting with 0, try without leading zero for UPC-A
-    return cleaned.substring(1);
-  }
-
-  return cleaned;
 }
 
 /**

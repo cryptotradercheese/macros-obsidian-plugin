@@ -38,6 +38,7 @@ export class ToleranceModal extends Modal {
   }
 
   onOpen() {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('tolerance-modal');
 

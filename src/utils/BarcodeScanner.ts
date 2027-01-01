@@ -272,6 +272,7 @@ export class BarcodeScanner extends Component {
           }
 
           if (result) {
+            if (!this.scanning) return;
             const rawFormat = result.getBarcodeFormat ? result.getBarcodeFormat() : result.format;
             this.plugin.logger.debug('Barcode detected', {
               code: result.getText ? result.getText() : result.text,
@@ -490,7 +491,7 @@ export class BarcodeScanner extends Component {
       if (result) {
         return {
           code: result.getText(),
-          format: result.getBarcodeFormat().toString(),
+          format: BarcodeUtils.formatZxingBarcodeFormat(result.getBarcodeFormat()),
         };
       }
     } catch {
@@ -553,7 +554,7 @@ export class BarcodeScanner extends Component {
       if (result) {
         return {
           code: result.getText(),
-          format: result.getBarcodeFormat().toString(),
+          format: BarcodeUtils.formatZxingBarcodeFormat(result.getBarcodeFormat()),
         };
       }
     } catch {
@@ -639,6 +640,8 @@ export class BarcodeScannerModal extends Modal {
   }
 
   onOpen(): void {
+    this.closed = false;
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('barcode-scanner-modal');
 
@@ -854,6 +857,7 @@ export class BarcodeScannerModal extends Modal {
       this.uploadButton.disabled = true;
 
       const result = await this.scanner.scanImageFile(file);
+      if (this.closed) return;
 
       if (result) {
         this.handleBarcodeDetected(result);
@@ -862,15 +866,18 @@ export class BarcodeScannerModal extends Modal {
           'No barcode found in image. Try a different image or use manual entry.';
       }
     } catch (error: unknown) {
+      if (this.closed) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
       this.handleScanError(`Image scan failed: ${errorMessage}`);
     } finally {
-      if (this.uploadButton) {
-        this.uploadButton.textContent = '🖼️ Upload image';
-        this.uploadButton.disabled = false;
-      }
-      if (this.uploadInput) {
-        this.uploadInput.value = '';
+      if (!this.closed) {
+        if (this.uploadButton) {
+          this.uploadButton.textContent = '🖼️ Upload image';
+          this.uploadButton.disabled = false;
+        }
+        if (this.uploadInput) {
+          this.uploadInput.value = '';
+        }
       }
     }
   }
@@ -941,6 +948,7 @@ export class BarcodeScannerModal extends Modal {
 class ManualBarcodeEntryModal extends Modal {
   private component: Component;
   private barcodeInput: HTMLInputElement;
+  private focusTimer: number | null = null;
 
   constructor(
     app: App,
@@ -951,6 +959,7 @@ class ManualBarcodeEntryModal extends Modal {
   }
 
   onOpen(): void {
+    this.component.load();
     const { contentEl } = this;
     contentEl.addClass('manual-barcode-entry-modal');
 
@@ -990,7 +999,12 @@ class ManualBarcodeEntryModal extends Modal {
       }
     });
 
-    window.setTimeout(() => this.barcodeInput.focus(), 50);
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (this.barcodeInput?.isConnected) {
+        this.barcodeInput.focus();
+      }
+    }, 50);
   }
 
   private handleSubmit(): void {
@@ -1017,6 +1031,10 @@ class ManualBarcodeEntryModal extends Modal {
   }
 
   onClose(): void {
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     this.component.unload();
     this.contentEl.empty();
   }

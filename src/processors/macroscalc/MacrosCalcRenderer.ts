@@ -74,6 +74,8 @@ export class MacrosCalcRenderer {
   private charts: ChartReference[] = [];
   private visibilityDisposers: Array<() => void> = [];
   private chartGeneration = 0;
+  private renderGeneration = 0;
+  private disposed = false;
   private state: MacrosState | null;
   private isDashboardCollapsed = false;
   private needsDataRefresh = true;
@@ -174,6 +176,9 @@ export class MacrosCalcRenderer {
   }
 
   async render(aggregate: MacroTotals, breakdown: CalcBreakdown[]): Promise<void> {
+    if (this.disposed) return;
+    const currentRenderGen = ++this.renderGeneration;
+
     // Reload metric configs in case another block edited global settings
     this.loadMetricsConfig();
 
@@ -191,6 +196,7 @@ export class MacrosCalcRenderer {
         this.plugin.macroService.macroTables.delete(id);
 
         const allLines = await this.plugin.dataManager.getFullMacrosData(id);
+        if (currentRenderGen !== this.renderGeneration || this.disposed) return;
         if (allLines && allLines.length > 0) {
           this.plugin.macroService.macroTables.set(id, allLines);
         }
@@ -207,6 +213,7 @@ export class MacrosCalcRenderer {
     } else if (wasRefreshNeeded || this.lastBreakdownData.length === 0) {
       const { aggregate: freshAggregate, breakdown: freshBreakdown } =
         await processNutritionalDataFromLines(this.plugin, this.ids);
+      if (currentRenderGen !== this.renderGeneration || this.disposed) return;
 
       this.lastCalculatedTotals = freshAggregate;
       this.lastBreakdownData = freshBreakdown;
@@ -242,7 +249,6 @@ export class MacrosCalcRenderer {
 
     // Create a document fragment to batch DOM operations
     const fragment = createFragment();
-    this.el.empty();
 
     // Load state from MacrosState
     this.isDashboardCollapsed = this.loadDashboardCollapseState();
@@ -408,7 +414,13 @@ export class MacrosCalcRenderer {
       await this.renderComparisonChart(chartSection, chartBreakdown);
     }
 
-    // Add to main element
+    // Abort if a newer render started or the block was unloaded while awaiting Chart.js
+    if (currentRenderGen !== this.renderGeneration || this.disposed) {
+      return;
+    }
+
+    // Atomically replace DOM content
+    this.el.empty();
     this.el.appendChild(fragment);
   }
 
@@ -716,22 +728,21 @@ export class MacrosCalcRenderer {
       const lastDate = dates[dates.length - 1];
 
       // Format dates nicely
+      const monthKeys = [
+        'january',
+        'february',
+        'march',
+        'april',
+        'may',
+        'june',
+        'july',
+        'august',
+        'september',
+        'october',
+        'november',
+        'december',
+      ];
       const formatDate = (date: Date, includeYear = true): string => {
-        const monthKeys = [
-          'january',
-          'february',
-          'march',
-          'april',
-          'may',
-          'june',
-          'july',
-          'august',
-          'september',
-          'october',
-          'november',
-          'december',
-        ];
-
         const month = t(`dates.months.${monthKeys[date.getMonth()]}`);
         const day = date.getDate();
         const year = date.getFullYear();
@@ -762,20 +773,7 @@ export class MacrosCalcRenderer {
         firstDate.getMonth() === lastDate.getMonth() &&
         firstDate.getFullYear() === lastDate.getFullYear()
       ) {
-        const month = [
-          'January',
-          'February',
-          'March',
-          'April',
-          'May',
-          'June',
-          'July',
-          'August',
-          'September',
-          'October',
-          'November',
-          'December',
-        ][firstDate.getMonth()];
+        const month = t(`dates.months.${monthKeys[firstDate.getMonth()]}`);
 
         return t('calculator.summaryDateRangeSameMonth', {
           month: month,
@@ -1076,11 +1074,20 @@ export class MacrosCalcRenderer {
 
         let currentMealName = '';
 
-        context.allLines.forEach((line) => {
-          if (line.trim() === '' || line.trim().toLowerCase().startsWith('id:')) return;
+        context.allLines.forEach((rawLine) => {
+          const line = rawLine.trim();
+          const lower = line.toLowerCase();
+          if (
+            line === '' ||
+            lower.startsWith('id:') ||
+            line.startsWith('//') ||
+            line.startsWith('#')
+          ) {
+            return;
+          }
 
-          if (line.toLowerCase().startsWith('meal:') || line.toLowerCase().startsWith('group:')) {
-            const isGroup = line.toLowerCase().startsWith('group:');
+          if (lower.startsWith('meal:') || lower.startsWith('group:')) {
+            const isGroup = lower.startsWith('group:');
             currentMealName = line.substring(isGroup ? 6 : 5).trim();
 
             let displayName = currentMealName;
@@ -1094,11 +1101,11 @@ export class MacrosCalcRenderer {
               comment = currentMealName.substring(commentIndex + 2).trim();
             }
 
-            // Parse timestamp
-            const timestampMatch = displayName.match(/@(\d{2}:\d{2})/);
+            // Parse timestamp (supports both @H:MM and @HH:MM)
+            const timestampMatch = displayName.match(/@(\d{1,2}:\d{2})(?=\s|$)/);
             if (timestampMatch) {
               timestamp = timestampMatch[1];
-              displayName = displayName.replace(/@\d{2}:\d{2}/g, '').trim();
+              displayName = displayName.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
             }
 
             const headerRow = foodBody.insertRow();
@@ -1141,10 +1148,10 @@ export class MacrosCalcRenderer {
               safeAttachTooltip(commentIcon, comment, this.plugin);
               headerContent.addClass('has-comment-icon');
             }
-          } else if (line.startsWith('-') && currentMealName) {
+          } else if ((line.startsWith('-') || line.startsWith('*')) && currentMealName) {
             const bulletContent = line.substring(1).trim();
             this.renderFoodItemRowFromBullet(foodBody, bulletContent);
-          } else if (!line.startsWith('-')) {
+          } else if (!line.startsWith('-') && !line.startsWith('*')) {
             currentMealName = '';
             this.renderFoodItemRowFromLine(foodBody, line);
           }
@@ -1169,6 +1176,7 @@ export class MacrosCalcRenderer {
 
   private renderFoodItemRowFromLine(foodBody: HTMLTableSectionElement, line: string): void {
     const parsed = parseMacroFoodLine(line);
+    if (!parsed.foodQuery) return;
     const quantity =
       parsed.specifiedQuantity !== null
         ? `${parsed.specifiedQuantity}g`
@@ -1509,6 +1517,9 @@ export class MacrosCalcRenderer {
       this.plugin.logger.debug('Chart.js available on window:', !!window.Chart);
 
       await this.chartLoader.loadChart();
+      if (generation !== this.chartGeneration) {
+        return;
+      }
 
       this.plugin.logger.debug('Chart.js available after loading:', !!window.Chart);
 
@@ -1681,6 +1692,9 @@ export class MacrosCalcRenderer {
       // blank until the user navigates away and back.
       this.plugin.logger.debug('Scheduling Chart.js instance (draw when visible)...');
 
+      if (generation !== this.chartGeneration) {
+        return;
+      }
       const dispose = drawWhenVisible(chartCanvas, () => {
         if (generation !== this.chartGeneration || !chartCanvas.isConnected) return;
         try {
@@ -1754,6 +1768,15 @@ export class MacrosCalcRenderer {
       row.insertCell().textContent = item.totals.fat.toFixed(1) + ' ' + t('units.grams');
       row.insertCell().textContent = item.totals.carbs.toFixed(1) + ' ' + t('units.grams');
     });
+  }
+
+  /**
+   * Called on block unload to cancel any in-flight renders and destroy charts/observers.
+   */
+  public dispose(): void {
+    this.disposed = true;
+    this.renderGeneration++;
+    this.destroyCharts();
   }
 
   public destroyCharts(): void {

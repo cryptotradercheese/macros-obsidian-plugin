@@ -278,7 +278,13 @@ export class TooltipManager {
   }
 
   private static hideTooltip(): void {
-    const el = ensureTooltipEl();
+    const el = tooltipEl;
+    if (!el) {
+      TooltipManager.isActive = false;
+      TooltipManager.activeTarget = null;
+      TooltipManager.activeContent = '';
+      return;
+    }
 
     el.classList.remove('tooltip-visible');
 
@@ -349,7 +355,7 @@ export function attachTooltip(targetEl: HTMLElement, tooltipContent: string): vo
           'input, button, a, .editable-quantity, .control-icon, .collapsible-header'
         ) ||
         (targetNode != null &&
-          targetNode.instanceOf(HTMLElement) &&
+          targetNode.instanceOf(Element) &&
           Boolean(targetNode.closest('input, button, a, .editable-quantity, .control-icon')));
       if (!interactive) {
         e.preventDefault();

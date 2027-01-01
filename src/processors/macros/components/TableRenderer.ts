@@ -115,6 +115,9 @@ export class MacrosTableRenderer {
     return (
       trimmed === '' ||
       trimmed.startsWith('-') ||
+      trimmed.startsWith('*') ||
+      trimmed.startsWith('//') ||
+      trimmed.startsWith('#') ||
       lower.startsWith('meal:') ||
       lower.startsWith('group:') ||
       lower.startsWith('id:')
@@ -271,8 +274,14 @@ export class MacrosTableRenderer {
       combinedTotals,
       dailyTargets,
       async (macroLine) => await this.removeMacroLine(macroLine),
-      async (macroLine, newQuantity, isMealItem, mealName) =>
-        await this.updateMacroLineQuantity(macroLine, newQuantity, isMealItem, mealName),
+      async (macroLine, newQuantity, isMealItem, mealName, sectionHeaderLine) =>
+        await this.updateMacroLineQuantity(
+          macroLine,
+          newQuantity,
+          isMealItem,
+          mealName,
+          sectionHeaderLine
+        ),
       this.id || '' // Pass macrosId for comment functionality
     );
 
@@ -293,7 +302,9 @@ export class MacrosTableRenderer {
   private async updateLocalMealItem(
     mealName: string,
     foodName: string,
-    newQuantity: number
+    newQuantity: number,
+    exactMacroLine?: string,
+    exactSectionHeader?: string
   ): Promise<string[]> {
     if (!this.id) {
       throw new Error('No macro ID');
@@ -315,21 +326,35 @@ export class MacrosTableRenderer {
         return name.replace(/\s*@\d{1,2}:\d{2}(?=\s|$)/g, '').trim();
       };
 
-      const targetSectionName = cleanSectionHeaderName(mealName).toLowerCase();
+      // Collect ALL matching section header indices (exact header line first, then cleaned name)
+      // so identical duplicate headers (e.g. two `meal: Snack` blocks) are all searched.
+      const candidateSectionIndices: number[] = [];
+      const normalizedExactHeader = (exactSectionHeader || '').trim().toLowerCase();
+      if (normalizedExactHeader) {
+        context.allLines.forEach((line, idx) => {
+          if (line.trim().toLowerCase() === normalizedExactHeader) {
+            candidateSectionIndices.push(idx);
+          }
+        });
+      }
 
-      // Find meal: or group: line
-      const mealLineIndex = context.allLines.findIndex((line) => {
-        const trimmedLine = line.trim();
-        const lower = trimmedLine.toLowerCase();
-        if (!lower.startsWith('meal:') && !lower.startsWith('group:')) return false;
+      if (candidateSectionIndices.length === 0) {
+        const targetSectionName = cleanSectionHeaderName(mealName).toLowerCase();
+        context.allLines.forEach((line, idx) => {
+          const trimmedLine = line.trim();
+          const lower = trimmedLine.toLowerCase();
+          if (!lower.startsWith('meal:') && !lower.startsWith('group:')) return;
 
-        const extractedName = lower.startsWith('group:')
-          ? trimmedLine.substring(6).trim()
-          : trimmedLine.substring(5).trim();
-        return cleanSectionHeaderName(extractedName).toLowerCase() === targetSectionName;
-      });
+          const extractedName = lower.startsWith('group:')
+            ? trimmedLine.substring(6).trim()
+            : trimmedLine.substring(5).trim();
+          if (cleanSectionHeaderName(extractedName).toLowerCase() === targetSectionName) {
+            candidateSectionIndices.push(idx);
+          }
+        });
+      }
 
-      if (mealLineIndex === -1) {
+      if (candidateSectionIndices.length === 0) {
         this.plugin.logger.error(
           `Meal/group '${mealName}' not found. Available lines in the block:`
         );
@@ -340,32 +365,54 @@ export class MacrosTableRenderer {
       }
 
       const updatedLines = [...context.allLines];
+      const normalizedExactItem = (exactMacroLine || '')
+        .trim()
+        .replace(/^[-*]\s*/, '')
+        .toLowerCase();
 
-      // Look for the food item in the bullet points following the meal/group line
-      let itemFound = false;
-      let i = mealLineIndex + 1;
+      // Scan across all candidate sections: prefer exact bullet match before food-name fallback
+      let exactIdx = -1;
+      let fallbackIdx = -1;
 
-      while (i < context.allLines.length && context.allLines[i].trim().startsWith('-')) {
-        const line = context.allLines[i].trim();
-        const itemText = line.substring(1).trim();
-        const parsed = parseMacroFoodLine(itemText);
-
-        if (parsed.foodQuery.toLowerCase() === foodName.toLowerCase()) {
-          // Preserve existing @HH:MM timestamp and // comment
-          let newLine = `- ${parsed.foodQuery}:${newQuantity}g`;
-          if (parsed.timestamp) newLine += ` @${parsed.timestamp}`;
-          if (parsed.comment) newLine += ` // ${parsed.comment}`;
-          updatedLines[i] = newLine;
-          itemFound = true;
-          break;
+      for (const sectionIdx of candidateSectionIndices) {
+        let i = sectionIdx + 1;
+        while (i < context.allLines.length) {
+          const line = context.allLines[i].trim();
+          if (line.startsWith('//') || line.startsWith('#')) {
+            i++;
+            continue;
+          }
+          if (!line.startsWith('-') && !line.startsWith('*')) {
+            break;
+          }
+          const itemText = line.substring(1).trim();
+          if (normalizedExactItem && itemText.toLowerCase() === normalizedExactItem) {
+            exactIdx = i;
+            break;
+          }
+          if (fallbackIdx === -1) {
+            const parsed = parseMacroFoodLine(itemText);
+            if (parsed.foodQuery.toLowerCase() === foodName.toLowerCase()) {
+              fallbackIdx = i;
+            }
+          }
+          i++;
         }
-
-        i++;
+        if (exactIdx !== -1) break;
       }
 
-      if (!itemFound) {
+      const targetIdx = exactIdx !== -1 ? exactIdx : fallbackIdx;
+      if (targetIdx === -1) {
         throw new Error(`Food item '${foodName}' not found under meal '${mealName}'`);
       }
+
+      const originalTrimmed = context.allLines[targetIdx].trim();
+      const bulletChar = originalTrimmed.startsWith('*') ? '*' : '-';
+      const parsed = parseMacroFoodLine(originalTrimmed.substring(1).trim());
+      let newLine = `${bulletChar} ${parsed.foodQuery}:${newQuantity}g`;
+      if (parsed.timestamp) newLine += ` @${parsed.timestamp}`;
+      if (parsed.comment) newLine += ` // ${parsed.comment}`;
+      updatedLines[targetIdx] = newLine;
 
       const success = await this.plugin.dataManager.updateMacrosBlock(this.id, updatedLines);
 
@@ -382,33 +429,35 @@ export class MacrosTableRenderer {
 
   /**
    * Updates the quantity of a food item in the macros table.
-   * Enhanced with centralized refresh mechanism
-   * @param macroLine The original macro line to update
-   * @param newQuantity The new quantity in grams
-   * @param isMealItem Whether this is a meal template item
-   * @param mealName The name of the meal if this is a meal item
+   * Rethrows errors so the calling RowRenderer can restore the cell state cleanly.
    */
   private async updateMacroLineQuantity(
     macroLine: string,
     newQuantity: number,
     isMealItem = false,
-    mealName = ''
+    mealName = '',
+    sectionHeaderLine = ''
   ): Promise<void> {
     // Extract the food name without quantity for more flexible matching
     const foodName = this.extractFoodName(macroLine);
 
-    // Prevent multiple concurrent updates
+    // Prevent multiple concurrent updates (throw so RowRenderer reverts cell state)
     if (this.updateInProgress) {
-      new Notice('Update already in progress, please wait...');
-      return;
+      throw new Error('Update already in progress, please wait...');
     }
 
     this.updateInProgress = true;
 
     try {
-      // Handle meal template items with local updates
-      if (isMealItem && mealName) {
-        await this.updateLocalMealItem(mealName, foodName, newQuantity);
+      // Handle meal/group items with local updates
+      if (isMealItem && (mealName || sectionHeaderLine)) {
+        await this.updateLocalMealItem(
+          mealName,
+          foodName,
+          newQuantity,
+          macroLine,
+          sectionHeaderLine
+        );
       } else if (this.id) {
         // Use the centralized document context method
         const context = await this.plugin.dataManager.getDocumentContext(this.id);
@@ -443,7 +492,7 @@ export class MacrosTableRenderer {
       new Notice('Item updated successfully');
     } catch (error) {
       this.plugin.logger.error('Error updating macro line:', error);
-      new Notice(`Error updating item: ${(error as Error).message || 'Unknown error'}`);
+      throw error;
     } finally {
       this.updateInProgress = false;
     }
@@ -492,13 +541,23 @@ export class MacrosTableRenderer {
           throw new Error('Meal not found');
         }
 
-        // Remove meal line and all its bullet points
+        // Remove meal line, all its bullet points (- or *), and any comments interleaved between bullets
+        // without eating trailing comments that belong to a following section.
         newLines = context.allLines.slice(0, mealLineIndex);
         let j = mealLineIndex + 1;
-        while (j < context.allLines.length && context.allLines[j].startsWith('-')) {
-          j++;
+        let sectionEnd = mealLineIndex + 1;
+        while (j < context.allLines.length) {
+          const trimmed = context.allLines[j].trim();
+          if (trimmed.startsWith('-') || trimmed.startsWith('*')) {
+            j++;
+            sectionEnd = j;
+          } else if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
+            j++;
+          } else {
+            break;
+          }
         }
-        newLines = newLines.concat(context.allLines.slice(j));
+        newLines = newLines.concat(context.allLines.slice(sectionEnd));
       } else {
         // For food items, remove only ONE matching occurrence (exact line first)
         const idx = this.findFoodLineIndex(context.allLines, macroLine, foodName);

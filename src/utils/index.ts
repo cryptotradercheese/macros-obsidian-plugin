@@ -1,6 +1,7 @@
 import { findMatchingFoodFile, openCreatedFoodNote, type OpenCreatedFoodNoteMode } from './file';
 import {
   parseGrams,
+  isBulletLine,
   parseMacroFoodLine,
   extractServingSize,
   extractNutritionalData,
@@ -52,6 +53,7 @@ export type { OpenCreatedFoodNoteMode };
 // From parsing
 export {
   parseGrams,
+  isBulletLine,
   parseMacroFoodLine,
   extractServingSize,
   extractNutritionalData,

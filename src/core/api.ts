@@ -370,7 +370,7 @@ export async function fetchFatSecretFoodById(
       const parseScaled = (raw: string | undefined, decimals: number): number | undefined => {
         if (raw == null || raw === '') return undefined;
         const n = parseFloat(raw);
-        if (!Number.isFinite(n)) return undefined;
+        if (!Number.isFinite(n) || n < 0) return undefined;
         const factor = Math.pow(10, decimals);
         return Math.round(n * scaleTo100g * factor) / factor;
       };
@@ -384,7 +384,7 @@ export async function fetchFatSecretFoodById(
         const rawVal = serving[field];
         if (rawVal == null || rawVal === '') continue;
         const value = parseFloat(rawVal);
-        if (!Number.isFinite(value)) continue;
+        if (!Number.isFinite(value) || value < 0) continue;
         const converted = toGramsMicronutrient(key, value * scaleTo100g, unit);
         if (converted != null) {
           micronutrients[key] = converted;
@@ -480,7 +480,7 @@ export async function fetchFatSecretMicronutrients(
       const raw = picked.serving[field];
       if (raw == null || raw === '') continue;
       const value = parseFloat(raw);
-      if (!Number.isFinite(value)) continue;
+      if (!Number.isFinite(value) || value < 0) continue;
 
       const converted = toGramsMicronutrient(key, value * scaleTo100g, unit);
       if (converted == null) continue;
