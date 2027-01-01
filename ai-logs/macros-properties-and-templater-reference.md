@@ -67,9 +67,9 @@ All 13 are also accessible inside `food.micronutrients.<snake_case_key>`.
 
 ---
 
-## 4. Other Tracked Nutrients (9 Canonical Keys — Stored in Grams `g` per 100g)
+## 4. Other Tracked Nutrients (10 Canonical Keys — Stored in Grams `g` per 100g)
 
-All 9 are also accessible inside `food.micronutrients.<snake_case_key>`.
+All 10 are also accessible inside `food.micronutrients.<snake_case_key>`.
 
 | Frontmatter Property | Templater (`snake_case`) | Templater (`camelCase`) | Nested Map | Type | Frontmatter Unit | Table Display Unit | Read by Plugin? |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -82,6 +82,7 @@ All 9 are also accessible inside `food.micronutrients.<snake_case_key>`.
 | `water` | `food.water` | `food.water` | `food.micronutrients.water` | `number \| undefined` | g | g | Yes |
 | `ash` | `food.ash` | `food.ash` | `food.micronutrients.ash` | `number \| undefined` | g | g | Yes |
 | `alcohol` | `food.alcohol` | `food.alcohol` | `food.micronutrients.alcohol` | `number \| undefined` | g | g | Yes *(isLimit)* |
+| `caffeine` | `food.caffeine` | `food.caffeine` | `food.micronutrients.caffeine` | `number \| undefined` | g | mg | Yes *(isLimit)* |
 
 ---
 
@@ -126,7 +127,7 @@ All 9 are also accessible inside `food.micronutrients.<snake_case_key>`.
 
 ## 7. Complete Flat Alphabetical Index of All 84 Templater `food.*` Properties
 
-`addedSugar`, `added_sugar`, `alcohol`, `ash`, `biotin`, `brand`, `calcium`, `calories`, `carbs`, `categories`, `cholesterol`, `choline`, `chromium`, `completeness`, `copper`, `created`, `dataQuality`, `dataType`, `data_quality`, `data_type`, `defaultServingSize`, `defaultServingSizeGrams`, `default_serving_size`, `default_serving_size_grams`, `description`, `ecoscore`, `fat`, `fdcId`, `fdc_id`, `fiber`, `folate`, `foundationFood`, `foundation_food`, `imageUrl`, `image_url`, `ingredients`, `iodine`, `iron`, `kj`, `magnesium`, `manganese`, `micronutrients`, `molybdenum`, `niacin`, `novaGroup`, `nova_group`, `nutritionGrade`, `nutrition_grade`, `offCode`, `off_code`, `pantothenicAcid`, `pantothenic_acid`, `phosphorus`, `potassium`, `protein`, `raw`, `riboflavin`, `salt`, `saturatedFat`, `saturated_fat`, `selenium`, `sodium`, `source`, `sourceUrl`, `source_url`, `sugar`, `thiamin`, `title`, `vitaminA`, `vitaminB12`, `vitaminB6`, `vitaminC`, `vitaminD`, `vitaminE`, `vitaminK`, `vitamin_a`, `vitamin_b12`, `vitamin_b6`, `vitamin_c`, `vitamin_d`, `vitamin_e`, `vitamin_k`, `water`, `zinc`
+`addedSugar`, `added_sugar`, `alcohol`, `ash`, `biotin`, `brand`, `caffeine`, `calcium`, `calories`, `carbs`, `categories`, `cholesterol`, `choline`, `chromium`, `completeness`, `copper`, `created`, `dataQuality`, `dataType`, `data_quality`, `data_type`, `defaultServingSize`, `defaultServingSizeGrams`, `default_serving_size`, `default_serving_size_grams`, `description`, `ecoscore`, `fat`, `fdcId`, `fdc_id`, `fiber`, `folate`, `foundationFood`, `foundation_food`, `imageUrl`, `image_url`, `ingredients`, `iodine`, `iron`, `kj`, `magnesium`, `manganese`, `micronutrients`, `molybdenum`, `niacin`, `novaGroup`, `nova_group`, `nutritionGrade`, `nutrition_grade`, `offCode`, `off_code`, `pantothenicAcid`, `pantothenic_acid`, `phosphorus`, `potassium`, `protein`, `raw`, `riboflavin`, `salt`, `saturatedFat`, `saturated_fat`, `selenium`, `sodium`, `source`, `sourceUrl`, `source_url`, `sugar`, `thiamin`, `title`, `vitaminA`, `vitaminB12`, `vitaminB6`, `vitaminC`, `vitaminD`, `vitaminE`, `vitaminK`, `vitamin_a`, `vitamin_b12`, `vitamin_b6`, `vitamin_c`, `vitamin_d`, `vitamin_e`, `vitamin_k`, `water`, `zinc`
 
 ---
 

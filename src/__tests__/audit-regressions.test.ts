@@ -6,7 +6,13 @@ import {
   parseMacroFoodLine,
 } from '../utils/parsing/index';
 import { mergeMacroLines, processNutritionalData } from '../utils/nutrition/index';
-import { extractMicronutrients, resolveLifeStageGroup } from '../utils/nutrition/micronutrients';
+import {
+  MICRONUTRIENT_MAP,
+  extractMicronutrients,
+  getEffectiveTarget,
+  resolveLifeStageGroup,
+} from '../utils/nutrition/micronutrients';
+import { buildFoodTemplateContext } from '../core/templater';
 import { mergeFoodNoteFile } from '../utils/nutrition/foodNoteMerge';
 import { validateBarcodeChecksum } from '../core/barcodeSearch';
 import { parseFatSecretDescriptionGrams } from '../core/api';
@@ -249,5 +255,43 @@ describe('Audit regression suite', () => {
     expect(totals.calories).toBeCloseTo(232.5, 1);
     expect(totals.protein).toBeCloseTo(19.5, 1);
     MacroService.unload();
+  });
+
+  test('caffeine is tracked in grams in frontmatter, displayed in mg, has DRI limits, and binds in Templater', () => {
+    const def = MICRONUTRIENT_MAP['caffeine'];
+    expect(def).toBeDefined();
+    expect(def.unit).toBe('mg');
+    expect(def.isLimit).toBe(true);
+    expect(getEffectiveTarget('caffeine', { sex: 'male', age: 30, lifeStage: 'none' }, {})).toBe(
+      400
+    );
+    expect(
+      getEffectiveTarget('caffeine', { sex: 'female', age: 28, lifeStage: 'pregnancy' }, {})
+    ).toBe(200);
+
+    // 0.04g caffeine per 100g in frontmatter -> 40mg per 100g (or 100mg per 250g)
+    const mockFile = {
+      name: 'Coffee.md',
+      basename: 'Coffee',
+      path: 'Nutrition/Coffee.md',
+    } as TFile;
+    const mockApp = {
+      metadataCache: {
+        getFileCache: () => ({
+          frontmatter: { calories: 1, protein: 0.1, fat: 0, carbs: 0, caffeine: 0.04 },
+        }),
+      },
+    } as unknown as App;
+    const micros = extractMicronutrients(mockApp, mockFile, 250);
+    expect(micros.caffeine).toBeCloseTo(100, 1);
+
+    const ctx = buildFoodTemplateContext({
+      title: 'Coffee, brewed',
+      description: 'Per 100g',
+      source: 'usda',
+      micronutrients: { caffeine: 0.04 },
+    });
+    expect(ctx.caffeine).toBe(0.04);
+    expect(ctx.micronutrients.caffeine).toBe(0.04);
   });
 });

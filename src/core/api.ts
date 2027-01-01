@@ -85,6 +85,7 @@ const FATSECRET_FIELD_TO_KEY: Record<string, { key: string; unit: string }> = {
   added_sugars: { key: 'added_sugar', unit: 'g' },
   saturated_fat: { key: 'saturated_fat', unit: 'g' },
   cholesterol: { key: 'cholesterol', unit: 'mg' },
+  caffeine: { key: 'caffeine', unit: 'mg' },
 };
 
 /**

@@ -93,6 +93,7 @@ export interface FoodTemplateContext {
   water?: number;
   ash?: number;
   alcohol?: number;
+  caffeine?: number;
 
   /** Optional source-specific metadata (both snake_case & camelCase; undefined when absent). */
   brand?: string;

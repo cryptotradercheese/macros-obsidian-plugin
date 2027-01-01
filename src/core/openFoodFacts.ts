@@ -56,6 +56,7 @@ const OFF_NUTRIMENT_TO_KEY: Record<string, string> = {
   water: 'water',
   ash: 'ash',
   alcohol: 'alcohol',
+  caffeine: 'caffeine',
   'vitamin-b5': 'pantothenic_acid',
   'vitamin-b7': 'biotin',
   'vitamin-h': 'biotin',

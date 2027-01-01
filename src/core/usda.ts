@@ -55,6 +55,7 @@ const USDA_NUTRIENT_NUMBER_TO_KEY: Record<string, string> = {
   '255': 'water', // Water (g)
   '207': 'ash', // Ash (g)
   '221': 'alcohol', // Alcohol, ethyl (g)
+  '262': 'caffeine', // Caffeine (mg)
 };
 
 /**

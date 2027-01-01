@@ -813,6 +813,22 @@ export const MICRONUTRIENTS: MicronutrientDef[] = [
     isLimit: true,
     dri: {},
   },
+  {
+    key: 'caffeine',
+    label: 'Caffeine',
+    unit: 'mg',
+    category: 'other',
+    isLimit: true,
+    dri: {
+      ...symmetric(400, 400, { teen: [100, 100] }),
+      preg_14_18: 200,
+      preg_19_30: 200,
+      preg_31_50: 200,
+      lact_14_18: 200,
+      lact_19_30: 200,
+      lact_31_50: 200,
+    },
+  },
 ];
 
 /** Fast lookup by key. */
